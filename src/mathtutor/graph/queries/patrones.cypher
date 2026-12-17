@@ -59,9 +59,12 @@ RETURN p.codigo AS patron_codigo,
 -- name: top_recurrent_patterns
 MATCH (u:User {id: $alumna_id})<-[:MADE_BY]-(i:Intento)-[he:HAS_ERROR]->(p:PatronDeError)
 WHERE i.created_at >= datetime() - duration({days: $days})
-RETURN p.codigo, p.nombre, p.severidad, count(*) AS frecuencia,
-       collect(DISTINCT i.id) AS intentos_afectados
-ORDER BY frecuencia DESC, p.severidad DESC
+RETURN p.codigo AS codigo,
+       p.nombre AS nombre,
+       p.severidad AS severidad,
+       count(*) AS frecuencia,
+       max(i.created_at) AS ultima_ocurrencia
+ORDER BY frecuencia DESC, severidad DESC
 LIMIT $limit
 
 -- name: unlink_intento_error

@@ -59,6 +59,17 @@ class PatronErrorRefDTO(BaseModel):
     confianza: float
 
 
+class PatronErrorFrequencyDTO(BaseModel):
+    """Frecuencia de un patrón de error de la alumna en una ventana temporal."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    codigo: str
+    nombre: str
+    severidad: int
+    frecuencia: int
+    ultima_ocurrencia: datetime
+
+
 class StudentProfile(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     alumna_id: str
@@ -229,6 +240,9 @@ class MasteryRepository(Protocol):
 
 class RecommendationRepository(Protocol):
     async def get_student_profile(self, alumna_id: str) -> Result[StudentProfile, GraphError]: ...
+    async def get_top_error_patterns(
+        self, alumna_id: str, days: int = 30, limit: int = 5
+    ) -> Result[list[PatronErrorFrequencyDTO], GraphError]: ...
     async def generate_recommendations(
         self, alumna_id: str, limit: int = 5
     ) -> Result[list[Ejercicio], GraphError]: ...

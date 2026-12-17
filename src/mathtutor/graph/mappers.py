@@ -84,7 +84,7 @@ def map_ejercicio_to_node(ejercicio: Ejercicio) -> dict[str, Any]:
         "fuente": ejercicio.fuente.value,
         "metadata_json": ejercicio.metadata_json,
         "solucion_canonica_latex": ejercicio.solucion_canonica_latex,
-        "pasos_solucion": json.dumps(ejercicio.pasos_solucion, ensure_ascii=False),
+        "pasos_solucion": list(ejercicio.pasos_solucion),
         "created_at": ejercicio.created_at.isoformat()
         if isinstance(ejercicio.created_at, datetime)
         else ejercicio.created_at,
@@ -108,7 +108,7 @@ def map_node_to_ejercicio(record: Record | dict[str, Any]) -> Ejercicio:
         fuente=FuenteEjercicio(props["fuente"]),
         metadata_json=props.get("metadata_json", "{}"),
         solucion_canonica_latex=props.get("solucion_canonica_latex"),
-        pasos_solucion=json.loads(props.get("pasos_solucion", "[]")),
+        pasos_solucion=_parse_str_list(props.get("pasos_solucion")),
         created_at=_require_datetime(props["created_at"]),
         updated_at=_require_datetime(props["updated_at"]),
     )
@@ -314,6 +314,16 @@ def map_recommends_relation(record: Record | dict[str, Any]) -> RecommendsRelati
 
 
 # ── Helper ────────────────────────────────────────────────────────────
+
+
+def _parse_str_list(value: list[str] | str | None) -> list[str]:
+    """Lista de strings guardada como lista nativa de Neo4j (o JSON en datos antiguos)."""
+    if value is None:
+        return []
+    if isinstance(value, str):
+        parsed = json.loads(value)
+        return [str(v) for v in parsed]
+    return [str(v) for v in value]
 
 
 def require_datetime(value: str | datetime | Neo4jDateTime | None) -> datetime:

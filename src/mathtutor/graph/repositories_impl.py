@@ -42,6 +42,7 @@ from mathtutor.graph.repositories import (
     IntentoRepository,
     MasteryRecordDTO,
     MasteryRepository,
+    PatronErrorFrequencyDTO,
     PatronErrorRefDTO,
     PatronErrorRepository,
     RecommendationRepository,
@@ -51,6 +52,9 @@ from mathtutor.graph.repositories import (
 )
 
 T = TypeVar("T")
+
+#: Un concepto con mastery por debajo de este umbral se considera débil (Spec 01 §4).
+WEAK_MASTERY_THRESHOLD = 0.6
 
 CypherExecutor: TypeAlias = Callable[[str, dict[str, Any]], Awaitable[list[dict[str, Any]]]]
 """Ejecuta una query parametrizada y devuelve los records como dicts."""
@@ -700,34 +704,61 @@ class Neo4jRepositories(
                 )
             )
 
-        data = dict(record)
-        profile = data.get("profile", {})
-        return Success(
-            StudentProfile(
-                alumna_id=profile.get("alumna_id", alumna_id),
-                mastery=profile.get("mastery", {}),
-                errores_recientes=profile.get("errores_recientes", []),
-                racha_aciertos=profile.get("racha_aciertos", 0),
-                prerequisitos_faltantes=profile.get("prerequisitos_faltantes", {}),
+        try:
+            return Success(
+                StudentProfile(
+                    alumna_id=record["alumna_id"],
+                    mastery={m["codigo"]: m["nivel"] for m in record["mastery_data"]},
+                    errores_recientes=[
+                        PatronErrorRefDTO.model_validate(e) for e in record["errores_recientes"]
+                    ],
+                    racha_aciertos=record["racha_aciertos"],
+                    prerequisitos_faltantes={},
+                )
             )
-        )
+        except Exception as e:
+            return Failure(GraphError(code="MAPPING_ERROR", message=str(e), operation="map"))
 
     async def generate_recommendations(
         self, alumna_id: str, limit: int = 5
     ) -> Result[list[Ejercicio], GraphError]:
-        # This would need weak_conceptos passed in; for now delegate to profile
+        """Ejercicios del banco no intentados, priorizando conceptos débiles (mastery < 0.6)."""
         profile_result = await self.get_student_profile(alumna_id)
         if isinstance(profile_result, Failure):
             return Failure(profile_result.failure())
 
         profile = profile_result.unwrap()
-        weak_conceptos = list(profile.mastery.keys())[:5] if profile.mastery else []
+        weak_conceptos = [
+            codigo for codigo, nivel in profile.mastery.items() if nivel < WEAK_MASTERY_THRESHOLD
+        ]
 
         query = get_query("recommendations", "get_recommendations_for_alumna")
         records = await self._execute(
             query, {"alumna_id": alumna_id, "weak_conceptos": weak_conceptos, "limit": limit}
         )
-        return Success([map_node_to_ejercicio(r.get("e", r)) for r in records])
+        return Success([map_node_to_ejercicio(r) for r in records])
+
+    async def get_top_error_patterns(
+        self, alumna_id: str, days: int = 30, limit: int = 5
+    ) -> Result[list[PatronErrorFrequencyDTO], GraphError]:
+        """Patrones de error más frecuentes de la alumna en los últimos ``days`` días."""
+        query = get_query("patrones", "top_recurrent_patterns")
+        records = await self._execute(query, {"alumna_id": alumna_id, "days": days, "limit": limit})
+        try:
+            return Success(
+                [
+                    PatronErrorFrequencyDTO(
+                        codigo=r["codigo"],
+                        nombre=r["nombre"],
+                        severidad=r["severidad"],
+                        frecuencia=r["frecuencia"],
+                        ultima_ocurrencia=require_datetime(r["ultima_ocurrencia"]),
+                    )
+                    for r in records
+                ]
+            )
+        except Exception as e:
+            return Failure(GraphError(code="MAPPING_ERROR", message=str(e), operation="map"))
 
     async def link_recommendation(
         self, concepto_codigo: str, ejercicio_id: str, razon: RazonRecomendacion, prioridad: int

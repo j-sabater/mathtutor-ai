@@ -235,3 +235,100 @@ def test_review_twice_is_409(world: _World) -> None:
 
 def test_status_unknown_trace_is_404(world: _World) -> None:
     assert world.client.get("/api/workflows/nope/status").status_code == 404
+
+
+# ── GET /api/progress ──────────────────────────────────────────────────
+
+
+def _with_progress_data(world: _World) -> None:
+    from datetime import UTC, datetime
+
+    from mathtutor.graph.repositories import (
+        MasteryRecordDTO,
+        PatronErrorFrequencyDTO,
+        PatronErrorRefDTO,
+    )
+
+    ahora = datetime(2026, 12, 17, 10, 0, tzinfo=UTC)
+    world.repos.get_student_profile.return_value = Success(
+        StudentProfile(
+            alumna_id="alumna_principal",
+            mastery={"DER-01": 0.9, "DER-02": 0.3},
+            errores_recientes=[
+                PatronErrorRefDTO(
+                    codigo="ERR-SIGN-ERROR", nombre="Signo", severidad=3, paso=1, confianza=0.9
+                )
+            ],
+            racha_aciertos=2,
+            prerequisitos_faltantes={},
+        )
+    )
+    world.repos.get_all_conceptos = AsyncMock(return_value=Success(CONCEPTOS))
+    world.repos.get_mastery_records.return_value = Success(
+        [
+            MasteryRecordDTO(
+                concepto_codigo="DER-01",
+                concepto_nombre="Definición de derivada",
+                bloque="Derivadas",
+                nivel=0.9,
+                intentos_totales=4,
+                aciertos_consecutivos=3,
+                ultima_actualizacion=ahora,
+            ),
+            MasteryRecordDTO(
+                concepto_codigo="DER-02",
+                concepto_nombre="Reglas de derivación",
+                bloque="Derivadas",
+                nivel=0.3,
+                intentos_totales=2,
+                aciertos_consecutivos=0,
+                ultima_actualizacion=ahora,
+            ),
+        ]
+    )
+    world.repos.get_top_error_patterns = AsyncMock(
+        return_value=Success(
+            [
+                PatronErrorFrequencyDTO(
+                    codigo="ERR-SIGN-ERROR",
+                    nombre="Error de signo",
+                    severidad=3,
+                    frecuencia=2,
+                    ultima_ocurrencia=ahora,
+                )
+            ]
+        )
+    )
+    world.repos.generate_recommendations.return_value = Success([EJ])
+
+
+def test_progress_dashboard(world: _World) -> None:
+    _with_progress_data(world)
+
+    resp = world.client.get("/api/progress/alumna_principal")
+
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert len(body["conceptos"]) == len(CONCEPTOS)
+    por_codigo = {c["codigo"]: c for c in body["conceptos"]}
+    assert por_codigo["DER-02"]["mastery"] == 0.3
+    assert por_codigo["DER-02"]["intentos_totales"] == 2
+    assert por_codigo["DER-02"]["nivel"] == "básico"
+    # DER-03 requiere DER-01 (0.9, dominado) y DER-02 (0.3, no dominado)
+    assert por_codigo["DER-03"]["prerequisitos_faltantes"] == ["DER-02"]
+    assert por_codigo["LIM-01"]["mastery"] == 0.0
+    assert body["patrones_error_top"][0]["frecuencia_30d"] == 2
+    assert body["racha_actual"] == 2
+    assert body["siguiente_recomendacion"] == {
+        "ejercicio_id": EJ.id,
+        "concepto": "DER-02",
+        "razon": "refuerzo",
+    }
+
+
+def test_progress_unknown_student_is_404(world: _World) -> None:
+    world.repos.get_student_profile.return_value = Failure(
+        GraphError(code="NOT_FOUND", message="no existe", operation="read")
+    )
+
+    assert world.client.get("/api/progress/nadie").status_code == 404
