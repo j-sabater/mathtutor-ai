@@ -68,6 +68,19 @@ class StudentProfile(BaseModel):
     prerequisitos_faltantes: dict[str, list[str]]
 
 
+class MasteryRecordDTO(BaseModel):
+    """Arista :MASTERY_LEVEL de la alumna con los datos de su concepto."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    concepto_codigo: str
+    concepto_nombre: str
+    bloque: str
+    nivel: Annotated[float, Field(ge=0.0, le=1.0)]
+    intentos_totales: int
+    aciertos_consecutivos: int
+    ultima_actualizacion: datetime
+
+
 class ConceptoWithPrereqs(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     concepto: Concepto
@@ -151,7 +164,8 @@ class IntentoRepository(Protocol):
         estado: EstadoIntento,
         puntuacion: float,
         metadatos_ocr: str,
-    ) -> Result[str, GraphError]: ...  # returns intento_id
+        intento_id: str | None = None,
+    ) -> Result[str, GraphError]: ...  # returns intento_id (el dado o uno nuevo)
     async def update_intento_estado(
         self, intento_id: str, estado: EstadoIntento
     ) -> Result[None, GraphError]: ...
@@ -197,6 +211,9 @@ class MasteryRepository(Protocol):
         self, alumna_id: str, concepto_codigo: str
     ) -> Result[float | None, GraphError]: ...
     async def get_all_mastery(self, alumna_id: str) -> Result[dict[str, float], GraphError]: ...
+    async def get_mastery_records(
+        self, alumna_id: str
+    ) -> Result[list[MasteryRecordDTO], GraphError]: ...
     async def update_mastery_ewma(
         self, alumna_id: str, concepto_codigo: str, score: float, alpha: float = 0.3
     ) -> Result[float, GraphError]: ...  # returns nuevo_nivel

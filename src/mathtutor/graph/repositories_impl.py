@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, TypeVar
+from typing import Any, TypeAlias, TypeVar
 
-from neo4j import AsyncTransaction
+from neo4j import AsyncDriver, AsyncTransaction, Query
 from returns.result import Failure, Result, Success
 
 from mathtutor.domain.entities import (
@@ -30,6 +30,7 @@ from mathtutor.graph.mappers import (
     map_node_to_intento,
     map_node_to_patron,
     map_node_to_sesion,
+    require_datetime,
 )
 from mathtutor.graph.queries import get_query
 from mathtutor.graph.repositories import (
@@ -39,6 +40,7 @@ from mathtutor.graph.repositories import (
     EjercicioWithConceptos,
     GraphError,
     IntentoRepository,
+    MasteryRecordDTO,
     MasteryRepository,
     PatronErrorRefDTO,
     PatronErrorRepository,
@@ -47,9 +49,38 @@ from mathtutor.graph.repositories import (
     StudentProfile,
     TestRelationDTO,
 )
-from mathtutor.graph.session import get_session_manager
 
 T = TypeVar("T")
+
+CypherExecutor: TypeAlias = Callable[[str, dict[str, Any]], Awaitable[list[dict[str, Any]]]]
+"""Ejecuta una query parametrizada y devuelve los records como dicts."""
+
+
+def transaction_executor(tx: AsyncTransaction) -> CypherExecutor:
+    """Todas las queries dentro de una transacción explícita (commit/rollback externos)."""
+
+    async def _run(query: str, params: dict[str, Any]) -> list[dict[str, Any]]:
+        result = await tx.run(query, params)
+        return await result.data()
+
+    return _run
+
+
+def driver_executor(driver: AsyncDriver, database: str) -> CypherExecutor:
+    """Cada query en su propia transacción auto-gestionada por el driver.
+
+    Pensado para el grafo LangGraph, que vive más que una petición HTTP: cada paso de
+    la Saga de ``UpdateGraphNode`` se confirma por separado y se compensa si falla uno
+    posterior (Spec 02 §3.5).
+    """
+
+    async def _run(query: str, params: dict[str, Any]) -> list[dict[str, Any]]:
+        records, _summary, _keys = await driver.execute_query(
+            Query(query), params, database_=database
+        )
+        return [record.data() for record in records]
+
+    return _run
 
 
 @dataclass
@@ -64,7 +95,15 @@ class Neo4jRepositories(
 ):
     """Implementación unificada de todos los repositorios usando Neo4j."""
 
-    tx: AsyncTransaction
+    execute_cypher: CypherExecutor
+
+    @classmethod
+    def from_transaction(cls, tx: AsyncTransaction) -> Neo4jRepositories:
+        return cls(execute_cypher=transaction_executor(tx))
+
+    @classmethod
+    def from_driver(cls, driver: AsyncDriver, database: str) -> Neo4jRepositories:
+        return cls(execute_cypher=driver_executor(driver, database))
 
     # ── Helpers ─────────────────────────────────────────────────────────────
 
@@ -72,8 +111,7 @@ class Neo4jRepositories(
         self, query: str, params: dict[str, Any] | None = None
     ) -> list[dict[str, Any]]:
         """Ejecuta query y retorna records como dicts."""
-        result = await self.tx.run(query, params or {})
-        return await result.data()
+        return await self.execute_cypher(query, params or {})
 
     async def _execute_single(
         self, query: str, params: dict[str, Any] | None = None
@@ -411,10 +449,11 @@ class Neo4jRepositories(
         estado: EstadoIntento,
         puntuacion: float,
         metadatos_ocr: str,
+        intento_id: str | None = None,
     ) -> Result[str, GraphError]:
         from mathtutor.domain.entities import generate_id
 
-        intento_id = generate_id()
+        intento_id = intento_id or generate_id()
 
         query = get_query("intentos", "create")
         params = {
@@ -584,6 +623,29 @@ class Neo4jRepositories(
         query = get_query("mastery", "get_all_mastery")
         records = await self._execute(query, {"alumna_id": alumna_id})
         return Success({r["concepto_codigo"]: r["nivel"] for r in records})
+
+    async def get_mastery_records(
+        self, alumna_id: str
+    ) -> Result[list[MasteryRecordDTO], GraphError]:
+        query = get_query("mastery", "get_all_mastery")
+        records = await self._execute(query, {"alumna_id": alumna_id})
+        try:
+            return Success(
+                [
+                    MasteryRecordDTO(
+                        concepto_codigo=r["concepto_codigo"],
+                        concepto_nombre=r["concepto_nombre"],
+                        bloque=r["bloque"],
+                        nivel=r["nivel"],
+                        intentos_totales=r.get("intentos_totales") or 0,
+                        aciertos_consecutivos=r.get("aciertos_consecutivos") or 0,
+                        ultima_actualizacion=require_datetime(r["ultima_actualizacion"]),
+                    )
+                    for r in records
+                ]
+            )
+        except Exception as e:
+            return Failure(GraphError(code="MAPPING_ERROR", message=str(e), operation="map"))
 
     async def update_mastery_ewma(
         self, alumna_id: str, concepto_codigo: str, score: float, alpha: float = 0.3
@@ -768,17 +830,4 @@ class Neo4jRepositories(
 
 async def create_repositories(tx: AsyncTransaction) -> Neo4jRepositories:
     """Factory para crear repositorios con transacción inyectada."""
-    return Neo4jRepositories(tx=tx)
-
-
-async def get_graph_repository() -> Neo4jRepositories:
-    """Dependency para FastAPI - crea repositorios con transacción propia."""
-    manager = get_session_manager()
-    session = manager.driver.session()
-    tx = await session.begin_transaction()
-    try:
-        return Neo4jRepositories(tx=tx)
-    except Exception:
-        await tx.rollback()
-        await session.close()
-        raise
+    return Neo4jRepositories.from_transaction(tx)

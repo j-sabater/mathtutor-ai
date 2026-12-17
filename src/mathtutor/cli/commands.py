@@ -99,7 +99,7 @@ def seed() -> None:
         manager = get_session_manager()
 
         async def _work(tx: AsyncTransaction) -> None:
-            result = await seed_curriculum(Neo4jRepositories(tx))
+            result = await seed_curriculum(Neo4jRepositories.from_transaction(tx))
             if isinstance(result, Failure):
                 # Lanzar provoca el rollback de la transacción completa.
                 raise RuntimeError(result.failure().message)

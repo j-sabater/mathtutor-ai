@@ -316,6 +316,11 @@ def map_recommends_relation(record: Record | dict[str, Any]) -> RecommendsRelati
 # ── Helper ────────────────────────────────────────────────────────────
 
 
+def require_datetime(value: str | datetime | Neo4jDateTime | None) -> datetime:
+    """Convierte un valor de fecha devuelto por Neo4j; falla si falta."""
+    return _require_datetime(value)
+
+
 def _require_datetime(value: str | datetime | Neo4jDateTime | None) -> datetime:
     """Como ``_parse_datetime`` pero para campos obligatorios: falla si falta el valor."""
     parsed = _parse_datetime(value)
