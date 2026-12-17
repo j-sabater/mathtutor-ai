@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from unittest.mock import AsyncMock
+
 import pytest
-import pytest_asyncio
-from unittest.mock import AsyncMock, MagicMock
+from returns.result import Success
 
 from mathtutor.core.config import Settings
 from mathtutor.domain.entities import Concepto, Ejercicio, User
@@ -69,7 +70,9 @@ def sample_user() -> User:
 def sample_pasos() -> list[PasoMatematico]:
     """Pasos matemáticos de prueba."""
     return [
-        PasoMatematico(numero=1, latex=r"\lim_{x \to 0} \frac{\sin x}{x}", descripcion="Límite original"),
+        PasoMatematico(
+            numero=1, latex=r"\lim_{x \to 0} \frac{\sin x}{x}", descripcion="Límite original"
+        ),
         PasoMatematico(numero=2, latex=r"1", descripcion="Límite notable"),
     ]
 
@@ -98,17 +101,11 @@ def mock_ejercicio_repo():
 def mock_llm():
     """Mock de LLMProtocol."""
     from mathtutor.llm.protocol import LLMProtocol, LLMResponse
+
     mock = AsyncMock(spec=LLMProtocol)
     mock.provider_name = "test"
     mock.model_name = "test-model"
-    mock.generate = AsyncMock(return_value=Success(LLMResponse(
-        text="{}",
-        usage={},
-        model="test-model",
-        provider="test"
-    )))
+    mock.generate = AsyncMock(
+        return_value=Success(LLMResponse(text="{}", usage={}, model="test-model", provider="test"))
+    )
     return mock
-
-
-# Import Success/Failure for mocks
-from returns.result import Success, Failure

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Protocol, AsyncIterator, Literal
+from collections.abc import AsyncIterator
+from typing import Any, Literal, Protocol
+
 from pydantic import BaseModel, ConfigDict, Field
 from returns.result import Result
 
@@ -23,7 +25,7 @@ class LLMResponse(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
     text: str
-    usage: dict = Field(default_factory=dict)  # input_tokens, output_tokens, total_tokens
+    usage: dict[str, Any] = Field(default_factory=dict)  # input_tokens, output_tokens, total_tokens
     model: str
     provider: str
 
@@ -59,12 +61,12 @@ class ToolCallingLLM(LLMProtocol, Protocol):
         model_config = ConfigDict(extra="forbid", frozen=True)
         name: str
         description: str
-        parameters: dict  # JSON Schema
+        parameters: dict[str, Any]  # JSON Schema
 
     async def chat_with_tools(
         self,
-        messages: list[dict],  # [{"role": "user", "content": "..."}]
+        messages: list[dict[str, Any]],  # [{"role": "user", "content": "..."}]
         tools: list[Tool],
         tool_choice: Literal["auto", "required", "none"] = "auto",
-        response_format: dict | None = None,
+        response_format: dict[str, Any] | None = None,
     ) -> Result[LLMResponse, LLMError]: ...

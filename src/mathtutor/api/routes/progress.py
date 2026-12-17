@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from mathtutor.api.schemas.v1.progress import ProgressResponse
+from neo4j import AsyncSession
+
 from mathtutor.api.dependencies import get_db_session
+from mathtutor.api.schemas.v1.progress import ProgressResponse
 from mathtutor.core.logging import get_logger
 
 logger = get_logger(__name__)
@@ -19,7 +21,7 @@ router = APIRouter(prefix="/api", tags=["progress"])
 )
 async def get_progress(
     alumna_id: str,
-    session = Depends(get_db_session),
+    session: AsyncSession = Depends(get_db_session),  # noqa: B008
 ) -> ProgressResponse:
     """
     Retorna dashboard completo:
@@ -33,5 +35,5 @@ async def get_progress(
     # TODO: Implementar consulta real a BD
     raise HTTPException(
         status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        detail="Endpoint no implementado aún. Requiere GraphRepository.get_student_profile."
+        detail="Endpoint no implementado aún. Requiere GraphRepository.get_student_profile.",
     )

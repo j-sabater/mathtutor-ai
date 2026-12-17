@@ -4,19 +4,17 @@ from __future__ import annotations
 
 import pytest
 import sympy as sp
+from returns.result import Failure, Success
 
-from mathtutor.domain.value_objects import StepValidation, ErrorClassification
 from mathtutor.agent.tools.error_classifier import (
     DefaultErrorClassifierEngine,
-    _detect_missing_chain_rule,
-    _detect_sign_error,
+    _detect_domain_error,
     _detect_lhopital_misuse,
     _detect_limit_indeterminate_not_resolved,
-    _detect_integral_constant_missing,
-    _detect_algebraic_simplification_error,
-    _detect_domain_error,
+    _detect_missing_chain_rule,
+    _detect_sign_error,
 )
-from returns.result import Success, Failure
+from mathtutor.domain.value_objects import StepValidation
 
 
 class TestDefaultErrorClassifierEngine:
@@ -36,10 +34,10 @@ class TestDefaultErrorClassifierEngine:
             es_correcto=False,
             mensaje_feedback="",
         )
-        expected = sp.diff(sp.sin(sp.Symbol('x')**2), sp.Symbol('x'))  # 2*x*cos(x**2)
+        expected = sp.diff(sp.sin(sp.Symbol("x") ** 2), sp.Symbol("x"))  # 2*x*cos(x**2)
 
         result = classifier.classify(validation, expected)
-        assert result.is_success()
+        assert isinstance(result, Success)
         classification = result.unwrap()
         assert classification.patron_codigo == "ERR-CHAIN-RULE"
         assert classification.confianza == 0.95
@@ -57,7 +55,7 @@ class TestDefaultErrorClassifierEngine:
         expected = sp.sympify("2*x")  # Correcto es positivo
 
         result = classifier.classify(validation, expected)
-        assert result.is_success()
+        assert isinstance(result, Success)
         classification = result.unwrap()
         assert classification.patron_codigo == "ERR-SIGN-ERROR"
 
@@ -74,7 +72,7 @@ class TestDefaultErrorClassifierEngine:
         expected = sp.sympify("x")
 
         result = classifier.classify(validation, expected)
-        assert result.is_success()
+        assert isinstance(result, Success)
         classification = result.unwrap()
         assert classification.patron_codigo == "ERR-LHOPITAL-MISUSE"
 
@@ -91,7 +89,7 @@ class TestDefaultErrorClassifierEngine:
         expected = sp.sympify("1")
 
         result = classifier.classify(validation, expected)
-        assert result.is_success()
+        assert isinstance(result, Success)
         classification = result.unwrap()
         assert classification.patron_codigo == "ERR-LIM-INDET"
 
@@ -105,10 +103,10 @@ class TestDefaultErrorClassifierEngine:
             es_correcto=False,
             mensaje_feedback="",
         )
-        expected = sp.Add(sp.Symbol('x')**2, sp.Symbol('C'))  # x^2 + C
+        expected = sp.Add(sp.Symbol("x") ** 2, sp.Symbol("C"))  # x^2 + C
 
         result = classifier.classify(validation, expected)
-        assert result.is_success()
+        assert isinstance(result, Success)
         classification = result.unwrap()
         assert classification.patron_codigo == "ERR-INT-CONSTANT"
 
@@ -125,7 +123,7 @@ class TestDefaultErrorClassifierEngine:
         expected = sp.sympify("x")
 
         result = classifier.classify(validation, expected)
-        assert result.is_success()
+        assert isinstance(result, Success)
         classification = result.unwrap()
         assert classification.patron_codigo == "ERR-UNCATEGORIZED"
         assert classification.confianza == 0.5
@@ -143,7 +141,7 @@ class TestDefaultErrorClassifierEngine:
         expected = sp.sympify("2*x")
 
         result = classifier.classify(validation, expected)
-        assert result.is_failure()
+        assert isinstance(result, Failure)
 
 
 class TestRuleFunctions:
@@ -158,7 +156,7 @@ class TestRuleFunctions:
             es_correcto=False,
             mensaje_feedback="",
         )
-        expected = sp.diff(sp.sin(sp.Symbol('x')**2), sp.Symbol('x'))
+        expected = sp.diff(sp.sin(sp.Symbol("x") ** 2), sp.Symbol("x"))
         assert _detect_missing_chain_rule(validation, expected) is True
 
     def test_detect_sign_error(self):
@@ -199,8 +197,8 @@ class TestRuleFunctions:
     def test_detect_limit_indeterminate(self):
         validation = StepValidation(
             paso_numero=1,
-            latex_original=r"0/0",
-            latex_normalizado=r"0/0",
+            latex_original=r"\lim_{x \to 0} \frac{0}{0}",
+            latex_normalizado=r"limit(0/0, x, 0)",
             expresion_sympy="0/0",
             es_correcto=False,
             mensaje_feedback="",

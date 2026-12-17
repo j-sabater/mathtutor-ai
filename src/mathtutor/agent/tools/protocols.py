@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from typing import Protocol, Literal, Annotated
+from typing import Annotated, Any, Literal, Protocol
+
 from pydantic import BaseModel, ConfigDict, Field
 from returns.result import Result
-import sympy as sp
-
 
 # ── SymPy Error Types ──────────────────────────────────────────────────
+
 
 class SymPyError(BaseModel):
     """Error estructurado de operaciones SymPy."""
@@ -16,16 +16,23 @@ class SymPyError(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     code: Literal[
-        "PARSE_ERROR", "SIMPLIFY_ERROR", "EQUALS_ERROR",
-        "DIFF_ERROR", "INTEGRATE_ERROR", "LIMIT_ERROR",
-        "SOLVE_ERROR", "NSIMPLIFY_ERROR", "TIMEOUT"
+        "PARSE_ERROR",
+        "SIMPLIFY_ERROR",
+        "EQUALS_ERROR",
+        "DIFF_ERROR",
+        "INTEGRATE_ERROR",
+        "LIMIT_ERROR",
+        "SOLVE_ERROR",
+        "NSIMPLIFY_ERROR",
+        "TIMEOUT",
     ]
     message: str
     latex_input: str | None = None
-    details: dict = Field(default_factory=dict)
+    details: dict[str, Any] = Field(default_factory=dict)
 
 
 # ── Atomic Operation Contracts ─────────────────────────────────────────
+
 
 class ParseLatexRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -101,10 +108,13 @@ class NsimplifyRequest(BaseModel):
 
 # ── SymPyTool Protocol ─────────────────────────────────────────────────
 
+
 class SymPyToolProtocol(Protocol):
     """Interfaz del oráculo matemático determinista."""
 
-    async def parse_latex(self, req: ParseLatexRequest) -> Result[ParseLatexResponse, SymPyError]: ...
+    async def parse_latex(
+        self, req: ParseLatexRequest
+    ) -> Result[ParseLatexResponse, SymPyError]: ...
 
     async def simplify(self, req: SimplifyRequest) -> Result[ParseLatexResponse, SymPyError]: ...
 

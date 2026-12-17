@@ -4,18 +4,23 @@ from __future__ import annotations
 
 import pytest
 import sympy as sp
+from returns.result import Failure, Success
 
-from mathtutor.domain.entities import Concepto, BloqueConcepto
-from mathtutor.domain.value_objects import PasoMatematico
+from mathtutor.domain.entities import BloqueConcepto, Concepto
 from mathtutor.domain.rules import (
-    validate_prerequisite_dag,
-    validate_test_weights_sum,
-    validate_mastery_bounds,
+    ConfidenceError,
+    CycleError,
+    ParseError,
+    SequenceError,
+    WeightError,
     validate_latex_parseable,
+    validate_mastery_bounds,
     validate_ocr_confidence,
     validate_paso_sequencial,
-    CycleError, WeightError, BoundError, ParseError, ConfidenceError, SequenceError,
+    validate_prerequisite_dag,
+    validate_test_weights_sum,
 )
+from mathtutor.domain.value_objects import PasoMatematico
 
 
 class TestValidatePrerequisiteDAG:
@@ -23,22 +28,70 @@ class TestValidatePrerequisiteDAG:
 
     def test_valid_dag_no_cycles(self):
         conceptos = [
-            Concepto(codigo="LIM-01", nombre="Límite", bloque=BloqueConcepto.LIMITES, nivel=1, descripcion="", latex_definicion="x", prerequisitos_codigos=[]),
-            Concepto(codigo="LIM-02", nombre="Límites laterales", bloque=BloqueConcepto.LIMITES, nivel=1, descripcion="", latex_definicion="x", prerequisitos_codigos=["LIM-01"]),
-            Concepto(codigo="LIM-03", nombre="L'Hôpital", bloque=BloqueConcepto.LIMITES, nivel=2, descripcion="", latex_definicion="x", prerequisitos_codigos=["LIM-01", "DER-01"]),
+            Concepto(
+                codigo="LIM-01",
+                nombre="Límite",
+                bloque=BloqueConcepto.LIMITES,
+                nivel=1,
+                descripcion="",
+                latex_definicion="x",
+                prerequisitos_codigos=[],
+            ),
+            Concepto(
+                codigo="LIM-02",
+                nombre="Límites laterales",
+                bloque=BloqueConcepto.LIMITES,
+                nivel=1,
+                descripcion="",
+                latex_definicion="x",
+                prerequisitos_codigos=["LIM-01"],
+            ),
+            Concepto(
+                codigo="LIM-03",
+                nombre="L'Hôpital",
+                bloque=BloqueConcepto.LIMITES,
+                nivel=2,
+                descripcion="",
+                latex_definicion="x",
+                prerequisitos_codigos=["LIM-01", "DER-01"],
+            ),
         ]
         result = validate_prerequisite_dag(conceptos)
-        assert result.is_success()
+        assert isinstance(result, Success)
 
     def test_cycle_detected(self):
-        # Crear ciclo: A -> B -> C -> A
+        # Crear ciclo: LIM-01 -> LIM-02 -> LIM-03 -> LIM-01
         conceptos = [
-            Concepto(codigo="A-01", nombre="A", bloque=BloqueConcepto.LIMITES, nivel=1, descripcion="", latex_definicion="x", prerequisitos_codigos=["C-01"]),
-            Concepto(codigo="B-01", nombre="B", bloque=BloqueConcepto.LIMITES, nivel=1, descripcion="", latex_definicion="x", prerequisitos_codigos=["A-01"]),
-            Concepto(codigo="C-01", nombre="C", bloque=BloqueConcepto.LIMITES, nivel=1, descripcion="", latex_definicion="x", prerequisitos_codigos=["B-01"]),
+            Concepto(
+                codigo="LIM-01",
+                nombre="A",
+                bloque=BloqueConcepto.LIMITES,
+                nivel=1,
+                descripcion="",
+                latex_definicion="x",
+                prerequisitos_codigos=["LIM-03"],
+            ),
+            Concepto(
+                codigo="LIM-02",
+                nombre="B",
+                bloque=BloqueConcepto.LIMITES,
+                nivel=1,
+                descripcion="",
+                latex_definicion="x",
+                prerequisitos_codigos=["LIM-01"],
+            ),
+            Concepto(
+                codigo="LIM-03",
+                nombre="C",
+                bloque=BloqueConcepto.LIMITES,
+                nivel=1,
+                descripcion="",
+                latex_definicion="x",
+                prerequisitos_codigos=["LIM-02"],
+            ),
         ]
         result = validate_prerequisite_dag(conceptos)
-        assert result.is_failure()
+        assert isinstance(result, Failure)
         assert isinstance(result.failure(), CycleError)
 
 
@@ -48,33 +101,33 @@ class TestValidateTestWeightsSum:
     def test_valid_weights_sum(self):
         tests = [("LIM-01", 0.6, True), ("LIM-02", 0.4, False)]
         result = validate_test_weights_sum("ej-1", tests)
-        assert result.is_success()
+        assert isinstance(result, Success)
 
     def test_invalid_weights_sum(self):
         tests = [("LIM-01", 0.5, True), ("LIM-02", 0.3, False)]  # Suma = 0.8
         result = validate_test_weights_sum("ej-1", tests)
-        assert result.is_failure()
+        assert isinstance(result, Failure)
         assert isinstance(result.failure(), WeightError)
 
     def test_weights_tolerance(self):
         # 1.0 ± 0.001
         tests = [("LIM-01", 0.333, False), ("LIM-02", 0.333, False), ("LIM-03", 0.334, True)]
         result = validate_test_weights_sum("ej-1", tests)
-        assert result.is_success()
+        assert isinstance(result, Success)
 
 
 class TestValidateMasteryBounds:
     """Tests para RV-03: Mastery en [0.0, 1.0]."""
 
     def test_valid_bounds(self):
-        assert validate_mastery_bounds(0.0).is_success()
-        assert validate_mastery_bounds(0.5).is_success()
-        assert validate_mastery_bounds(1.0).is_success()
+        assert isinstance(validate_mastery_bounds(0.0), Success)
+        assert isinstance(validate_mastery_bounds(0.5), Success)
+        assert isinstance(validate_mastery_bounds(1.0), Success)
 
     def test_invalid_bounds(self):
-        assert validate_mastery_bounds(-0.1).is_failure()
-        assert validate_mastery_bounds(1.1).is_failure()
-        assert validate_mastery_bounds(-1.0).is_failure()
+        assert isinstance(validate_mastery_bounds(-0.1), Failure)
+        assert isinstance(validate_mastery_bounds(1.1), Failure)
+        assert isinstance(validate_mastery_bounds(-1.0), Failure)
 
 
 class TestValidateLatexParseable:
@@ -82,12 +135,12 @@ class TestValidateLatexParseable:
 
     def test_valid_latex(self):
         result = validate_latex_parseable(r"\frac{d}{dx}x^2")
-        assert result.is_success()
+        assert isinstance(result, Success)
         assert isinstance(result.unwrap(), sp.Expr)
 
     def test_invalid_latex(self):
         result = validate_latex_parseable("invalid{latex")
-        assert result.is_failure()
+        assert isinstance(result, Failure)
         assert isinstance(result.failure(), ParseError)
 
 
@@ -96,16 +149,16 @@ class TestValidateOcrConfidence:
 
     def test_high_confidence(self):
         result = validate_ocr_confidence(0.9, threshold=0.7)
-        assert result.is_success()
+        assert isinstance(result, Success)
 
     def test_low_confidence(self):
         result = validate_ocr_confidence(0.5, threshold=0.7)
-        assert result.is_failure()
+        assert isinstance(result, Failure)
         assert isinstance(result.failure(), ConfidenceError)
 
     def test_exact_threshold(self):
         result = validate_ocr_confidence(0.7, threshold=0.7)
-        assert result.is_success()
+        assert isinstance(result, Success)
 
 
 class TestValidatePasoSequencial:
@@ -118,11 +171,11 @@ class TestValidatePasoSequencial:
             PasoMatematico(numero=3, latex=r"2"),
         ]
         result = validate_paso_sequencial(pasos)
-        assert result.is_success()
+        assert isinstance(result, Success)
 
     def test_empty_sequence(self):
         result = validate_paso_sequencial([])
-        assert result.is_failure()
+        assert isinstance(result, Failure)
         assert isinstance(result.failure(), SequenceError)
 
     def test_gap_in_sequence(self):
@@ -131,7 +184,7 @@ class TestValidatePasoSequencial:
             PasoMatematico(numero=3, latex=r"2"),  # Falta paso 2
         ]
         result = validate_paso_sequencial(pasos)
-        assert result.is_failure()
+        assert isinstance(result, Failure)
 
     def test_duplicate_numbers(self):
         pasos = [
@@ -139,9 +192,12 @@ class TestValidatePasoSequencial:
             PasoMatematico(numero=1, latex=r"2x"),  # Duplicado
         ]
         result = validate_paso_sequencial(pasos)
-        assert result.is_failure()
+        assert isinstance(result, Failure)
 
     def test_empty_latex(self):
-        pasos = [PasoMatematico(numero=1, latex="")]  # LaTeX vacío
-        result = validate_paso_sequencial(pasos)
-        assert result.is_failure()
+        # Pydantic validation catches empty LaTeX before rule validation
+        # Test with valid LaTeX but check rule detects empty string
+        from pydantic import ValidationError as PydanticValidationError
+
+        with pytest.raises(PydanticValidationError):
+            PasoMatematico(numero=1, latex="")  # LaTeX vacío - falla en validación de modelo

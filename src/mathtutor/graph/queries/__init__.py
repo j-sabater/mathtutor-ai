@@ -5,6 +5,7 @@ para uso en los repositorios. Las queries usan parámetros ($param) exclusivamen
 nunca interpolación de strings.
 """
 
+import os
 from pathlib import Path
 
 _QUERIES_DIR = Path(__file__).parent
@@ -31,9 +32,9 @@ def _load_queries(filename: str) -> dict[str, str]:
     filepath = _QUERIES_DIR / filename
     content = filepath.read_text(encoding="utf-8")
 
-    queries = {}
-    current_name = None
-    current_lines = []
+    queries: dict[str, str] = {}
+    current_name: str | None = None
+    current_lines: list[str] = []
 
     for line in content.splitlines():
         stripped = line.strip()
@@ -48,7 +49,21 @@ def _load_queries(filename: str) -> dict[str, str]:
         elif stripped.startswith("--") and current_name is None:
             # Primer comentario del archivo o entre queries sin nombre explícito
             # Usar como nombre si parece un título
-            if any(kw in stripped.lower() for kw in ["create", "read", "update", "delete", "link", "get", "seed", "verify", "top", "reset"]):
+            if any(
+                kw in stripped.lower()
+                for kw in [
+                    "create",
+                    "read",
+                    "update",
+                    "delete",
+                    "link",
+                    "get",
+                    "seed",
+                    "verify",
+                    "top",
+                    "reset",
+                ]
+            ):
                 if current_name and current_lines:
                     queries[current_name] = "\n".join(current_lines).strip()
                 current_name = stripped.lstrip("- ").strip()
@@ -89,7 +104,7 @@ def get_query_flat(key: str) -> str:
 
 
 # Validación en import: verificar que no hay interpolación de strings
-def _validate_no_interpolation():
+def _validate_no_interpolation() -> None:
     """Verifica que las queries usan solo parámetros $param."""
     import re
 
@@ -97,8 +112,8 @@ def _validate_no_interpolation():
         (r'f".*\{', "f-string interpolation"),
         (r"'.*\{.*\}'", "string format with braces"),
         (r'".*\{.*\}"', "string format with braces"),
-        (r'\.format\(', ".format() call"),
-        (r'%\{', "% formatting"),
+        (r"\.format\(", ".format() call"),
+        (r"%\{", "% formatting"),
     ]
 
     for category, queries in CYPHER_QUERIES.items():
@@ -107,15 +122,17 @@ def _validate_no_interpolation():
                 matches = re.findall(pattern, query)
                 if matches:
                     # Permitir en comentarios
-                    code_lines = [l for l in query.splitlines() if not l.strip().startswith("--")]
+                    code_lines = [
+                        line for line in query.splitlines() if not line.strip().startswith("--")
+                    ]
                     code = "\n".join(code_lines)
                     if re.search(pattern, code):
                         raise ValueError(
-                            f"Query '{category}.{name}' usa interpolación prohibida ({desc}): {matches}"
+                            f"Query '{category}.{name}' usa interpolación "
+                            f"prohibida ({desc}): {matches}"
                         )
 
 
 # Ejecutar validación al importar (solo en debug)
-import os
 if os.getenv("MATHTUTOR_VALIDATE_QUERIES", "0") == "1":
     _validate_no_interpolation()

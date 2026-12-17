@@ -2,18 +2,17 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Annotated
+from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
-from returns.result import Result, Success, Failure
 import sympy as sp
+from pydantic import BaseModel, ConfigDict, Field
+from returns.result import Failure, Result, Success
 
 from mathtutor.domain.entities import Concepto
 from mathtutor.domain.value_objects import PasoMatematico
 
-
 # ── Error Types ──────────────────────────────────────────────────────────
+
 
 class DomainRuleError(BaseModel):
     """Error base para reglas de dominio."""
@@ -21,7 +20,7 @@ class DomainRuleError(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     code: str
     message: str
-    context: dict = Field(default_factory=dict)
+    context: dict[str, Any] = Field(default_factory=dict)
 
 
 class CycleError(DomainRuleError):
@@ -55,6 +54,7 @@ class SequenceError(DomainRuleError):
 
 
 # ── Rule Functions ───────────────────────────────────────────────────────
+
 
 def validate_prerequisite_dag(conceptos: list[Concepto]) -> Result[None, CycleError]:
     """
@@ -95,16 +95,16 @@ def validate_prerequisite_dag(conceptos: list[Concepto]) -> Result[None, CycleEr
 
 def validate_test_weights_sum(
     ejercicio_id: str,
-    tests: list[tuple[str, float, bool]]  # (concepto_codigo, peso, es_principal)
+    tests: list[tuple[str, float, bool]],  # (concepto_codigo, peso, es_principal)
 ) -> Result[None, WeightError]:
     """
     RV-02: Suma de pesos en :TESTS salientes = 1.0 ± 0.001.
     """
     total = sum(peso for _, peso, _ in tests)
     if abs(total - 1.0) > 0.001:
-        return Failure(WeightError(
-            context={"ejercicio_id": ejercicio_id, "suma_pesos": total, "tests": tests}
-        ))
+        return Failure(
+            WeightError(context={"ejercicio_id": ejercicio_id, "suma_pesos": total, "tests": tests})
+        )
     return Success(None)
 
 
@@ -123,13 +123,16 @@ def validate_latex_parseable(latex: str) -> Result[sp.Expr, ParseError]:
     """
     try:
         import latex2sympy2 as l2s
+
         expr = l2s.latex2sympy(latex)
         return Success(expr)
     except Exception as e:
         return Failure(ParseError(context={"latex": latex, "error": str(e)}))
 
 
-def validate_ocr_confidence(confidence: float, threshold: float = 0.7) -> Result[None, ConfidenceError]:
+def validate_ocr_confidence(
+    confidence: float, threshold: float = 0.7
+) -> Result[None, ConfidenceError]:
     """
     RV-05: confidence >= threshold para auto-aceptar.
     """
@@ -148,11 +151,15 @@ def validate_paso_sequencial(pasos: list[PasoMatematico]) -> Result[None, Sequen
     expected = 1
     for paso in pasos:
         if paso.numero != expected:
-            return Failure(SequenceError(context={
-                "expected": expected,
-                "got": paso.numero,
-                "paso": paso.model_dump(),
-            }))
+            return Failure(
+                SequenceError(
+                    context={
+                        "expected": expected,
+                        "got": paso.numero,
+                        "paso": paso.model_dump(),
+                    }
+                )
+            )
         if not paso.latex or not paso.latex.strip():
             return Failure(SequenceError(context={"error": "LaTeX vacío", "paso": paso.numero}))
         expected += 1
@@ -162,27 +169,34 @@ def validate_paso_sequencial(pasos: list[PasoMatematico]) -> Result[None, Sequen
 
 # ── Additional Validation Helpers ────────────────────────────────────────
 
+
 def validate_concepto_codigo_format(codigo: str) -> Result[None, DomainRuleError]:
     """Valida formato BLOQUE-NN (ej. DER-03)."""
     import re
+
     if not re.match(r"^[A-Z]{3}-\d{2}$", codigo):
-        return Failure(DomainRuleError(
-            code="INVALID_CODIGO_FORMAT",
-            message=f"Código '{codigo}' no sigue patrón BLOQUE-NN",
-            context={"codigo": codigo},
-        ))
+        return Failure(
+            DomainRuleError(
+                code="INVALID_CODIGO_FORMAT",
+                message=f"Código '{codigo}' no sigue patrón BLOQUE-NN",
+                context={"codigo": codigo},
+            )
+        )
     return Success(None)
 
 
 def validate_patron_codigo_format(codigo: str) -> Result[None, DomainRuleError]:
     """Valida formato ERR-XXX-XXX."""
     import re
+
     if not re.match(r"^ERR-[A-Z0-9-]+$", codigo):
-        return Failure(DomainRuleError(
-            code="INVALID_PATRON_CODIGO",
-            message=f"Código de patrón '{codigo}' inválido",
-            context={"codigo": codigo},
-        ))
+        return Failure(
+            DomainRuleError(
+                code="INVALID_PATRON_CODIGO",
+                message=f"Código de patrón '{codigo}' inválido",
+                context={"codigo": codigo},
+            )
+        )
     return Success(None)
 
 

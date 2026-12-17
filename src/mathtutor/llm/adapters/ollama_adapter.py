@@ -2,19 +2,20 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+
 import httpx
-from typing import AsyncIterator
-from returns.result import Result, Success, Failure
+from returns.result import Failure, Result, Success
 
 from mathtutor.llm.protocol import (
+    LLMError,
     LLMProtocol,
     LLMRequest,
     LLMResponse,
-    LLMError,
 )
 
 
-class OllamaAdapter(LLMProtocol):
+class OllamaAdapter(LLMProtocol):  # type: ignore[misc]
     """Adapter para Ollama API local."""
 
     provider_name = "ollama"
@@ -42,26 +43,32 @@ class OllamaAdapter(LLMProtocol):
             resp.raise_for_status()
             data = resp.json()
 
-            return Success(LLMResponse(
-                text=data.get("response", ""),
-                usage={},  # Ollama no devuelve usage por defecto
-                model=self.model_name,
-                provider=self.provider_name,
-            ))
+            return Success(
+                LLMResponse(
+                    text=data.get("response", ""),
+                    usage={},  # Ollama no devuelve usage por defecto
+                    model=self.model_name,
+                    provider=self.provider_name,
+                )
+            )
         except httpx.HTTPStatusError as e:
-            return Failure(LLMError(
-                code="OLLAMA_HTTP_ERROR",
-                message=f"HTTP {e.response.status_code}: {e.response.text}",
-                provider=self.provider_name,
-                recoverable=e.response.status_code in (429, 500, 503),
-            ))
+            return Failure(
+                LLMError(
+                    code="OLLAMA_HTTP_ERROR",
+                    message=f"HTTP {e.response.status_code}: {e.response.text}",
+                    provider=self.provider_name,
+                    recoverable=e.response.status_code in (429, 500, 503),
+                )
+            )
         except Exception as e:
-            return Failure(LLMError(
-                code="OLLAMA_ERROR",
-                message=str(e),
-                provider=self.provider_name,
-                recoverable=False,
-            ))
+            return Failure(
+                LLMError(
+                    code="OLLAMA_ERROR",
+                    message=str(e),
+                    provider=self.provider_name,
+                    recoverable=False,
+                )
+            )
 
     async def stream(self, request: LLMRequest) -> AsyncIterator[str]:
         prompt = request.prompt
@@ -83,6 +90,7 @@ class OllamaAdapter(LLMProtocol):
             async for line in resp.aiter_lines():
                 if line:
                     import json
+
                     data = json.loads(line)
                     if "response" in data:
                         yield data["response"]

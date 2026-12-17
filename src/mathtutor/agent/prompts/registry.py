@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined, Template
 from pydantic import BaseModel, ConfigDict, Field
@@ -11,8 +11,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 class PromptContext(BaseModel):
     """Contexto base para todos los prompts."""
+
     model_config = ConfigDict(extra="forbid", frozen=True)
-    
+
     trace_id: str
     alumna_id: str
     ejercicio_id: str
@@ -20,6 +21,7 @@ class PromptContext(BaseModel):
 
 class GenerateExerciseContext(PromptContext):
     """Contexto para generación de ejercicios."""
+
     concepto_codigo: str
     concepto_nombre: str
     concepto_bloque: str
@@ -33,6 +35,7 @@ class GenerateExerciseContext(PromptContext):
 
 class ExplainErrorContext(PromptContext):
     """Contexto para explicación de errores."""
+
     patron_codigo: str
     patron_nombre: str
     paso_numero: int
@@ -44,6 +47,7 @@ class ExplainErrorContext(PromptContext):
 
 class CorrectionFeedbackContext(PromptContext):
     """Contexto para feedback de corrección global."""
+
     puntuacion_global: float
     validaciones: list[dict[str, Any]]
     errores_clasificados: list[dict[str, Any]]
@@ -51,7 +55,7 @@ class CorrectionFeedbackContext(PromptContext):
 
 class PromptRegistry:
     """Registro de plantillas Jinja2 versionadas."""
-    
+
     def __init__(self, base_path: Path | str = "src/mathtutor/agent/prompts"):
         self.base_path = Path(base_path)
         self.versions_path = self.base_path / "versions"
@@ -63,7 +67,7 @@ class PromptRegistry:
             lstrip_blocks=True,
         )
         self._cache: dict[str, Template] = {}
-    
+
     def _get_version_path(self, version: str) -> Path:
         """Resuelve versión (current -> latest)."""
         if version == "current":
@@ -72,25 +76,27 @@ class PromptRegistry:
             if current_link.is_symlink():
                 return current_link.resolve()
             # Fallback: buscar la versión más alta
-            versions = sorted([d.name for d in self.versions_path.iterdir() 
-                             if d.is_dir() and d.name.startswith("v")])
+            versions = sorted(
+                [
+                    d.name
+                    for d in self.versions_path.iterdir()
+                    if d.is_dir() and d.name.startswith("v")
+                ]
+            )
             if versions:
                 return self.versions_path / versions[-1]
         return self.versions_path / version
-    
+
     def render(
-        self, 
-        template_name: str, 
-        context: dict[str, Any] | BaseModel, 
-        version: str = "current"
+        self, template_name: str, context: dict[str, Any] | BaseModel, version: str = "current"
     ) -> str:
         """Renderiza plantilla con contexto."""
         if isinstance(context, BaseModel):
             context = context.model_dump()
-        
+
         version_path = self._get_version_path(version)
         template_path = version_path / template_name
-        
+
         cache_key = f"{version}/{template_name}"
         if cache_key not in self._cache:
             if not template_path.exists():
@@ -98,17 +104,16 @@ class PromptRegistry:
             self._cache[cache_key] = self._env.from_string(
                 template_path.read_text(encoding="utf-8")
             )
-        
+
         template = self._cache[cache_key]
         return template.render(**context)
-    
+
     def list_versions(self) -> list[str]:
         """Lista versiones disponibles."""
-        return sorted([
-            d.name for d in self.versions_path.iterdir() 
-            if d.is_dir() and d.name.startswith("v")
-        ])
-    
+        return sorted(
+            [d.name for d in self.versions_path.iterdir() if d.is_dir() and d.name.startswith("v")]
+        )
+
     def list_templates(self, version: str = "current") -> list[str]:
         """Lista plantillas en una versión."""
         version_path = self._get_version_path(version)

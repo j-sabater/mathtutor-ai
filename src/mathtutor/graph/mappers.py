@@ -2,34 +2,33 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from typing import Any
-import json
 
 from neo4j import Record
 
 from mathtutor.domain.entities import (
+    BloqueConcepto,
     Concepto,
     Ejercicio,
-    Intento,
-    PatronDeError,
-    User,
-    SesionEstudio,
-    TestRelation,
-    MasteryLevel,
-    HasErrorRelation,
-    RecommendsRelation,
-    BloqueConcepto,
-    TipoEjercicio,
     EstadoIntento,
     FuenteEjercicio,
-    TipoPrerequisito,
-    RolUsuario,
+    HasErrorRelation,
+    Intento,
+    MasteryLevel,
+    PatronDeError,
     RazonRecomendacion,
+    RecommendsRelation,
+    RolUsuario,
+    SesionEstudio,
+    TestRelation,
+    TipoEjercicio,
+    User,
 )
 
-
 # ── Concepto Mappers ──────────────────────────────────────────────────
+
 
 def map_concepto_to_node(concepto: Concepto) -> dict[str, Any]:
     """Convierte entidad Concepto a propiedades de nodo Neo4j."""
@@ -42,12 +41,16 @@ def map_concepto_to_node(concepto: Concepto) -> dict[str, Any]:
         "descripcion": concepto.descripcion,
         "latex_definicion": concepto.latex_definicion,
         "prerequisitos_codigos": concepto.prerequisitos_codigos,
-        "created_at": concepto.created_at.isoformat() if isinstance(concepto.created_at, datetime) else concepto.created_at,
-        "updated_at": concepto.updated_at.isoformat() if isinstance(concepto.updated_at, datetime) else concepto.updated_at,
+        "created_at": concepto.created_at.isoformat()
+        if isinstance(concepto.created_at, datetime)
+        else concepto.created_at,
+        "updated_at": concepto.updated_at.isoformat()
+        if isinstance(concepto.updated_at, datetime)
+        else concepto.updated_at,
     }
 
 
-def map_node_to_concepto(record: Record | dict) -> Concepto:
+def map_node_to_concepto(record: Record | dict[str, Any]) -> Concepto:
     """Convierte registro Neo4j a entidad Concepto."""
     data = dict(record) if isinstance(record, Record) else record
     props = data.get("c", data)  # Handle both (c) and c.property patterns
@@ -68,6 +71,7 @@ def map_node_to_concepto(record: Record | dict) -> Concepto:
 
 # ── Ejercicio Mappers ─────────────────────────────────────────────────
 
+
 def map_ejercicio_to_node(ejercicio: Ejercicio) -> dict[str, Any]:
     return {
         "id": ejercicio.id,
@@ -80,12 +84,16 @@ def map_ejercicio_to_node(ejercicio: Ejercicio) -> dict[str, Any]:
         "metadata_json": ejercicio.metadata_json,
         "solucion_canonica_latex": ejercicio.solucion_canonica_latex,
         "pasos_solucion": json.dumps(ejercicio.pasos_solucion, ensure_ascii=False),
-        "created_at": ejercicio.created_at.isoformat() if isinstance(ejercicio.created_at, datetime) else ejercicio.created_at,
-        "updated_at": ejercicio.updated_at.isoformat() if isinstance(ejercicio.updated_at, datetime) else ejercicio.updated_at,
+        "created_at": ejercicio.created_at.isoformat()
+        if isinstance(ejercicio.created_at, datetime)
+        else ejercicio.created_at,
+        "updated_at": ejercicio.updated_at.isoformat()
+        if isinstance(ejercicio.updated_at, datetime)
+        else ejercicio.updated_at,
     }
 
 
-def map_node_to_ejercicio(record: Record | dict) -> Ejercicio:
+def map_node_to_ejercicio(record: Record | dict[str, Any]) -> Ejercicio:
     data = dict(record) if isinstance(record, Record) else record
     props = data.get("e", data)
 
@@ -107,6 +115,7 @@ def map_node_to_ejercicio(record: Record | dict) -> Ejercicio:
 
 # ── Intento Mappers ───────────────────────────────────────────────────
 
+
 def map_intento_to_node(intento: Intento) -> dict[str, Any]:
     return {
         "id": intento.id,
@@ -118,12 +127,16 @@ def map_intento_to_node(intento: Intento) -> dict[str, Any]:
         "estado": intento.estado.value,
         "puntuacion": intento.puntuacion,
         "metadatos_ocr": intento.metadatos_ocr,
-        "created_at": intento.created_at.isoformat() if isinstance(intento.created_at, datetime) else intento.created_at,
-        "corregido_at": intento.corregido_at.isoformat() if intento.corregido_at and isinstance(intento.corregido_at, datetime) else intento.corregido_at,
+        "created_at": intento.created_at.isoformat()
+        if isinstance(intento.created_at, datetime)
+        else intento.created_at,
+        "corregido_at": intento.corregido_at.isoformat()
+        if intento.corregido_at and isinstance(intento.corregido_at, datetime)
+        else intento.corregido_at,
     }
 
 
-def map_node_to_intento(record: Record | dict) -> Intento:
+def map_node_to_intento(record: Record | dict[str, Any]) -> Intento:
     data = dict(record) if isinstance(record, Record) else record
     props = data.get("i", data)
 
@@ -144,6 +157,7 @@ def map_node_to_intento(record: Record | dict) -> Intento:
 
 # ── PatronDeError Mappers ─────────────────────────────────────────────
 
+
 def map_patron_to_node(patron: PatronDeError) -> dict[str, Any]:
     return {
         "id": patron.id,
@@ -155,12 +169,16 @@ def map_patron_to_node(patron: PatronDeError) -> dict[str, Any]:
         "frecuencia_global": patron.frecuencia_global,
         "ejemplo_latex": patron.ejemplo_latex,
         "correccion_latex": patron.correccion_latex,
-        "created_at": patron.created_at.isoformat() if isinstance(patron.created_at, datetime) else patron.created_at,
-        "updated_at": patron.updated_at.isoformat() if isinstance(patron.updated_at, datetime) else patron.updated_at,
+        "created_at": patron.created_at.isoformat()
+        if isinstance(patron.created_at, datetime)
+        else patron.created_at,
+        "updated_at": patron.updated_at.isoformat()
+        if isinstance(patron.updated_at, datetime)
+        else patron.updated_at,
     }
 
 
-def map_node_to_patron(record: Record | dict) -> PatronDeError:
+def map_node_to_patron(record: Record | dict[str, Any]) -> PatronDeError:
     data = dict(record) if isinstance(record, Record) else record
     props = data.get("p", data)
 
@@ -181,17 +199,20 @@ def map_node_to_patron(record: Record | dict) -> PatronDeError:
 
 # ── User Mappers ──────────────────────────────────────────────────────
 
+
 def map_user_to_node(user: User) -> dict[str, Any]:
     return {
         "id": user.id,
         "nombre": user.nombre,
         "email": user.email,
         "rol": user.rol.value,
-        "created_at": user.created_at.isoformat() if isinstance(user.created_at, datetime) else user.created_at,
+        "created_at": user.created_at.isoformat()
+        if isinstance(user.created_at, datetime)
+        else user.created_at,
     }
 
 
-def map_node_to_user(record: Record | dict) -> User:
+def map_node_to_user(record: Record | dict[str, Any]) -> User:
     data = dict(record) if isinstance(record, Record) else record
     props = data.get("u", data)
 
@@ -206,19 +227,26 @@ def map_node_to_user(record: Record | dict) -> User:
 
 # ── SesionEstudio Mappers ─────────────────────────────────────────────
 
+
 def map_sesion_to_node(sesion: SesionEstudio) -> dict[str, Any]:
     return {
         "id": sesion.id,
         "alumna_id": sesion.alumna_id,
-        "inicio": sesion.inicio.isoformat() if isinstance(sesion.inicio, datetime) else sesion.inicio,
-        "fin": sesion.fin.isoformat() if sesion.fin and isinstance(sesion.fin, datetime) else sesion.fin,
+        "inicio": sesion.inicio.isoformat()
+        if isinstance(sesion.inicio, datetime)
+        else sesion.inicio,
+        "fin": sesion.fin.isoformat()
+        if sesion.fin and isinstance(sesion.fin, datetime)
+        else sesion.fin,
         "ejercicios_count": sesion.ejercicios_count,
         "score_promedio": sesion.score_promedio,
-        "created_at": sesion.created_at.isoformat() if isinstance(sesion.created_at, datetime) else sesion.created_at,
+        "created_at": sesion.created_at.isoformat()
+        if isinstance(sesion.created_at, datetime)
+        else sesion.created_at,
     }
 
 
-def map_node_to_sesion(record: Record | dict) -> SesionEstudio:
+def map_node_to_sesion(record: Record | dict[str, Any]) -> SesionEstudio:
     data = dict(record) if isinstance(record, Record) else record
     props = data.get("s", data)
 
@@ -235,7 +263,8 @@ def map_node_to_sesion(record: Record | dict) -> SesionEstudio:
 
 # ── Relationship Mappers ──────────────────────────────────────────────
 
-def map_test_relation(record: Record | dict) -> TestRelation:
+
+def map_test_relation(record: Record | dict[str, Any]) -> TestRelation:
     data = dict(record) if isinstance(record, Record) else record
     # Asume que el record tiene r.peso, r.es_principal y nodo c
     rel = data.get("r", data)
@@ -247,7 +276,7 @@ def map_test_relation(record: Record | dict) -> TestRelation:
     )
 
 
-def map_mastery_relation(record: Record | dict) -> MasteryLevel:
+def map_mastery_relation(record: Record | dict[str, Any]) -> MasteryLevel:
     data = dict(record) if isinstance(record, Record) else record
     rel = data.get("r", data)
     concepto_data = data.get("c", {})
@@ -261,7 +290,7 @@ def map_mastery_relation(record: Record | dict) -> MasteryLevel:
     )
 
 
-def map_has_error_relation(record: Record | dict) -> HasErrorRelation:
+def map_has_error_relation(record: Record | dict[str, Any]) -> HasErrorRelation:
     data = dict(record) if isinstance(record, Record) else record
     rel = data.get("r", data)
     return HasErrorRelation(
@@ -272,7 +301,7 @@ def map_has_error_relation(record: Record | dict) -> HasErrorRelation:
     )
 
 
-def map_recommends_relation(record: Record | dict) -> RecommendsRelation:
+def map_recommends_relation(record: Record | dict[str, Any]) -> RecommendsRelation:
     data = dict(record) if isinstance(record, Record) else record
     rel = data.get("r", data)
     return RecommendsRelation(
@@ -284,6 +313,7 @@ def map_recommends_relation(record: Record | dict) -> RecommendsRelation:
 
 
 # ── Helper ────────────────────────────────────────────────────────────
+
 
 def _parse_datetime(value: str | datetime | None) -> datetime | None:
     if value is None:

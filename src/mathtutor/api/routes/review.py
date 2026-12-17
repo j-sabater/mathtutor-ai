@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from mathtutor.api.schemas.v1.review import OCRReviewRequest, OCRReviewResponse
+from neo4j import AsyncTransaction
+
 from mathtutor.api.dependencies import get_db_transaction
+from mathtutor.api.schemas.v1.review import OCRReviewRequest, OCRReviewResponse
 from mathtutor.core.logging import get_logger
 
 logger = get_logger(__name__)
@@ -20,7 +22,7 @@ router = APIRouter(prefix="/api", tags=["review"])
 async def review_ocr(
     trace_id: str,
     request: OCRReviewRequest,
-    tx = Depends(get_db_transaction),
+    tx: AsyncTransaction = Depends(get_db_transaction),  # noqa: B008
 ) -> OCRReviewResponse:
     """
     Endpoint para que el profesor apruebe o corrija el LaTeX extraído por OCR.
@@ -37,11 +39,11 @@ async def review_ocr(
             mensaje="LaTeX aprobado. Iniciando corrección automática...",
         )
 
-    elif request.action == "correct":
+    if request.action == "correct":
         if not request.corrected_latex:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="corrected_latex es requerido cuando action='correct'"
+                detail="corrected_latex es requerido cuando action='correct'",
             )
 
         # TODO: Validar LaTeX corregido con SymPy
@@ -53,8 +55,6 @@ async def review_ocr(
             mensaje="LaTeX corregido aceptado. Iniciando corrección...",
         )
 
-    else:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Acción inválida: {request.action}"
-        )
+    raise HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST, detail=f"Acción inválida: {request.action}"
+    )

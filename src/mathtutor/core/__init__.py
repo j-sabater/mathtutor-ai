@@ -1,17 +1,17 @@
 """Core: configuración, logging, excepciones base."""
 
-from mathtutor.core.config import settings, Settings
-from mathtutor.core.logging import get_logger, setup_logging
+from mathtutor.core.config import Settings, settings
 from mathtutor.core.exceptions import (
-    MathTutorError,
-    OCRPipelineError,
-    SymPyValidationError,
+    ConfigurationError,
     GraphTransactionError,
     LLMProviderError,
-    ValidationError,
+    MathTutorError,
     NotFoundError,
-    ConfigurationError,
+    OCRPipelineError,
+    SymPyValidationError,
+    ValidationError,
 )
+from mathtutor.core.logging import get_logger, setup_logging
 
 __all__ = [
     "settings",

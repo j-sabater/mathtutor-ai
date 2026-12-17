@@ -5,37 +5,37 @@ from mathtutor.domain.entities import (
     Ejercicio,
     Intento,
     PatronDeError,
-    User,
     SesionEstudio,
-)
-from mathtutor.domain.value_objects import (
-    PasoMatematico,
-    PatronErrorRef,
-    MasterySnapshot,
-    LatexString,
+    User,
 )
 from mathtutor.domain.events import (
+    ApunteGenerado,
     DomainEvent,
-    IntentoCreado,
+    EjercicioRecomendado,
     IntentoCorregido,
+    IntentoCreado,
     MasteryActualizado,
     PatronErrorDetectado,
-    EjercicioRecomendado,
-    ApunteGenerado,
 )
 from mathtutor.domain.rules import (
-    validate_prerequisite_dag,
-    validate_test_weights_sum,
-    validate_mastery_bounds,
+    BoundError,
+    ConfidenceError,
+    CycleError,
+    ParseError,
+    SequenceError,
+    WeightError,
     validate_latex_parseable,
+    validate_mastery_bounds,
     validate_ocr_confidence,
     validate_paso_sequencial,
-    CycleError,
-    WeightError,
-    BoundError,
-    ParseError,
-    ConfidenceError,
-    SequenceError,
+    validate_prerequisite_dag,
+    validate_test_weights_sum,
+)
+from mathtutor.domain.value_objects import (
+    LatexString,
+    MasterySnapshot,
+    PasoMatematico,
+    PatronErrorRef,
 )
 
 __all__ = [

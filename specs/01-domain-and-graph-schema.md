@@ -317,16 +317,17 @@ from pydantic import BaseModel, Field, field_validator
 from typing import Annotated
 import sympy as sp
 
-LatexString = Annotated[str, Field(min_length=1, pattern=r'^.+$')]
+LatexString = Annotated[str, Field(min_length=1, pattern=r"^.+$")]
+
 
 class PasoMatematico(BaseModel):
-    model_config = ConfigDict(extra='forbid', frozen=True)
+    model_config = ConfigDict(extra="forbid", frozen=True)
     numero: Annotated[int, Field(ge=1)]
     latex: LatexString
     descripcion: str = ""
     expresion_sympy: sp.Expr | None = Field(default=None, exclude=True)  # Cache interno
 
-    @field_validator('latex')
+    @field_validator("latex")
     @classmethod
     def validar_latex_parseable(cls, v: str) -> str:
         try:
@@ -335,14 +336,16 @@ class PasoMatematico(BaseModel):
             raise ValueError(f"LaTeX no parseable por SymPy: {e}")
         return v
 
+
 class PatronErrorRef(BaseModel):
-    model_config = ConfigDict(extra='forbid', frozen=True)
+    model_config = ConfigDict(extra="forbid", frozen=True)
     codigo: str
     paso: Annotated[int, Field(ge=1)]
     confianza: Annotated[float, Field(ge=0.0, le=1.0)]
 
+
 class MasterySnapshot(BaseModel):
-    model_config = ConfigDict(extra='forbid', frozen=True)
+    model_config = ConfigDict(extra="forbid", frozen=True)
     concepto_codigo: str
     nivel: Annotated[float, Field(ge=0.0, le=1.0)]
     aciertos_consecutivos: int

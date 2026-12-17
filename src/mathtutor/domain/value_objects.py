@@ -5,16 +5,15 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
-from pydantic.types import UUID4
 import sympy as sp
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class LatexString(str):
     """LaTeX string que valida parseabilidad con SymPy."""
 
     @classmethod
-    def __get_pydantic_json_schema__(cls, core_schema: Any, handler: Any) -> dict:
+    def __get_pydantic_json_schema__(cls, core_schema: Any, handler: Any) -> Any:
         return handler(core_schema)
 
     @classmethod
@@ -31,9 +30,10 @@ class LatexString(str):
         """Valida que el LaTeX sea parseable por SymPy."""
         try:
             import latex2sympy2 as l2s
+
             l2s.latex2sympy(value)
         except Exception as e:
-            raise ValueError(f"LaTeX no parseable por SymPy: {e}")
+            raise ValueError(f"LaTeX no parseable por SymPy: {e}") from e
         return value
 
 
@@ -49,8 +49,8 @@ class PasoMatematico(BaseModel):
 
     @field_validator("latex", mode="before")
     @classmethod
-    def _validate_latex(cls, v: str) -> str:
-        return LatexString._validate(v, None)
+    def _validate_latex(cls, v: str) -> LatexString:
+        return LatexString(LatexString._validate(v, None))
 
 
 class PatronErrorRef(BaseModel):

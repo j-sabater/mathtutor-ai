@@ -2,19 +2,18 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from datetime import datetime
-from enum import Enum
-from typing import Annotated, Optional
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from enum import StrEnum
+from typing import Annotated
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from pydantic.types import UUID4
 
 from mathtutor.domain.value_objects import LatexString
 
 
-class BloqueConcepto(str, Enum):
+class BloqueConcepto(StrEnum):
     """Bloques curriculares de Matemáticas II."""
 
     LIMITES = "Límites"
@@ -24,7 +23,7 @@ class BloqueConcepto(str, Enum):
     CONTINUIDAD = "Continuidad"
 
 
-class TipoEjercicio(str, Enum):
+class TipoEjercicio(StrEnum):
     """Tipos de ejercicios soportados."""
 
     CALCULO_LIMITE = "calculo_limite"
@@ -34,7 +33,7 @@ class TipoEjercicio(str, Enum):
     ESTUDIO_FUNCION = "estudio_funcion"
 
 
-class EstadoIntento(str, Enum):
+class EstadoIntento(StrEnum):
     """Estados del intento de resolución."""
 
     PENDIENTE = "pendiente"
@@ -43,7 +42,7 @@ class EstadoIntento(str, Enum):
     ERROR_OCR = "error_ocr"
 
 
-class FuenteEjercicio(str, Enum):
+class FuenteEjercicio(StrEnum):
     """Origen del ejercicio."""
 
     MANUAL = "manual"
@@ -52,28 +51,28 @@ class FuenteEjercicio(str, Enum):
     BANCO_EJERCICIOS = "banco_ejercicios"
 
 
-class TipoPrerequisito(str, Enum):
+class TipoPrerequisito(StrEnum):
     """Tipos de prerrequisito entre conceptos."""
 
     HARD = "hard"
     SOFT = "soft"
 
 
-class RolUsuario(str, Enum):
+class RolUsuario(StrEnum):
     """Roles de usuario."""
 
     STUDENT = "student"
     TEACHER = "teacher"
 
 
-class ValidadoPor(str, Enum):
+class ValidadoPor(StrEnum):
     """Validador del error detectado."""
 
     SYMPY = "sympy"
     LLM_REVIEW = "llm_review"
 
 
-class RazonRecomendacion(str, Enum):
+class RazonRecomendacion(StrEnum):
     """Razones para recomendar un ejercicio."""
 
     PREREQUISITO_FALTANTE = "prerequisito_faltante"
@@ -88,7 +87,7 @@ def generate_id() -> str:
 
 def now_utc() -> datetime:
     """Timestamp UTC actual."""
-    return datetime.utcnow()
+    return datetime.now(UTC)
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,7 +110,7 @@ class Concepto(BaseModel):
     bloque: BloqueConcepto
     nivel: Annotated[int, Field(ge=1, le=3)]
     descripcion: str
-    latex_definicion: LatexString
+    latex_definicion: str  # Definición legible, no necesariamente parseable por SymPy
     prerequisitos_codigos: list[str] = Field(default_factory=list)
     created_at: datetime = Field(default_factory=now_utc)
     updated_at: datetime = Field(default_factory=now_utc)
@@ -120,7 +119,9 @@ class Concepto(BaseModel):
     @classmethod
     def validate_codigo_format(cls, v: str) -> str:
         if not v.upper().startswith(("LIM", "DER", "INT", "OPT", "CON")):
-            raise ValueError("Código debe empezar con prefijo de bloque válido (LIM, DER, INT, OPT, CON)")
+            raise ValueError(
+                "Código debe empezar con prefijo de bloque válido (LIM, DER, INT, OPT, CON)"
+            )
         return v.upper()
 
 
@@ -156,7 +157,9 @@ class Intento(BaseModel):
     pasos_structurados: str  # JSON string: [{"paso": 1, "latex": "...", "descripcion": "..."}]
     estado: EstadoIntento = EstadoIntento.PENDIENTE
     puntuacion: Annotated[float, Field(ge=0.0, le=10.0)] = 0.0
-    metadatos_ocr: str = "{}"  # JSON: {"strategy": "...", "confidence": 0.9, "fallback_used": false}
+    metadatos_ocr: str = (
+        "{}"  # JSON: {"strategy": "...", "confidence": 0.9, "fallback_used": false}
+    )
     created_at: datetime = Field(default_factory=now_utc)
     corregido_at: datetime | None = None
 
@@ -173,8 +176,8 @@ class PatronDeError(BaseModel):
     concepto_codigo: Annotated[str, Field(min_length=1)]
     severidad: Annotated[int, Field(ge=1, le=3)]
     frecuencia_global: int = 0
-    ejemplo_latex: LatexString
-    correccion_latex: LatexString
+    ejemplo_latex: str  # Ejemplo visual, no necesariamente parseable
+    correccion_latex: str  # Corrección visual, no necesariamente parseable
     created_at: datetime = Field(default_factory=now_utc)
     updated_at: datetime = Field(default_factory=now_utc)
 

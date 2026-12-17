@@ -97,15 +97,18 @@ from src.mathtutor.graph.session import Neo4jSession
 from src.mathtutor.graph.repositories_impl import GraphRepositoryImpl
 from src.mathtutor.core.config import Settings
 
+
 @pytest.fixture(scope="session")
 def neo4j_container():
     """Neo4j 5.x para toda la sesión de tests."""
     with Neo4jContainer(image="neo4j:5.23", username="neo4j", password="testpass") as container:
         yield container
 
+
 @pytest.fixture(scope="session")
 def neo4j_uri(neo4j_container):
     return neo4j_container.get_connection_url()
+
 
 @pytest.fixture(scope="session")
 def neo4j_session(neo4j_uri):
@@ -113,12 +116,14 @@ def neo4j_session(neo4j_uri):
     yield session
     session.close()
 
+
 @pytest_asyncio.fixture
 async def graph_repo(neo4j_session):
     repo = GraphRepositoryImpl(neo4j_session)
     # Limpiar BD antes de cada test
     await repo.clear_database()
     yield repo
+
 
 @pytest.fixture
 def settings(neo4j_uri):
@@ -128,7 +133,7 @@ def settings(neo4j_uri):
         llm_provider="ollama",
         ollama_base_url="http://localhost:11434",
         ocr_local_enabled=False,
-        ocr_fallback_enabled=False
+        ocr_fallback_enabled=False,
     )
 ```
 
@@ -142,6 +147,7 @@ from src.mathtutor.domain.value_objects import PasoMatematico, MasterySnapshot
 from datetime import datetime
 import uuid
 
+
 @pytest.fixture
 def concepto_limite_basico():
     return Concepto(
@@ -154,8 +160,9 @@ def concepto_limite_basico():
         latex_definicion=r"\forall \epsilon > 0, \exists \delta > 0 ...",
         prerequisitos_codigos=[],
         created_at=datetime.utcnow(),
-        updated_at=datetime.utcnow()
+        updated_at=datetime.utcnow(),
     )
+
 
 @pytest.fixture
 def ejercicio_derivada_cadena(concepto_derivada_compuesta):
@@ -170,8 +177,9 @@ def ejercicio_derivada_cadena(concepto_derivada_compuesta):
         metadata_json='{"tags": ["chain_rule", "trigonometric"]}',
         solucion_canonica_latex=r"2x\cos(x^2)",
         created_at=datetime.utcnow(),
-        updated_at=datetime.utcnow()
+        updated_at=datetime.utcnow(),
     )
+
 
 @pytest.fixture
 def intento_con_error_chain_rule(ejercicio_derivada_cadena):
@@ -185,7 +193,7 @@ def intento_con_error_chain_rule(ejercicio_derivada_cadena):
         estado="pendiente",
         puntuacion=0.0,
         metadatos_ocr='{"strategy": "test", "confidence": 1.0}',
-        created_at=datetime.utcnow()
+        created_at=datetime.utcnow(),
     )
 ```
 
@@ -200,15 +208,16 @@ def intento_con_error_chain_rule(ejercicio_derivada_cadena):
 import pytest
 from src.mathtutor.domain.value_objects import PasoMatematico
 
+
 class TestPasoMatematico:
     def test_latex_valido_parseable(self):
         paso = PasoMatematico(numero=1, latex=r"\frac{d}{dx}\sin(x^2)")
         assert paso.latex == r"\frac{d}{dx}\sin(x^2)"
-    
+
     def test_latex_invalido_raise(self):
         with pytest.raises(ValueError, match="LaTeX no parseable por SymPy"):
             PasoMatematico(numero=1, latex=r"\frac{d}{dx}\sin(x^2")  # Falta llave
-    
+
     def test_latex_vacio_raise(self):
         with pytest.raises(ValueError):
             PasoMatematico(numero=1, latex="")
@@ -221,11 +230,15 @@ class TestPasoMatematico:
 from src.mathtutor.domain.rules import validate_prerequisite_dag
 from src.mathtutor.domain.entities import Concepto
 
-def test_prerequisite_dag_valido(concepto_limite_basico, concepto_limite_lateral, concepto_lhopital):
+
+def test_prerequisite_dag_valido(
+    concepto_limite_basico, concepto_limite_lateral, concepto_lhopital
+):
     # LIM-01 → LIM-02 → LIM-03 (válido)
     conceptos = [concepto_limite_basico, concepto_limite_lateral, concepto_lhopital]
     result = validate_prerequisite_dag(conceptos)
     assert result.is_success()
+
 
 def test_prerequisite_dag_ciclo_detectado(concepto_limite_basico, concepto_limite_lateral):
     # Crear ciclo artificial: LIM-01 → LIM-02 → LIM-01
@@ -245,47 +258,48 @@ import sympy as sp
 from src.mathtutor.agent.tools.error_classifier import ErrorClassifierEngine
 from src.mathtutor.domain.value_objects import StepValidation
 
+
 class TestErrorClassifierEngine:
     @pytest.fixture
     def engine(self):
         return ErrorClassifierEngine()
-    
+
     def test_detecta_chain_rule_faltante(self, engine):
         # Alumno deriva sen(x^2) → cos(x^2) (falta * 2x)
         validation = StepValidation(
             numero=1,
             latex=r"\cos(x^2)",
             descripcion="Derivada de sen(u) = cos(u)",
-            expresion_sympy=sp.cos(sp.Symbol('x')**2)
+            expresion_sympy=sp.cos(sp.Symbol("x") ** 2),
         )
-        expected = sp.diff(sp.sin(sp.Symbol('x')**2), sp.Symbol('x'))  # 2*x*cos(x^2)
-        
+        expected = sp.diff(sp.sin(sp.Symbol("x") ** 2), sp.Symbol("x"))  # 2*x*cos(x^2)
+
         result = engine.classify(validation, expected)
         assert result.is_success()
         assert result.unwrap().patron_codigo == "ERR-CHAIN-RULE"
         assert result.unwrap().confianza >= 0.9
-    
+
     def test_detecta_error_signo_integral(self, engine):
         validation = StepValidation(
             numero=1,
             latex=r"\int x^2 dx = \frac{x^2}{2}",
             descripcion="Integral de x^2",
-            expresion_sympy=sp.Symbol('x')**2 / 2
+            expresion_sympy=sp.Symbol("x") ** 2 / 2,
         )
-        expected = sp.Symbol('x')**3 / 3  # Correcto: x^3/3
-        
+        expected = sp.Symbol("x") ** 3 / 3  # Correcto: x^3/3
+
         result = engine.classify(validation, expected)
         assert result.unwrap().patron_codigo == "ERR-SIGN-ERROR"  # O ERR-ALGEBRA-SIMPLIFY
-    
+
     def test_fallback_no_categorizado(self, engine):
         validation = StepValidation(
             numero=1,
             latex=r"x = 5",
             descripcion="Conclusión aleatoria",
-            expresion_sympy=sp.Eq(sp.Symbol('x'), 5)
+            expresion_sympy=sp.Eq(sp.Symbol("x"), 5),
         )
-        expected = sp.Symbol('x')**2
-        
+        expected = sp.Symbol("x") ** 2
+
         result = engine.classify(validation, expected)
         assert result.unwrap().patron_codigo == "ERR-UNCATEGORIZED"
         assert result.unwrap().confianza == 0.5
@@ -300,18 +314,19 @@ from returns.result import Success, Failure
 from src.mathtutor.agent.tools.sympy_tool import Latex2SymPyTool
 from src.mathtutor.agent.tools.schemas import *
 
+
 class TestLatex2SymPyTool:
     @pytest.fixture
     def tool(self):
         return Latex2SymPyTool(timeout_seconds=5.0)
-    
+
     @pytest.mark.asyncio
     async def test_parse_latex_basico(self, tool):
         req = ParseLatexRequest(latex=r"x^2 + 2x + 1")
         result = await tool.parse_latex(req)
         assert isinstance(result, Success)
         assert "x**2 + 2*x + 1" in result.unwrap().expr_repr
-    
+
     @pytest.mark.asyncio
     async def test_parse_latex_fraccion(self, tool):
         req = ParseLatexRequest(latex=r"\frac{1}{x}")
@@ -319,37 +334,37 @@ class TestLatex2SymPyTool:
         assert isinstance(result, Success)
         expr = result.unwrap()
         assert "1/x" in expr.expr_repr or "x**(-1)" in expr.expr_repr
-    
+
     @pytest.mark.asyncio
     async def test_equals_simbolico_exitoso(self, tool):
         # (x+1)^2 == x^2 + 2x + 1
         p1 = await tool.parse_latex(ParseLatexRequest(latex=r"(x+1)^2"))
         p2 = await tool.parse_latex(ParseLatexRequest(latex=r"x^2 + 2x + 1"))
-        
+
         req = EqualsRequest(
             expr1_serialized=p1.unwrap().expr_serialized,
             expr2_serialized=p2.unwrap().expr_serialized,
-            method="symbolic"
+            method="symbolic",
         )
         result = await tool.equals(req)
         assert isinstance(result, Success)
         assert result.unwrap().are_equal is True
         assert result.unwrap().confidence == 1.0
-    
+
     @pytest.mark.asyncio
     async def test_equals_numerico_diferente(self, tool):
         p1 = await tool.parse_latex(ParseLatexRequest(latex=r"x + 1"))
         p2 = await tool.parse_latex(ParseLatexRequest(latex=r"x + 2"))
-        
+
         req = EqualsRequest(
             expr1_serialized=p1.unwrap().expr_serialized,
             expr2_serialized=p2.unwrap().expr_serialized,
-            method="numeric"
+            method="numeric",
         )
         result = await tool.equals(req)
         assert isinstance(result, Success)
         assert result.unwrap().are_equal is False
-    
+
     @pytest.mark.asyncio
     async def test_diff_chain_rule(self, tool):
         p = await tool.parse_latex(ParseLatexRequest(latex=r"\sin(x^2)"))
@@ -411,34 +426,70 @@ class TestCorrectionSchema:
 import re
 from src.mathtutor.graph.queries import CYPHER_QUERIES
 
+
 class TestCypherQueries:
     def test_no_string_interpolation_in_queries(self):
         """Todas las queries usan $param, nunca f-strings o %."""
         for name, query in CYPHER_QUERIES.items():
             # Buscar patrones de interpolación prohibidos
             forbidden = [
-                r'f".*\{',          # f-strings
-                r'%\{',             # % formatting
-                r'\+.*\{',          # concat con vars
-                r'format\('         # .format()
+                r'f".*\{',  # f-strings
+                r"%\{",  # % formatting
+                r"\+.*\{",  # concat con vars
+                r"format\(",  # .format()
             ]
             for pattern in forbidden:
                 matches = re.findall(pattern, query)
                 assert not matches, f"Query {name} usa interpolación prohibida: {matches}"
-    
+
     def test_all_params_prefixed_with_dollar(self):
         """Parámetros en query empiezan con $."""
         for name, query in CYPHER_QUERIES.items():
             # Encontrar todos los $param
-            params = re.findall(r'\$(\w+)', query)
+            params = re.findall(r"\$(\w+)", query)
             # Verificar que no hay identificadores sueltos que parezcan params
-            words = re.findall(r'\b[a-z_][a-z0-9_]*\b', query.lower())
+            words = re.findall(r"\b[a-z_][a-z0-9_]*\b", query.lower())
             # Heurística: palabras clave Cypher permitidas
-            cypher_keywords = {'match', 'where', 'return', 'create', 'merge', 'set', 'delete', 
-                              'detach', 'remove', 'on', 'create', 'match', 'with', 'unwind',
-                              'call', 'yield', 'as', 'by', 'limit', 'skip', 'order', 'asc', 'desc',
-                              'and', 'or', 'not', 'in', 'is', 'null', 'true', 'false',
-                              'distinct', 'count', 'sum', 'avg', 'min', 'max', 'collect'}
+            cypher_keywords = {
+                "match",
+                "where",
+                "return",
+                "create",
+                "merge",
+                "set",
+                "delete",
+                "detach",
+                "remove",
+                "on",
+                "create",
+                "match",
+                "with",
+                "unwind",
+                "call",
+                "yield",
+                "as",
+                "by",
+                "limit",
+                "skip",
+                "order",
+                "asc",
+                "desc",
+                "and",
+                "or",
+                "not",
+                "in",
+                "is",
+                "null",
+                "true",
+                "false",
+                "distinct",
+                "count",
+                "sum",
+                "avg",
+                "min",
+                "max",
+                "collect",
+            }
             for word in words:
                 if word not in cypher_keywords and word not in params and len(word) > 2:
                     # Podría ser parámetro sin $
@@ -456,6 +507,7 @@ class TestCypherQueries:
 import pytest
 from src.mathtutor.graph.repositories_impl import GraphRepositoryImpl
 
+
 @pytest.mark.integration
 class TestGraphRepositoryImpl:
     @pytest.mark.asyncio
@@ -465,35 +517,37 @@ class TestGraphRepositoryImpl:
         assert result.is_success()
         created = result.unwrap()
         assert created.codigo == "LIM-01"
-        
+
         # Get
         result = await graph_repo.get_concepto_by_codigo("LIM-01")
         assert result.is_success()
         fetched = result.unwrap()
         assert fetched.nombre == "Límite en un punto"
-    
+
     @pytest.mark.asyncio
     async def test_update_mastery_ewma(self, graph_repo, concepto_limite_basico):
         await graph_repo.create_concepto(concepto_limite_basico)
-        
+
         # Primera actualización: score 1.0 (acierto)
         result = await graph_repo.update_mastery_ewma("alumna_principal", "LIM-01", 1.0)
         assert result.is_success()
         nivel_1 = result.unwrap()
         assert 0.0 < nivel_1 <= 1.0
-        
+
         # Segunda: score 0.0 (fallo)
         result = await graph_repo.update_mastery_ewma("alumna_principal", "LIM-01", 0.0)
         assert result.is_success()
         nivel_2 = result.unwrap()
         assert nivel_2 < nivel_1  # EWMA decay
-    
+
     @pytest.mark.asyncio
-    async def test_generate_recommendations_based_on_mastery(self, graph_repo, seed_conceptos_derivadas):
+    async def test_generate_recommendations_based_on_mastery(
+        self, graph_repo, seed_conceptos_derivadas
+    ):
         # Setup: alumna con mastery bajo en DER-03 (chain rule)
         await graph_repo.update_mastery_ewma("alumna_principal", "DER-03", 0.3)
         await graph_repo.update_mastery_ewma("alumna_principal", "DER-01", 0.8)  # prereq OK
-        
+
         result = await graph_repo.generate_recommendations("alumna_principal", limit=3)
         assert result.is_success()
         recomendaciones = result.unwrap()
@@ -539,43 +593,47 @@ evals/dataset/
 ```python
 # evals/runners/precision_recall.py
 """Eval principal: Precision@1 / Recall@1 en detección de PatronDeError."""
+
 import json
 from pathlib import Path
 from src.mathtutor.agent.tools.error_classifier import ErrorClassifierEngine
 from src.mathtutor.agent.tools.sympy_tool import Latex2SymPyTool
 from src.mathtutor.domain.value_objects import StepValidation
 
+
 class HallucinationEvalRunner:
     def __init__(self):
         self.classifier = ErrorClassifierEngine()
         self.sympy = Latex2SymPyTool()
-    
+
     async def run_chain_rule_eval(self) -> dict:
         dataset_path = Path("evals/dataset/evau_errors/chain_rule_variants.jsonl")
         cases = [json.loads(line) for line in dataset_path.read_text().splitlines()]
-        
+
         tp = fp = fn = 0
         for case in cases:
             # Parsear input y expected con SymPy
             input_parse = await self.sympy.parse_latex(ParseLatexRequest(latex=case["input_latex"]))
-            expected_parse = await self.sympy.parse_latex(ParseLatexRequest(latex=case["expected_latex"]))
-            
+            expected_parse = await self.sympy.parse_latex(
+                ParseLatexRequest(latex=case["expected_latex"])
+            )
+
             if input_parse.is_failure() or expected_parse.is_failure():
                 continue  # Skip parse errors
-            
+
             validation = StepValidation(
                 numero=1,
                 latex=case["input_latex"],
                 descripcion="",
-                expresion_sympy=input_parse.unwrap().expr_serialized
+                expresion_sympy=input_parse.unwrap().expr_serialized,
             )
-            
+
             result = self.classifier.classify(validation, expected_parse.unwrap().expr_serialized)
-            
+
             if result.is_success():
                 pred = result.unwrap().patron_codigo
                 expected = case["patron_esperado"]
-                
+
                 if pred == expected:
                     tp += 1
                 else:
@@ -583,46 +641,50 @@ class HallucinationEvalRunner:
                     fn += 1  # También es FN para la clase esperada
             else:
                 fn += 1
-        
+
         precision = tp / (tp + fp) if (tp + fp) > 0 else 0.0
         recall = tp / (tp + fn) if (tp + fn) > 0 else 0.0
         f1 = 2 * precision * recall / (precision + recall) if (precision + recall) > 0 else 0.0
-        
+
         return {
             "dataset": "chain_rule_variants",
             "total_cases": len(cases),
-            "tp": tp, "fp": fp, "fn": fn,
+            "tp": tp,
+            "fp": fp,
+            "fn": fn,
             "precision": precision,
             "recall": recall,
             "f1": f1,
             "target_precision": 0.92,
             "target_recall": 0.88,
-            "passed": precision >= 0.92 and recall >= 0.88
+            "passed": precision >= 0.92 and recall >= 0.88,
         }
+
 
 # evals/runners/hallucination_check.py
 """Verifica tasa de alucinación matemática = 0% (SymPy oracle)."""
 import pytest
 
+
 class HallucinationChecker:
     """Test que el agente NUNCA valida matemáticas sin SymPy."""
-    
+
     @pytest.mark.asyncio
     async def test_correct_node_never_uses_llm_for_math(self, mock_llm, sympy_tool):
         """CorrectNode solo llama a SymPyTool, nunca a LLM para validar."""
         from src.mathtutor.agent.nodes.correct import CorrectNode
-        
+
         node = CorrectNode(sympy_tool=sympy_tool, exercise_repo=mock_repo)
         state = AgentState(..., ocr_result=OCRResult(pasos=[PasoMatematico(latex=r"\cos(x^2)")]))
-        
+
         # Espiar llamadas
-        with patch.object(sympy_tool, 'equals', wraps=sympy_tool.equals) as spy_sympy:
-            with patch.object(mock_llm, 'generate') as spy_llm:
+        with patch.object(sympy_tool, "equals", wraps=sympy_tool.equals) as spy_sympy:
+            with patch.object(mock_llm, "generate") as spy_llm:
                 await node(state)
-                
+
                 assert spy_sympy.called
                 assert not spy_llm.called, "LLM llamado para validación matemática (PROHIBIDO P1)"
-    
+
     @pytest.mark.asyncio
     async def test_sympy_oracle_accuracy(self, sympy_tool):
         """SymPyTool debe ser 100% preciso en equivalencias conocidas."""
@@ -633,15 +695,17 @@ class HallucinationChecker:
             (r"\int x dx", r"\frac{x^2}{2}", True),
             (r"x + 1", r"x + 2", False),
         ]
-        
+
         for latex1, latex2, expected_equal in test_cases:
             p1 = await sympy_tool.parse_latex(ParseLatexRequest(latex=latex1))
             p2 = await sympy_tool.parse_latex(ParseLatexRequest(latex=latex2))
-            result = await sympy_tool.equals(EqualsRequest(
-                expr1_serialized=p1.unwrap().expr_serialized,
-                expr2_serialized=p2.unwrap().expr_serialized,
-                method="both"
-            ))
+            result = await sympy_tool.equals(
+                EqualsRequest(
+                    expr1_serialized=p1.unwrap().expr_serialized,
+                    expr2_serialized=p2.unwrap().expr_serialized,
+                    method="both",
+                )
+            )
             assert result.is_success()
             assert result.unwrap().are_equal == expected_equal, f"Fallo: {latex1} vs {latex2}"
 ```
@@ -657,8 +721,8 @@ EVAL_THRESHOLDS = {
     "recall_lhopital": 0.85,
     "precision_overall": 0.90,
     "recall_overall": 0.85,
-    "hallucination_rate": 0.0,        # CERO tolerancia
-    "latency_p95_correction_ms": 3000, # < 3s P95
+    "hallucination_rate": 0.0,  # CERO tolerancia
+    "latency_p95_correction_ms": 3000,  # < 3s P95
     "ocr_confidence_mean": 0.85,
     "exercise_generation_success_rate": 0.80,  # 80% generaciones válidas en 1er intento
 }

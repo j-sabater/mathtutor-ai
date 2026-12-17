@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 import pytest
-import sympy as sp
 
 from mathtutor.domain.value_objects import (
-    PasoMatematico, PatronErrorRef, MasterySnapshot, LatexString,
-    OCRResult, StepValidation, ErrorClassification, GraphUpdateResult,
+    ErrorClassification,
+    GraphUpdateResult,
+    LatexString,
+    MasterySnapshot,
+    OCRResult,
+    PasoMatematico,
+    PatronErrorRef,
+    StepValidation,
 )
-from datetime import datetime
 
 
 class TestPasoMatematico:
@@ -27,7 +33,9 @@ class TestPasoMatematico:
         assert isinstance(paso.latex, LatexString)
 
     def test_invalid_latex_raises(self):
-        with pytest.raises(Exception):
+        from pydantic import ValidationError
+
+        with pytest.raises(ValidationError):
             PasoMatematico(numero=1, latex="invalid{latex")
 
 
@@ -41,7 +49,9 @@ class TestPatronErrorRef:
         assert ref.confianza == 0.95
 
     def test_invalid_confianza(self):
-        with pytest.raises(Exception):
+        from pydantic import ValidationError
+
+        with pytest.raises(ValidationError):
             PatronErrorRef(codigo="ERR-TEST", paso=1, confianza=1.5)  # > 1.0
 
 
@@ -53,7 +63,7 @@ class TestMasterySnapshot:
             concepto_codigo="DER-03",
             nivel=0.75,
             aciertos_consecutivos=3,
-            ultima_actualizacion=datetime.utcnow(),
+            ultima_actualizacion=datetime.now(UTC),
         )
         assert snap.nivel == 0.75
         assert snap.aciertos_consecutivos == 3
@@ -124,11 +134,19 @@ class TestGraphUpdateResult:
     """Tests para GraphUpdateResult."""
 
     def test_create_valid(self):
-        from mathtutor.domain.value_objects import ErrorClassification, MasterySnapshot
         from datetime import datetime
 
-        ec = ErrorClassification(patron_codigo="ERR-TEST", paso=1, confianza=0.8, es_nueva_instancia=False)
-        snap = MasterySnapshot(concepto_codigo="DER-01", nivel=0.5, aciertos_consecutivos=0, ultima_actualizacion=datetime.utcnow())
+        from mathtutor.domain.value_objects import ErrorClassification, MasterySnapshot
+
+        ec = ErrorClassification(
+            patron_codigo="ERR-TEST", paso=1, confianza=0.8, es_nueva_instancia=False
+        )
+        _ = MasterySnapshot(
+            concepto_codigo="DER-01",
+            nivel=0.5,
+            aciertos_consecutivos=0,
+            ultima_actualizacion=datetime.now(UTC),
+        )
 
         result = GraphUpdateResult(
             mastery_actualizado={"DER-01": 0.55},

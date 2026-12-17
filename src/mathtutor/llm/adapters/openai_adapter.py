@@ -2,20 +2,21 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+from typing import Any
+
 from openai import AsyncOpenAI
-from typing import AsyncIterator
-from returns.result import Result, Success, Failure
+from returns.result import Failure, Result, Success
 
 from mathtutor.llm.protocol import (
-    LLMProtocol,
-    ToolCallingLLM,
+    LLMError,
     LLMRequest,
     LLMResponse,
-    LLMError,
+    ToolCallingLLM,
 )
 
 
-class OpenAIAdapter(ToolCallingLLM):
+class OpenAIAdapter(ToolCallingLLM):  # type: ignore[misc]
     """Adapter para OpenAI API."""
 
     provider_name = "openai"
@@ -41,25 +42,29 @@ class OpenAIAdapter(ToolCallingLLM):
                 stop=request.stop_sequences or None,
             )
 
-            return Success(LLMResponse(
-                text=resp.choices[0].message.content or "",
-                usage={
-                    "input_tokens": resp.usage.prompt_tokens,
-                    "output_tokens": resp.usage.completion_tokens,
-                },
-                model=self.model_name,
-                provider=self.provider_name,
-            ))
+            return Success(
+                LLMResponse(
+                    text=resp.choices[0].message.content or "",
+                    usage={
+                        "input_tokens": resp.usage.prompt_tokens,
+                        "output_tokens": resp.usage.completion_tokens,
+                    },
+                    model=self.model_name,
+                    provider=self.provider_name,
+                )
+            )
         except Exception as e:
             # OpenAI errors no tienen status_code estándar, asumir recoverable en rate limit
             error_str = str(e).lower()
             recoverable = "rate limit" in error_str or "timeout" in error_str or "503" in error_str
-            return Failure(LLMError(
-                code="OPENAI_API_ERROR",
-                message=str(e),
-                provider=self.provider_name,
-                recoverable=recoverable,
-            ))
+            return Failure(
+                LLMError(
+                    code="OPENAI_API_ERROR",
+                    message=str(e),
+                    provider=self.provider_name,
+                    recoverable=recoverable,
+                )
+            )
 
     async def stream(self, request: LLMRequest) -> AsyncIterator[str]:
         messages = []
@@ -81,22 +86,23 @@ class OpenAIAdapter(ToolCallingLLM):
 
     async def chat_with_tools(
         self,
-        messages: list[dict],
+        messages: list[dict[str, Any]],
         tools: list[ToolCallingLLM.Tool],
         tool_choice: str = "auto",
-        response_format: dict | None = None,
+        response_format: dict[str, Any] | None = None,
     ) -> Result[LLMResponse, LLMError]:
         try:
-            openai_tools = []
-            for tool in tools:
-                openai_tools.append({
+            openai_tools = [
+                {
                     "type": "function",
                     "function": {
                         "name": tool.name,
                         "description": tool.description,
                         "parameters": tool.parameters,
                     },
-                })
+                }
+                for tool in tools
+            ]
 
             resp = await self.client.chat.completions.create(
                 model=self.model_name,
@@ -106,21 +112,25 @@ class OpenAIAdapter(ToolCallingLLM):
                 response_format=response_format,
             )
 
-            return Success(LLMResponse(
-                text=resp.choices[0].message.content or "",
-                usage={
-                    "input_tokens": resp.usage.prompt_tokens,
-                    "output_tokens": resp.usage.completion_tokens,
-                },
-                model=self.model_name,
-                provider=self.provider_name,
-            ))
+            return Success(
+                LLMResponse(
+                    text=resp.choices[0].message.content or "",
+                    usage={
+                        "input_tokens": resp.usage.prompt_tokens,
+                        "output_tokens": resp.usage.completion_tokens,
+                    },
+                    model=self.model_name,
+                    provider=self.provider_name,
+                )
+            )
         except Exception as e:
             error_str = str(e).lower()
             recoverable = "rate limit" in error_str or "timeout" in error_str or "503" in error_str
-            return Failure(LLMError(
-                code="OPENAI_API_ERROR",
-                message=str(e),
-                provider=self.provider_name,
-                recoverable=recoverable,
-            ))
+            return Failure(
+                LLMError(
+                    code="OPENAI_API_ERROR",
+                    message=str(e),
+                    provider=self.provider_name,
+                    recoverable=recoverable,
+                )
+            )

@@ -4,15 +4,14 @@ from __future__ import annotations
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import HttpUrl
+from neo4j import AsyncTransaction
 
-from mathtutor.api.schemas.v1.ingest import IngestRequest, IngestResponse
 from mathtutor.api.dependencies import get_ocr_pipeline
-from mathtutor.ingestion.pipeline import OCRPipeline
-from mathtutor.graph.session import get_neo4j_transaction
-from mathtutor.graph.repositories import IntentoRepository
-from mathtutor.domain.entities import EstadoIntento
+from mathtutor.api.schemas.v1.ingest import IngestRequest, IngestResponse
 from mathtutor.core.logging import get_logger
+from mathtutor.domain.entities import EstadoIntento
+from mathtutor.graph.session import get_neo4j_transaction
+from mathtutor.ingestion.pipeline import OCRPipeline
 
 logger = get_logger(__name__)
 
@@ -27,8 +26,8 @@ router = APIRouter(prefix="/api", tags=["ingest"])
 )
 async def ingest_intento(
     request: IngestRequest,
-    ocr_pipeline: OCRPipeline = Depends(get_ocr_pipeline),
-    tx = Depends(get_neo4j_transaction),
+    ocr_pipeline: OCRPipeline = Depends(get_ocr_pipeline),  # noqa: B008
+    tx: AsyncTransaction = Depends(get_neo4j_transaction),  # noqa: B008
 ) -> IngestResponse:
     """
     Procesa imágenes/PDF subidas por la alumna:
@@ -39,7 +38,12 @@ async def ingest_intento(
     5. Retorna LaTeX extraído para revisión humana
     """
     trace_id = "trace-" + str(hash(str(request.imagenes)))[:8]
-    logger.info("ingest_start", trace_id=trace_id, ejercicio_id=request.ejercicio_id, num_images=len(request.imagenes))
+    logger.info(
+        "ingest_start",
+        trace_id=trace_id,
+        ejercicio_id=request.ejercicio_id,
+        num_images=len(request.imagenes),
+    )
 
     try:
         # 1. Descargar imágenes
@@ -52,8 +56,7 @@ async def ingest_intento(
 
         # 2. Ejecutar OCR
         ocr_result = await ocr_pipeline.process(
-            images=imagenes_bytes,
-            context={"ejercicio_id": request.ejercicio_id}
+            images=imagenes_bytes, context={"ejercicio_id": request.ejercicio_id}
         )
 
         # 3. Determinar si requiere revisión
@@ -65,7 +68,9 @@ async def ingest_intento(
         # Por ahora retornamos respuesta mock
         intento_id = "intento-" + trace_id
 
-        logger.info("ingest_complete", trace_id=trace_id, intento_id=intento_id, estado=estado.value)
+        logger.info(
+            "ingest_complete", trace_id=trace_id, intento_id=intento_id, estado=estado.value
+        )
 
         return IngestResponse(
             trace_id=trace_id,
@@ -81,7 +86,7 @@ async def ingest_intento(
 
     except httpx.HTTPError as e:
         logger.error("ingest_download_failed", trace_id=trace_id, error=str(e))
-        raise HTTPException(status_code=400, detail=f"Error descargando imágenes: {e}")
+        raise HTTPException(status_code=400, detail=f"Error descargando imágenes: {e}") from e
     except Exception as e:
         logger.error("ingest_failed", trace_id=trace_id, error=str(e))
-        raise HTTPException(status_code=500, detail=f"Error en ingesta: {e}")
+        raise HTTPException(status_code=500, detail=f"Error en ingesta: {e}") from e

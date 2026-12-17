@@ -48,8 +48,9 @@ from langgraph.graph import StateGraph, add_messages
 import uuid
 from datetime import datetime
 
+
 class OCRResult(BaseModel):
-    model_config = ConfigDict(extra='forbid', frozen=True)
+    model_config = ConfigDict(extra="forbid", frozen=True)
     latex_raw: str
     pasos_structurados: list[PasoMatematico]  # Value object de specs/01
     strategy_used: str
@@ -57,8 +58,9 @@ class OCRResult(BaseModel):
     fallback_used: bool
     imagenes_paths: list[str]
 
+
 class StepValidation(BaseModel):
-    model_config = ConfigDict(extra='forbid', frozen=True)
+    model_config = ConfigDict(extra="forbid", frozen=True)
     paso_numero: int
     latex_original: str
     latex_normalizado: str
@@ -68,56 +70,59 @@ class StepValidation(BaseModel):
     mensaje_feedback: str
     sugerencia_correccion: Optional[str] = None
 
+
 class ErrorClassification(BaseModel):
-    model_config = ConfigDict(extra='forbid', frozen=True)
+    model_config = ConfigDict(extra="forbid", frozen=True)
     patron_codigo: str
     paso: int
     confianza: float
     es_nueva_instancia: bool
 
+
 class GraphUpdateResult(BaseModel):
-    model_config = ConfigDict(extra='forbid', frozen=True)
+    model_config = ConfigDict(extra="forbid", frozen=True)
     mastery_actualizado: dict[str, float]  # concepto_codigo -> nuevo_nivel
     errores_persistidos: list[ErrorClassification]
     recomendaciones_creadas: list[str]  # ejercicio_ids
 
+
 class AgentState(BaseModel):
-    model_config = ConfigDict(extra='forbid', arbitrary_types_allowed=True)
-    
+    model_config = ConfigDict(extra="forbid", arbitrary_types_allowed=True)
+
     # Identidad y tracking
     trace_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     request_id: str
     alumna_id: str = "alumna_principal"
-    
+
     # Input
     ejercicio_id: str
     imagenes: list[bytes]  # Subidas multipart
-    
+
     # Pipeline OCR
     ocr_result: Optional[OCRResult] = None
     ocr_approved: bool = False
     ocr_corrected_latex: Optional[str] = None
-    
+
     # Corrección
     validaciones: list[StepValidation] = Field(default_factory=list)
     puntuacion_global: Optional[float] = None
-    
+
     # Clasificación errores
     errores_clasificados: list[ErrorClassification] = Field(default_factory=list)
-    
+
     # Actualización grafo
     graph_update: Optional[GraphUpdateResult] = None
-    
+
     # Generación
     ejercicio_recomendado_id: Optional[str] = None
     apunte_generado_url: Optional[str] = None
-    
+
     # Control de flujo
     current_node: str = "ingest"
     retry_count: int = 0
     max_retries: int = 3
     error: Optional[str] = None
-    
+
     # Streaming
     stream_queue: Annotated[list, "internal"] = Field(default_factory=list, exclude=True)
 ```
@@ -130,13 +135,18 @@ from langgraph.graph import StateGraph, END
 from langgraph.checkpoint.sqlite import SqliteSaver
 from mathtutor.agent.state import AgentState
 from mathtutor.agent.nodes import (
-    IngestNode, ReviewOCRNode, CorrectNode, 
-    ClassifyErrorsNode, UpdateGraphNode, GenerateRecommendationNode
+    IngestNode,
+    ReviewOCRNode,
+    CorrectNode,
+    ClassifyErrorsNode,
+    UpdateGraphNode,
+    GenerateRecommendationNode,
 )
+
 
 def build_main_graph() -> StateGraph:
     workflow = StateGraph(AgentState)
-    
+
     # Nodos
     workflow.add_node("ingest", IngestNode())
     workflow.add_node("review_ocr", ReviewOCRNode())
@@ -144,19 +154,19 @@ def build_main_graph() -> StateGraph:
     workflow.add_node("classify_errors", ClassifyErrorsNode())
     workflow.add_node("update_graph", UpdateGraphNode())
     workflow.add_node("generate_recommendation", GenerateRecommendationNode())
-    
+
     # Edges
     workflow.set_entry_point("ingest")
     workflow.add_edge("ingest", "review_ocr")
-    
+
     # Human-in-the-loop: interrupt aquí
     workflow.add_edge("review_ocr", "correct")
-    
+
     workflow.add_edge("correct", "classify_errors")
     workflow.add_edge("classify_errors", "update_graph")
     workflow.add_edge("update_graph", "generate_recommendation")
     workflow.add_edge("generate_recommendation", END)
-    
+
     # Compilación con checkpointer
     checkpointer = SqliteSaver.from_conn_string("sqlite:///checkpoints.db")
     return workflow.compile(checkpointer=checkpointer, interrupt_before=["review_ocr"])
@@ -181,38 +191,42 @@ class IngestNode:
     def __init__(self, ocr_pipeline: OCRPipeline, exercise_repo: ExerciseRepository):
         self.ocr = ocr_pipeline
         self.repo = exercise_repo
-    
+
     async def __call__(self, state: AgentState) -> AgentState:
         # 1. Recuperar ejercicio para contexto (tipo, conceptos)
         ejercicio = await self.repo.get_by_id(state.ejercicio_id)
         if not ejercicio:
-            return state.model_copy(update={"error": f"Ejercicio {state.ejercicio_id} no encontrado"})
-        
+            return state.model_copy(
+                update={"error": f"Ejercicio {state.ejercicio_id} no encontrado"}
+            )
+
         # 2. Ejecutar pipeline OCR híbrido (local → fallback API)
         ocr_result = await self.ocr.process(
             images=state.imagenes,
-            context={"tipo": ejercicio.tipo, "conceptos": [c.codigo for c in ejercicio.conceptos]}
+            context={"tipo": ejercicio.tipo, "conceptos": [c.codigo for c in ejercicio.conceptos]},
         )
-        
+
         # 3. Validar LaTeX parseable (RV-04)
         validation = validate_latex_parseable(ocr_result.latex_raw)
         if validation.is_failure():
             return state.model_copy(update={"error": f"LaTeX no parseable: {validation.error()}"})
-        
+
         # 4. Estructurar en pasos (heurística + LLM opcional para segmentación)
         pasos = await self._structure_steps(ocr_result.latex_raw, ejercicio.tipo)
-        
-        return state.model_copy(update={
-            "ocr_result": OCRResult(
-                latex_raw=ocr_result.latex_raw,
-                pasos_structurados=pasos,
-                strategy_used=ocr_result.strategy,
-                confidence=ocr_result.confidence,
-                fallback_used=ocr_result.fallback_used,
-                imagenes_paths=ocr_result.paths
-            ),
-            "current_node": "review_ocr"
-        })
+
+        return state.model_copy(
+            update={
+                "ocr_result": OCRResult(
+                    latex_raw=ocr_result.latex_raw,
+                    pasos_structurados=pasos,
+                    strategy_used=ocr_result.strategy,
+                    confidence=ocr_result.confidence,
+                    fallback_used=ocr_result.fallback_used,
+                    imagenes_paths=ocr_result.paths,
+                ),
+                "current_node": "review_ocr",
+            }
+        )
 ```
 
 **Compensación**: Ninguna (solo lectura + OCR stateless).
@@ -232,6 +246,7 @@ class IngestNode:
 # src/mathtutor/agent/nodes/review_ocr.py
 from langgraph.types import interrupt, Command
 
+
 class ReviewOCRNode:
     async def __call__(self, state: AgentState) -> Command:
         # Preparar payload para UI
@@ -241,37 +256,40 @@ class ReviewOCRNode:
             "pasos": [p.model_dump() for p in state.ocr_result.pasos_structurados],
             "confidence": state.ocr_result.confidence,
             "strategy": state.ocr_result.strategy_used,
-            "fallback_used": state.ocr_result.fallback_used
+            "fallback_used": state.ocr_result.fallback_used,
         }
-        
+
         # INTERRUPT: LangGraph serializa estado y espera resume()
         human_response = interrupt(payload)
-        
+
         # human_response = {"action": "approve" | "correct", "corrected_latex": "..."}
         if human_response["action"] == "approve":
-            return Command(update={
-                "ocr_approved": True,
-                "current_node": "correct"
-            })
+            return Command(update={"ocr_approved": True, "current_node": "correct"})
         else:
             # Validar LaTeX corregido por humano
             validation = validate_latex_parseable(human_response["corrected_latex"])
             if validation.is_failure():
-                return Command(update={
-                    "error": f"LaTeX corregido inválido: {validation.error()}",
-                    "current_node": "review_ocr"  # Re-intent
-                })
-            
+                return Command(
+                    update={
+                        "error": f"LaTeX corregido inválido: {validation.error()}",
+                        "current_node": "review_ocr",  # Re-intent
+                    }
+                )
+
             pasos = await self._re_structure_steps(human_response["corrected_latex"])
-            return Command(update={
-                "ocr_approved": True,
-                "ocr_corrected_latex": human_response["corrected_latex"],
-                "ocr_result": state.ocr_result.model_copy(update={
-                    "latex_raw": human_response["corrected_latex"],
-                    "pasos_structurados": pasos
-                }),
-                "current_node": "correct"
-            })
+            return Command(
+                update={
+                    "ocr_approved": True,
+                    "ocr_corrected_latex": human_response["corrected_latex"],
+                    "ocr_result": state.ocr_result.model_copy(
+                        update={
+                            "latex_raw": human_response["corrected_latex"],
+                            "pasos_structurados": pasos,
+                        }
+                    ),
+                    "current_node": "correct",
+                }
+            )
 ```
 
 **API Endpoint para Resume** (FastAPI):
@@ -302,32 +320,34 @@ class CorrectNode:
     def __init__(self, sympy_tool: SymPyTool, exercise_repo: ExerciseRepository):
         self.sympy = sympy_tool
         self.repo = exercise_repo
-    
+
     async def __call__(self, state: AgentState) -> AgentState:
         ejercicio = await self.repo.get_by_id(state.ejercicio_id)
         solucion_esperada = ejercicio.solucion_canonica  # Expr SymPy serializada
-        
+
         validaciones = []
         latex_base = state.ocr_corrected_latex or state.ocr_result.latex_raw
-        
+
         for paso in state.ocr_result.pasos_structurados:
             # 1. Parsear LaTeX del paso a SymPy
             parse_result = self.sympy.parse_latex(paso.latex)
             if parse_result.is_failure():
-                validaciones.append(StepValidation(
-                    paso_numero=paso.numero,
-                    latex_original=paso.latex,
-                    latex_normalizado=paso.latex,
-                    expresion_sympy="PARSE_ERROR",
-                    es_correcto=False,
-                    tipo_error="ERR-PARSE-LATEX",
-                    mensaje_feedback="No se pudo interpretar la expresión matemática",
-                    sugerencia_correccion="Revisa la sintaxis LaTeX"
-                ))
+                validaciones.append(
+                    StepValidation(
+                        paso_numero=paso.numero,
+                        latex_original=paso.latex,
+                        latex_normalizado=paso.latex,
+                        expresion_sympy="PARSE_ERROR",
+                        es_correcto=False,
+                        tipo_error="ERR-PARSE-LATEX",
+                        mensaje_feedback="No se pudo interpretar la expresión matemática",
+                        sugerencia_correccion="Revisa la sintaxis LaTeX",
+                    )
+                )
                 continue
-            
+
             expr = parse_result.unwrap()
-            
+
             # 2. Validar según tipo de ejercicio
             if ejercicio.tipo in ["calculo_limite", "derivar_funcion", "calcular_integral"]:
                 # Comparar con paso equivalente de solución canónica
@@ -338,17 +358,19 @@ class CorrectNode:
                 validation = await self._validate_optimization_step(expr, paso.numero, ejercicio)
             else:
                 validation = await self._validate_generic_step(expr, paso.numero, ejercicio)
-            
+
             validaciones.append(validation)
-        
+
         # 3. Calcular puntuación global (pesos por paso)
         puntuacion = self._calculate_score(validaciones, ejercicio)
-        
-        return state.model_copy(update={
-            "validaciones": validaciones,
-            "puntuacion_global": puntuacion,
-            "current_node": "classify_errors"
-        })
+
+        return state.model_copy(
+            update={
+                "validaciones": validaciones,
+                "puntuacion_global": puntuacion,
+                "current_node": "classify_errors",
+            }
+        )
 ```
 
 **Regla Crítica (P1)**: **Nunca** el LLM decide si un paso es correcto. Solo `SymPyTool` (equivalencia simbólica, simplificación, evaluación numérica).
@@ -373,7 +395,7 @@ class CorrectNode:
 ```python
 class ErrorClassifierEngine:
     """Motor de reglas puro (sin LLM, sin I/O). Testeable unitariamente."""
-    
+
     REGLAS: list[tuple[Callable[[StepValidation, Expr], bool], str]] = [
         # (condición, patron_codigo)
         (lambda v, e: _detect_missing_chain_rule(v, e), "ERR-CHAIN-RULE"),
@@ -386,7 +408,7 @@ class ErrorClassifierEngine:
         # Fallback genérico
         (lambda v, e: True, "ERR-UNCATEGORIZED"),
     ]
-    
+
     def classify(self, validation: StepValidation, expected_expr: sp.Expr) -> ErrorClassification:
         for condition, codigo in self.REGLAS:
             if condition(validation, expected_expr):
@@ -394,7 +416,7 @@ class ErrorClassifierEngine:
                     patron_codigo=codigo,
                     paso=validation.paso_numero,
                     confianza=0.95 if codigo != "ERR-UNCATEGORIZED" else 0.5,
-                    es_nueva_instancia=False  # Se resuelve en UpdateGraphNode
+                    es_nueva_instancia=False,  # Se resuelve en UpdateGraphNode
                 )
         # Nunca llega aquí por fallback
 ```
@@ -430,10 +452,10 @@ class UpdateGraphNode:
     def __init__(self, graph_repo: GraphRepository, error_repo: ErrorPatternRepository):
         self.graph = graph_repo
         self.errors = error_repo
-    
+
     async def __call__(self, state: AgentState) -> AgentState:
         executed_steps = []  # Para compensación
-        
+
         try:
             # 1. Persistir Intento (estado corregido)
             intento_id = await self.graph.create_intento(
@@ -442,28 +464,30 @@ class UpdateGraphNode:
                 latex_final=state.ocr_corrected_latex or state.ocr_result.latex_raw,
                 pasos=state.validaciones,
                 puntuacion=state.puntuacion_global,
-                estado="corregido"
+                estado="corregido",
             )
             executed_steps.append(("delete_intento", intento_id))
-            
+
             # 2. Para cada error clasificado: upsert PatronDeError + link :HAS_ERROR
             errores_persistidos = []
             for ec in state.errores_clasificados:
                 # Verificar si ya existe patrón
                 patron = await self.errors.get_by_codigo(ec.patron_codigo)
                 es_nueva = patron is None
-                
+
                 if es_nueva:
                     patron = await self.errors.create(
                         codigo=ec.patron_codigo,
                         nombre=self._nombre_from_codigo(ec.patron_codigo),
-                        concepto_codigo=self._concepto_from_paso(ec.paso, state.ejercicio_id)
+                        concepto_codigo=self._concepto_from_paso(ec.paso, state.ejercicio_id),
                     )
-                
+
                 # Link Intento -> PatronDeError
-                await self.graph.link_intento_error(intento_id, ec.patron_codigo, ec.paso, ec.confianza)
+                await self.graph.link_intento_error(
+                    intento_id, ec.patron_codigo, ec.paso, ec.confianza
+                )
                 errores_persistidos.append(ec.model_copy(update={"es_nueva_instancia": es_nueva}))
-            
+
             # 3. Actualizar Mastery Level por cada concepto testeado
             mastery_actualizado = {}
             ejercicio = await self.graph.get_ejercicio_with_conceptos(state.ejercicio_id)
@@ -474,23 +498,25 @@ class UpdateGraphNode:
                 nuevo_nivel = await self.graph.update_mastery_ewma(
                     alumna_id=state.alumna_id,
                     concepto_codigo=concepto.codigo,
-                    score=acierto_concepto
+                    score=acierto_concepto,
                 )
                 mastery_actualizado[concepto.codigo] = nuevo_nivel
-            
+
             # 4. Generar recomendación inmediata (siguiente ejercicio)
             recomendaciones = await self.graph.generate_recommendations(state.alumna_id, limit=1)
             recomendaciones_ids = [r.id for r in recomendaciones]
-            
-            return state.model_copy(update={
-                "graph_update": GraphUpdateResult(
-                    mastery_actualizado=mastery_actualizado,
-                    errores_persistidos=errores_persistidos,
-                    recomendaciones_creadas=recomendaciones_ids
-                ),
-                "current_node": "generate_recommendation"
-            })
-            
+
+            return state.model_copy(
+                update={
+                    "graph_update": GraphUpdateResult(
+                        mastery_actualizado=mastery_actualizado,
+                        errores_persistidos=errores_persistidos,
+                        recomendaciones_creadas=recomendaciones_ids,
+                    ),
+                    "current_node": "generate_recommendation",
+                }
+            )
+
         except Exception as e:
             # COMPENSACIÓN: Rollback en orden inverso
             for action, param in reversed(executed_steps):
@@ -517,30 +543,35 @@ class GenerateRecommendationNode:
         self.llm = llm
         self.sympy = sympy_tool
         self.graph = graph_repo
-    
+
     async def __call__(self, state: AgentState) -> AgentState:
         # 1. Obtener concepto objetivo (más débil con prereqs faltantes)
         perfil = await self.graph.get_student_profile(state.alumna_id)
         target_concept = self._select_target_concept(perfil)
-        
+
         if not target_concept:
             return state.model_copy(update={"current_node": "done"})
-        
+
         # 2. Generar ejercicio con LLM (prompt versionado)
         for attempt in range(state.max_retries):
-            prompt = self._render_prompt("generate_exercise.j2", {
-                "concepto": target_concept,
-                "perfil_alumna": perfil,
-                "intentos_previos": await self.graph.get_recent_attempts(state.alumna_id, 5),
-                "dificultad_objetivo": self._calc_target_difficulty(perfil, target_concept)
-            })
-            
+            prompt = self._render_prompt(
+                "generate_exercise.j2",
+                {
+                    "concepto": target_concept,
+                    "perfil_alumna": perfil,
+                    "intentos_previos": await self.graph.get_recent_attempts(state.alumna_id, 5),
+                    "dificultad_objetivo": self._calc_target_difficulty(perfil, target_concept),
+                },
+            )
+
             response = await self.llm.generate(prompt, temperature=0.7)
             ejercicio_candidato = self._parse_llm_exercise(response)
-            
+
             # 3. Validar con SymPy: ¿tiene solución? ¿dificultad correcta?
-            validation = await self._validate_exercise_with_sympy(ejercicio_candidato, target_concept)
-            
+            validation = await self._validate_exercise_with_sympy(
+                ejercicio_candidato, target_concept
+            )
+
             if validation.is_success():
                 # 4. Persistir y linkar
                 ejercicio_id = await self.graph.create_exercise(
@@ -548,25 +579,31 @@ class GenerateRecommendationNode:
                     tipo=target_concept.tipo_ejercicio,
                     dificultad=validation.unwrap().dificultad_calculada,
                     fuente="generado_ia",
-                    conceptos=[target_concept.codigo]
+                    conceptos=[target_concept.codigo],
                 )
-                await self.graph.link_recommendation(target_concept.codigo, ejercicio_id, "refuerzo", 1)
-                
+                await self.graph.link_recommendation(
+                    target_concept.codigo, ejercicio_id, "refuerzo", 1
+                )
+
                 # 5. Opcional: Generar apunte personalizado si hay patrones recurrentes
                 apunte_url = None
                 if perfil.patrones_recurrentes:
                     apunte_url = await self._generate_personalized_note(perfil, target_concept)
-                
-                return state.model_copy(update={
-                    "ejercicio_recomendado_id": ejercicio_id,
-                    "apunte_generado_url": apunte_url,
-                    "current_node": "done"
-                })
-            
+
+                return state.model_copy(
+                    update={
+                        "ejercicio_recomendado_id": ejercicio_id,
+                        "apunte_generado_url": apunte_url,
+                        "current_node": "done",
+                    }
+                )
+
             # Reintento con feedback de validación
             state = state.model_copy(update={"retry_count": attempt + 1})
-        
-        return state.model_copy(update={"error": "No se pudo generar ejercicio válido tras reintentos"})
+
+        return state.model_copy(
+            update={"error": "No se pudo generar ejercicio válido tras reintentos"}
+        )
 ```
 
 **Prompt Template** (`agent/prompts/generate_exercise.j2`):
@@ -704,7 +741,7 @@ Cada prompt define su `PromptContext` (Pydantic model) para validación en rende
 ```python
 # src/mathtutor/agent/state.py
 class StreamChunk(BaseModel):
-    model_config = ConfigDict(extra='forbid', frozen=True)
+    model_config = ConfigDict(extra="forbid", frozen=True)
     type: Literal["progress", "partial_result", "tool_call", "node_start", "node_end", "error"]
     node: str
     message: str
@@ -717,24 +754,36 @@ class StreamChunk(BaseModel):
 ```python
 # En cada nodo, uso de stream_queue
 async def __call__(self, state: AgentState) -> AgentState:
-    state.stream_queue.append(StreamChunk(
-        type="node_start", node="correct", message="Iniciando corrección paso a paso...",
-        trace_id=state.trace_id
-    ))
-    
+    state.stream_queue.append(
+        StreamChunk(
+            type="node_start",
+            node="correct",
+            message="Iniciando corrección paso a paso...",
+            trace_id=state.trace_id,
+        )
+    )
+
     for i, paso in enumerate(pasos):
-        state.stream_queue.append(StreamChunk(
-            type="progress", node="correct", 
-            message=f"Validando paso {paso.numero}/{len(pasos)}",
-            data={"paso_actual": i+1, "total": len(pasos)},
-            trace_id=state.trace_id
-        ))
+        state.stream_queue.append(
+            StreamChunk(
+                type="progress",
+                node="correct",
+                message=f"Validando paso {paso.numero}/{len(pasos)}",
+                data={"paso_actual": i + 1, "total": len(pasos)},
+                trace_id=state.trace_id,
+            )
+        )
         # ... validación ...
-    
-    state.stream_queue.append(StreamChunk(
-        type="node_end", node="correct", message="Corrección completada",
-        data={"puntuacion": puntuacion}, trace_id=state.trace_id
-    ))
+
+    state.stream_queue.append(
+        StreamChunk(
+            type="node_end",
+            node="correct",
+            message="Corrección completada",
+            data={"puntuacion": puntuacion},
+            trace_id=state.trace_id,
+        )
+    )
     return state
 ```
 
@@ -762,13 +811,25 @@ async def agent_stream(websocket: WebSocket, trace_id: str):
 ### 8.1 Structured Logging por Nodo
 ```python
 import structlog
+
 logger = structlog.get_logger(__name__)
+
 
 class CorrectNode:
     async def __call__(self, state: AgentState) -> AgentState:
-        logger.info("correct_node.start", trace_id=state.trace_id, ejercicio_id=state.ejercicio_id, pasos=len(pasos))
+        logger.info(
+            "correct_node.start",
+            trace_id=state.trace_id,
+            ejercicio_id=state.ejercicio_id,
+            pasos=len(pasos),
+        )
         # ...
-        logger.info("correct_node.complete", trace_id=state.trace_id, puntuacion=puntuacion, duracion_ms=elapsed)
+        logger.info(
+            "correct_node.complete",
+            trace_id=state.trace_id,
+            puntuacion=puntuacion,
+            duracion_ms=elapsed,
+        )
         return state
 ```
 
@@ -793,20 +854,22 @@ async def test_correct_node_detects_chain_rule_error():
     # Arrange
     sympy_mock = AsyncMock(SymPyTool)
     sympy_mock.parse_latex.return_value = Success(sp.parse_latex(r"\frac{d}{dx}\sin(x^2)"))
-    sympy_mock.diff.return_value = Success(2*x*sp.cos(x**2))  # Correcto
-    
+    sympy_mock.diff.return_value = Success(2 * x * sp.cos(x**2))  # Correcto
+
     # Simular respuesta alumna SIN chain rule: cos(x^2)
     sympy_mock.parse_latex.side_effect = [
         Success(sp.parse_latex(r"\cos(x^2)")),  # Paso alumna
-        Success(sp.parse_latex(r"2*x*\cos(x^2)"))  # Solución canónica
+        Success(sp.parse_latex(r"2*x*\cos(x^2)")),  # Solución canónica
     ]
-    
+
     node = CorrectNode(sympy_tool=sympy_mock, exercise_repo=mock_repo)
-    state = AgentState(..., ocr_result=OCRResult(pasos=[PasoMatematico(numero=1, latex=r"\cos(x^2)")]))
-    
+    state = AgentState(
+        ..., ocr_result=OCRResult(pasos=[PasoMatematico(numero=1, latex=r"\cos(x^2)")])
+    )
+
     # Act
     result = await node(state)
-    
+
     # Assert
     assert result.validaciones[0].es_correcto is False
     assert result.validaciones[0].tipo_error == "ERR-CHAIN-RULE"

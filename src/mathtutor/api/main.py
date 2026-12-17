@@ -2,28 +2,30 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from mathtutor.core.config import settings
-from mathtutor.core.logging import setup_logging, get_logger
-from mathtutor.graph.session import init_neo4j, close_neo4j
 from mathtutor.api.routes import (
-    ingest_router,
-    review_router,
-    correction_router,
-    progress_router,
-    notes_router,
     agent_router,
+    correction_router,
+    ingest_router,
+    notes_router,
+    progress_router,
+    review_router,
     websocket_router,
 )
+from mathtutor.core.config import settings
+from mathtutor.core.logging import get_logger, setup_logging
+from mathtutor.graph.session import close_neo4j, init_neo4j
 
 logger = get_logger(__name__)
 
 
 @asynccontextmanager
-async def lifespan(app: FastAPI):
+async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """Gestión de ciclo de vida: startup/shutdown."""
     # Startup
     setup_logging()
@@ -43,7 +45,9 @@ def create_app() -> FastAPI:
     """Factory para crear la aplicación FastAPI."""
     app = FastAPI(
         title="MathTutor-AI API",
-        description="API REST para sistema agéntico de tutoría matemática (Matemáticas II: Cálculo)",
+        description=(
+            "API REST para sistema agéntico de tutoría matemática (Matemáticas II: Cálculo)"
+        ),
         version="0.1.0",
         lifespan=lifespan,
         docs_url="/docs" if settings.app_env != "production" else None,
@@ -70,7 +74,7 @@ def create_app() -> FastAPI:
 
     # Health check
     @app.get("/health", tags=["health"])
-    async def health_check():
+    async def health_check() -> dict[str, str]:
         return {"status": "ok", "version": "0.1.0"}
 
     return app
@@ -79,9 +83,10 @@ def create_app() -> FastAPI:
 app = create_app()
 
 
-def run():
+def run() -> None:
     """Entry point para uvicorn."""
     import uvicorn
+
     uvicorn.run(
         "mathtutor.api.main:app",
         host=settings.app_host,

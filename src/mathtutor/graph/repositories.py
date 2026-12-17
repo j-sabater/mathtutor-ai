@@ -2,30 +2,25 @@
 
 from __future__ import annotations
 
-from typing import Protocol, Annotated
 from datetime import datetime
+from typing import Annotated, Any, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 from returns.result import Result
 
+# Type alias to help mypy understand Result generics
 from mathtutor.domain.entities import (
+    BloqueConcepto,
     Concepto,
     Ejercicio,
-    Intento,
-    PatronDeError,
-    User,
-    SesionEstudio,
-    TestRelation,
-    MasteryLevel,
-    HasErrorRelation,
-    RecommendsRelation,
-    BloqueConcepto,
-    TipoEjercicio,
     EstadoIntento,
     FuenteEjercicio,
-    TipoPrerequisito,
-    RolUsuario,
+    Intento,
+    PatronDeError,
     RazonRecomendacion,
+    SesionEstudio,
+    TipoEjercicio,
+    TipoPrerequisito,
 )
 
 
@@ -36,10 +31,11 @@ class GraphError(BaseModel):
     code: str
     message: str
     operation: str
-    context: dict = Field(default_factory=dict)
+    context: dict[str, Any] = Field(default_factory=dict)
 
 
 # ── DTOs para Repositorio (separados de entidades de dominio) ─────────
+
 
 class TestRelationDTO(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -81,6 +77,7 @@ class ConceptoWithPrereqs(BaseModel):
 
 # ── Repository Protocols ──────────────────────────────────────────────
 
+
 class ConceptoRepository(Protocol):
     async def get_by_codigo(self, codigo: str) -> Result[Concepto, GraphError]: ...
     async def get_by_id(self, id: str) -> Result[Concepto, GraphError]: ...
@@ -93,7 +90,9 @@ class ConceptoRepository(Protocol):
     async def add_prerequisite(
         self, from_codigo: str, to_codigo: str, tipo: TipoPrerequisito, peso: float
     ) -> Result[None, GraphError]: ...
-    async def remove_prerequisite(self, from_codigo: str, to_codigo: str) -> Result[None, GraphError]: ...
+    async def remove_prerequisite(
+        self, from_codigo: str, to_codigo: str
+    ) -> Result[None, GraphError]: ...
 
 
 class EjercicioRepository(Protocol):
@@ -130,7 +129,7 @@ class IntentoRepository(Protocol):
     async def get_by_alumna_estado(
         self, alumna_id: str, estado: EstadoIntento | None = None
     ) -> Result[list[Intento], GraphError]: ...
-    async def create(
+    async def create_intento(
         self,
         ejercicio_id: str,
         alumna_id: str,
@@ -141,17 +140,23 @@ class IntentoRepository(Protocol):
         puntuacion: float,
         metadatos_ocr: str,
     ) -> Result[str, GraphError]: ...  # returns intento_id
-    async def update_estado(self, intento_id: str, estado: EstadoIntento) -> Result[None, GraphError]: ...
+    async def update_estado(
+        self, intento_id: str, estado: EstadoIntento
+    ) -> Result[None, GraphError]: ...
     async def update_correccion(
         self, intento_id: str, puntuacion: float, corregido_at: datetime
     ) -> Result[None, GraphError]: ...
-    async def link_session(self, intento_id: str, sesion_id: str, orden: int) -> Result[None, GraphError]: ...
+    async def link_session(
+        self, intento_id: str, sesion_id: str, orden: int
+    ) -> Result[None, GraphError]: ...
     async def delete(self, intento_id: str) -> Result[None, GraphError]: ...
 
 
 class PatronErrorRepository(Protocol):
     async def get_by_codigo(self, codigo: str) -> Result[PatronDeError, GraphError]: ...
-    async def get_by_concepto(self, concepto_codigo: str) -> Result[list[PatronDeError], GraphError]: ...
+    async def get_by_concepto(
+        self, concepto_codigo: str
+    ) -> Result[list[PatronDeError], GraphError]: ...
     async def get_all(self) -> Result[list[PatronDeError], GraphError]: ...
     async def create(
         self,
@@ -170,11 +175,15 @@ class PatronErrorRepository(Protocol):
     async def unlink_intento_error(
         self, intento_id: str, patron_codigo: str
     ) -> Result[None, GraphError]: ...
-    async def get_errores_intento(self, intento_id: str) -> Result[list[PatronErrorRefDTO], GraphError]: ...
+    async def get_errores_intento(
+        self, intento_id: str
+    ) -> Result[list[PatronErrorRefDTO], GraphError]: ...
 
 
 class MasteryRepository(Protocol):
-    async def get_mastery(self, alumna_id: str, concepto_codigo: str) -> Result[float | None, GraphError]: ...
+    async def get_mastery(
+        self, alumna_id: str, concepto_codigo: str
+    ) -> Result[float | None, GraphError]: ...
     async def get_all_mastery(self, alumna_id: str) -> Result[dict[str, float], GraphError]: ...
     async def update_mastery_ewma(
         self, alumna_id: str, concepto_codigo: str, score: float, alpha: float = 0.3
@@ -209,13 +218,16 @@ class SesionRepository(Protocol):
     async def create(
         self, alumna_id: str, inicio: datetime
     ) -> Result[str, GraphError]: ...  # returns sesion_id
-    async def close(self, sesion_id: str, fin: datetime, ejercicios_count: int, score_promedio: float) -> Result[None, GraphError]: ...
+    async def close(
+        self, sesion_id: str, fin: datetime, ejercicios_count: int, score_promedio: float
+    ) -> Result[None, GraphError]: ...
     async def get_active(self, alumna_id: str) -> Result[SesionEstudio | None, GraphError]: ...
 
 
 # ── Aggregate GraphRepository (fachada unificada) ────────────────────
 
-class GraphRepository(
+
+class GraphRepository(  # type: ignore[misc]  # Multiple create signatures in parent protocols
     ConceptoRepository,
     EjercicioRepository,
     IntentoRepository,
@@ -226,4 +238,5 @@ class GraphRepository(
     Protocol,
 ):
     """Interfaz unificada para acceso al grafo de conocimiento."""
+
     pass

@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, Field
-from typing import Annotated, Literal
+from typing import Annotated
 
-from mathtutor.domain.value_objects import PatronErrorRef, MasterySnapshot
+from pydantic import BaseModel, ConfigDict, Field
+
+from mathtutor.domain.value_objects import MasterySnapshot, PatronErrorRef
 
 
 class StepFeedback(BaseModel):

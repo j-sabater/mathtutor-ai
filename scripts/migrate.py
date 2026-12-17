@@ -6,17 +6,15 @@ Convención: V{version}__{description}.cypher
 """
 
 import asyncio
-import sys
 import re
+import sys
 from pathlib import Path
-from typing import Optional
 
 # Añadir src al path
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
-from mathtutor.core.config import settings
-from mathtutor.core.logging import setup_logging, get_logger
-from mathtutor.graph.session import init_neo4j, close_neo4j, get_session_manager
+from mathtutor.core.logging import get_logger, setup_logging
+from mathtutor.graph.session import close_neo4j, get_session_manager, init_neo4j
 
 logger = get_logger(__name__)
 
@@ -85,7 +83,7 @@ async def apply_migration(manager, version: str, filepath: Path) -> bool:
     try:
         await manager.execute_write(
             "MERGE (m:Migration {version: $version}) SET m.applied_at = datetime(), m.file = $file",
-            {"version": version, "file": filepath.name}
+            {"version": version, "file": filepath.name},
         )
     except Exception as e:
         logger.error("migration_record_failed", version=version, error=str(e))
