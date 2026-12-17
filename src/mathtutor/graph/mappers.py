@@ -7,6 +7,7 @@ from datetime import datetime
 from typing import Any
 
 from neo4j import Record
+from neo4j.time import DateTime as Neo4jDateTime
 
 from mathtutor.domain.entities import (
     BloqueConcepto,
@@ -315,7 +316,7 @@ def map_recommends_relation(record: Record | dict[str, Any]) -> RecommendsRelati
 # ── Helper ────────────────────────────────────────────────────────────
 
 
-def _require_datetime(value: str | datetime | None) -> datetime:
+def _require_datetime(value: str | datetime | Neo4jDateTime | None) -> datetime:
     """Como ``_parse_datetime`` pero para campos obligatorios: falla si falta el valor."""
     parsed = _parse_datetime(value)
     if parsed is None:
@@ -323,9 +324,16 @@ def _require_datetime(value: str | datetime | None) -> datetime:
     return parsed
 
 
-def _parse_datetime(value: str | datetime | None) -> datetime | None:
+def _parse_datetime(value: str | datetime | Neo4jDateTime | None) -> datetime | None:
+    """Convierte a ``datetime`` lo que devuelva el driver o un DTO.
+
+    El driver Neo4j devuelve ``neo4j.time.DateTime`` para propiedades creadas con
+    ``datetime()`` en Cypher; se convierte con ``to_native()``.
+    """
     if value is None:
         return None
+    if isinstance(value, Neo4jDateTime):
+        return value.to_native()
     if isinstance(value, datetime):
         return value
     if isinstance(value, str):
