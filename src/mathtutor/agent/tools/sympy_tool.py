@@ -24,6 +24,20 @@ from mathtutor.agent.tools.protocols import (
 )
 from mathtutor.domain.value_objects import SymPyExpr
 
+#: (patrón, reemplazo) aplicados en orden. Todas las salidas siguen siendo LaTeX.
+_LATEX_NORMALIZATIONS: list[tuple[str, str]] = [
+    (r"\\[dt]frac", r"\\frac"),  # \dfrac, \tfrac → \frac
+    (r"\\(?:left|right)\s*\.", ""),  # delimitadores invisibles \left. \right.
+    (r"\\left\s*([(\[|])", r"\1"),  # \left( → (
+    (r"\\right\s*([)\]|])", r"\1"),  # \right) → )
+    (r"\\left\\\{", r"\\{"),
+    (r"\\right\\\}", r"\\}"),
+    (r"\\mathrm\{d\}", "d"),  # \mathrm{d}x → dx
+    (r"\\(?:,|;|:|!|quad|qquad)", " "),  # espaciados
+    (r"\\ ", " "),
+    (r"\s+", " "),
+]
+
 
 class Latex2SymPyTool(SymPyToolProtocol):
     """Wrapper de latex2sympy2 + SymPy para operaciones matemáticas deterministas."""
@@ -40,35 +54,14 @@ class Latex2SymPyTool(SymPyToolProtocol):
         return str(sp.srepr(expr))
 
     def _preprocess_latex(self, latex: str) -> str:
-        """Normalización robusta para LaTeX de OCR manuscrito."""
-        replacements = {
-            r"\\times": "*",
-            r"\\cdot": "*",
-            r"\\div": "/",
-            r"\\frac\s*\{([^}]+)\}\s*\{([^}]+)\}": r"(\1)/(\2)",
-            r"\\sqrt\s*\{([^}]+)\}": r"sqrt(\1)",
-            r"\\lim_\s*\{([^}]+)\}\s*": r"limit(\1, ",
-            r"\\int": "integrate",
-            r"\\sum": "sum",
-            r"\\infty": "oo",
-            r"\\pi": "pi",
-            r"\\e": "E",
-            r"\\sin": "sin",
-            r"\\cos": "cos",
-            r"\\tan": "tan",
-            r"\\log": "log",
-            r"\\ln": "ln",
-            r"\\exp": "exp",
-            r"\\frac": "frac",
-            r"\\partial": "diff",
-            r"\\mathrm{d}": "",
-            r"\\,": "",
-            r"\\!": "",
-            r"\\ ": "",
-            r"\s+": " ",
-        }
+        """Normaliza variantes de LaTeX (OCR manuscrito) que ``latex2sympy2`` no acepta.
+
+        Solo transforma LaTeX en LaTeX equivalente: ``latex2sympy2`` es un parser de
+        LaTeX, así que traducir a sintaxis Python (``\\frac`` → ``/``, ``\\int`` →
+        ``integrate``…) rompería fracciones anidadas, límites e integrales.
+        """
         result = latex
-        for pattern, repl in replacements.items():
+        for pattern, repl in _LATEX_NORMALIZATIONS:
             result = re.sub(pattern, repl, result)
         return result.strip()
 
