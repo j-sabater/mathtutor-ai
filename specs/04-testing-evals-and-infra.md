@@ -1187,15 +1187,15 @@ async def main():
         await repo.create_concepto(concepto)
         print(f"✅ Creado: {c['codigo']} - {c['nombre']}")
     
-    # Crear relaciones PREREQUISITE_OF
+    # Crear relaciones PREREQUISITE_OF: (prerrequisito)-[:PREREQUISITE_OF]->(dependiente)
     for c in CONCEPTOS_MATE_II:
         for prereq in c["prereqs"]:
             await session.run("""
                 MATCH (a:Concepto {codigo: $from}), (b:Concepto {codigo: $to})
                 MERGE (a)-[r:PREREQUISITE_OF]->(b)
                 SET r.tipo = 'hard', r.peso = 1.0
-            """, from=c["codigo"], to=prereq)
-            print(f"🔗 {c['codigo']} → {prereq}")
+            """, from=prereq, to=c["codigo"])
+            print(f"🔗 {prereq} → {c['codigo']}")
     
     print("\n✅ Seed completado. Verificar DAG: make check-dag")
     session.close()

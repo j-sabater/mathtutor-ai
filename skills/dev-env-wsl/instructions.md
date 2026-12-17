@@ -25,8 +25,8 @@ wsl.exe -e bash -lc '"$(wslpath "C:\Users\minis\Documents\Apuntes\mates")"/skill
 - Sigue aunque un paso falle y al final resume `RESULTADO: TODO OK` o la lista de fallos
   (código de salida 0/1).
 - `--fast` omite los tests (solo ruff + mypy).
-- Línea base conocida (2026-12-17, commit `498cb3a`): **201 passed, 4 skipped**.
-- Integración (Docker en WSL): `pytest -m integration tests/integration` → **4 passed** (~1 min).
+- Línea base conocida (2026-12-17, commit `498cb3a`): **203 passed, 4 skipped**.
+- Integración (Docker en WSL): `pytest -m integration tests/integration` → **5 passed** (~1 min).
   Los 4 skip son los tests de interrupt de `ReviewOCRNode`, que necesitan un checkpointer real.
 
 Para un comando suelto:

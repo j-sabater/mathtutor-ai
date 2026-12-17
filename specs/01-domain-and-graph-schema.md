@@ -154,7 +154,7 @@
 | Relación | Origen → Destino | Propiedades | Semántica |
 |----------|------------------|-------------|-----------|
 | `:TESTS` | `Ejercicio` → `Concepto` | `peso: Float (0.0-1.0)`, `es_principal: Boolean` | Ejercicio evalúa concepto. Suma de pesos = 1.0 por ejercicio. |
-| `:PREREQUISITE_OF` | `Concepto` → `Concepto` | `tipo: "hard" | "soft"`, `peso: Float` | Prerrequisito curricular. `hard` = indispensable; `soft` = recomendado. **DAG obligatorio**. |
+| `:PREREQUISITE_OF` | `Concepto` → `Concepto` | `tipo: "hard" | "soft"`, `peso: Float` | Prerrequisito curricular. **Dirección: prerrequisito → dependiente** (`(LIM-01)-[:PREREQUISITE_OF]->(LIM-02)` = «LIM-01 es prerrequisito de LIM-02»). `hard` = indispensable; `soft` = recomendado. **DAG obligatorio**. |
 | `:HAS_ATTEMPT` | `Ejercicio` → `Intento` | `orden: Integer` | Historial de intentos sobre el ejercicio. |
 | `:MADE_BY` | `Intento` → `User` | — | Autoría del intento. |
 | `:HAS_ERROR` | `Intento` → `PatronDeError` | `paso: Integer`, `confianza: Float (0.0-1.0)`, `validado_por: "sympy" | "llm_review"` | Error detectado en paso específico. `validado_por="sympy"` obligatorio para MVP. |
@@ -279,12 +279,12 @@ UNWIND [
 MERGE (c:Concepto {codigo: row.codigo})
 SET c += row, c.id = apoc.create.uuid(), c.created_at = datetime(), c.updated_at = datetime()
 
-// Crear PREREQUISITE_OF hard edges
+// Crear PREREQUISITE_OF: (prerrequisito)-[:PREREQUISITE_OF]->(dependiente)
 UNWIND [
-  {from: "LIM-02", to: "LIM-01", tipo: "hard", peso: 1.0},
-  {from: "LIM-03", to: "LIM-01", tipo: "hard", peso: 0.7},
-  {from: "LIM-03", to: "DER-01", tipo: "hard", peso: 0.9},
-  {from: "LIM-04", to: "LIM-01", tipo: "soft", peso: 0.5}
+  {from: "LIM-01", to: "LIM-02", tipo: "hard", peso: 1.0},
+  {from: "LIM-01", to: "LIM-03", tipo: "hard", peso: 0.7},
+  {from: "DER-01", to: "LIM-03", tipo: "hard", peso: 0.9},
+  {from: "LIM-01", to: "LIM-04", tipo: "soft", peso: 0.5}
 ] AS rel
 MATCH (a:Concepto {codigo: rel.from}), (b:Concepto {codigo: rel.to})
 MERGE (a)-[r:PREREQUISITE_OF]->(b)

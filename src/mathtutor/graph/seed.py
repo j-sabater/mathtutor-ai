@@ -49,12 +49,15 @@ __all__ = [
 
 
 class SeedPrerrequisito(BaseModel):
-    """Arista :PREREQUISITE_OF tal como la define el seed de Spec 01 §4."""
+    """Arista ``(prerequisito)-[:PREREQUISITE_OF]->(dependiente)`` (Spec 01 §3).
+
+    Las queries leen los prerrequisitos de ``c`` con ``(c)<-[:PREREQUISITE_OF*]-(pre)``.
+    """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    from_codigo: str
-    to_codigo: str
+    prerequisito: str
+    dependiente: str
     tipo: TipoPrerequisito
     peso: float = Field(ge=0.0, le=1.0)
 
@@ -284,9 +287,10 @@ CONCEPTOS: list[Concepto] = [
 # Dirección idéntica al seed de Spec 01 §4 (``from`` = concepto dependiente).
 
 
-def _pre(from_codigo: str, to_codigo: str, tipo: str, peso: float) -> SeedPrerrequisito:
+def _pre(dependiente: str, prerequisito: str, tipo: str, peso: float) -> SeedPrerrequisito:
+    """``_pre("LIM-02", "LIM-01", …)`` se lee «LIM-02 requiere LIM-01»."""
     return SeedPrerrequisito(
-        from_codigo=from_codigo, to_codigo=to_codigo, tipo=TipoPrerequisito(tipo), peso=peso
+        prerequisito=prerequisito, dependiente=dependiente, tipo=TipoPrerequisito(tipo), peso=peso
     )
 
 
@@ -295,10 +299,12 @@ PRERREQUISITOS: list[SeedPrerrequisito] = [
     _pre("LIM-03", "LIM-01", "hard", 0.7),
     _pre("LIM-03", "DER-01", "hard", 0.9),
     _pre("LIM-04", "LIM-01", "soft", 0.5),
+    _pre("DER-01", "LIM-01", "hard", 1.0),
     _pre("DER-02", "DER-01", "hard", 1.0),
     _pre("DER-03", "DER-01", "hard", 0.8),
     _pre("DER-03", "DER-02", "hard", 0.6),
     _pre("DER-04", "DER-03", "hard", 0.9),
+    _pre("INT-01", "DER-01", "hard", 1.0),
     _pre("INT-02", "INT-01", "hard", 1.0),
     _pre("INT-02", "DER-02", "hard", 0.8),
     _pre("INT-03", "INT-01", "hard", 1.0),
@@ -489,7 +495,7 @@ async def seed_curriculum(repo: SeedRepository) -> Result[SeedSummary, GraphErro
             return Failure(written.failure())
 
     for pre in PRERREQUISITOS:
-        linked = await repo.add_prerequisite(pre.from_codigo, pre.to_codigo, pre.tipo, pre.peso)
+        linked = await repo.add_prerequisite(pre.prerequisito, pre.dependiente, pre.tipo, pre.peso)
         if isinstance(linked, Failure):
             return Failure(linked.failure())
 

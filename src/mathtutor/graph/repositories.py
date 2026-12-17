@@ -121,7 +121,9 @@ class ConceptoRepository(Protocol):
     async def delete_concepto(self, codigo: str) -> Result[None, GraphError]: ...
     async def add_prerequisite(
         self, from_codigo: str, to_codigo: str, tipo: TipoPrerequisito, peso: float
-    ) -> Result[None, GraphError]: ...
+    ) -> Result[None, GraphError]:
+        """``(from_codigo)-[:PREREQUISITE_OF]->(to_codigo)``: ``from`` es el prerrequisito."""
+
     async def remove_prerequisite(
         self, from_codigo: str, to_codigo: str
     ) -> Result[None, GraphError]: ...

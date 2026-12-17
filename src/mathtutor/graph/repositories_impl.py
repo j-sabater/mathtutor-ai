@@ -238,6 +238,7 @@ class Neo4jRepositories(
     async def add_prerequisite(
         self, from_codigo: str, to_codigo: str, tipo: TipoPrerequisito, peso: float
     ) -> Result[None, GraphError]:
+        """``(from_codigo)-[:PREREQUISITE_OF]->(to_codigo)``: ``from`` es el prerrequisito."""
         query = get_query("conceptos", "add_prerequisite")
         await self._execute(
             query,

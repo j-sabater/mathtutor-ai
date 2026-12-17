@@ -101,6 +101,22 @@ async def test_seed_is_idempotent(neo4j_driver: AsyncDriver) -> None:
 
 
 @pytest.mark.asyncio
+async def test_prerequisite_edges_point_from_prerequisite_to_dependent(
+    seeded_repos: Neo4jRepositories,
+) -> None:
+    """Spec 01: ``(LIM-01)-[:PREREQUISITE_OF]->(LIM-02)``; lo leen las queries con ``<-[*]-``."""
+    lim02 = await seeded_repos.get_concepto_with_prereqs("LIM-02")
+    assert isinstance(lim02, Success), lim02
+    assert [c.codigo for c in lim02.unwrap().prerequisitos] == ["LIM-01"]
+
+    der01 = await seeded_repos.get_concepto_with_prereqs("DER-01")
+    assert isinstance(der01, Success), der01
+    assert der01.unwrap().prerequisitos == []
+    # Transitivo: DER-04 ← DER-03 ← DER-02 ← DER-01
+    assert {"DER-02", "DER-03", "DER-04"} <= {c.codigo for c in der01.unwrap().dependientes}
+
+
+@pytest.mark.asyncio
 async def test_full_correction_flow_against_neo4j(
     api: tuple[httpx.AsyncClient, FakeOCR],
     seeded_repos: Neo4jRepositories,

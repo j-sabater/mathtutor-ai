@@ -9,7 +9,7 @@ import pytest
 import sympy as sp
 from returns.result import Failure, Success
 
-from mathtutor.domain.entities import TipoEjercicio
+from mathtutor.domain.entities import TipoEjercicio, TipoPrerequisito
 from mathtutor.domain.rules import validate_prerequisite_dag, validate_test_weights_sum
 from mathtutor.graph.seed import (
     CONCEPTOS,
@@ -43,8 +43,28 @@ def test_conceptos_form_a_dag() -> None:
 def test_prerrequisitos_reference_known_conceptos() -> None:
     codigos = {c.codigo for c in CONCEPTOS}
     for p in PRERREQUISITOS:
-        assert p.from_codigo in codigos
-        assert p.to_codigo in codigos
+        assert p.prerequisito in codigos
+        assert p.dependiente in codigos
+
+
+@pytest.mark.unit
+def test_prerrequisito_edges_match_concepto_prerequisitos() -> None:
+    """Las aristas :PREREQUISITE_OF son exactamente ``Concepto.prerequisitos_codigos``."""
+    desde_conceptos = {(pre, c.codigo) for c in CONCEPTOS for pre in c.prerequisitos_codigos}
+    desde_aristas = {(p.prerequisito, p.dependiente) for p in PRERREQUISITOS}
+
+    assert desde_aristas == desde_conceptos
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_seed_links_prerequisite_to_dependent() -> None:
+    """Spec 01: ``(prerrequisito)-[:PREREQUISITE_OF]->(dependiente)``."""
+    repo = _repo_mock()
+
+    await seed_curriculum(repo)
+
+    repo.add_prerequisite.assert_any_await("LIM-01", "LIM-02", TipoPrerequisito.HARD, 1.0)
 
 
 @pytest.mark.unit

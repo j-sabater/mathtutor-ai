@@ -22,11 +22,11 @@
 - `Latex2SymPyTool._preprocess_latex` solo normaliza LaTeX → LaTeX. Antes traducía a sintaxis Python y rompía fracciones, límites e integrales.
 - Dentro de una query `.cypher`, los comentarios van con `//`. `--` solo sirve para la cabecera `-- name:`.
 - `pasos_solucion` se guarda como lista nativa de Neo4j. El mapper también acepta JSON (datos antiguos).
+- `:PREREQUISITE_OF` va del **prerrequisito al dependiente**, `(LIM-01)-[:PREREQUISITE_OF]->(LIM-02)` (decisión del arquitecto, 2026-12-17). Se corrigieron el seed y los ejemplos de las specs 01 y 04. Las aristas del seed coinciden exactamente con `Concepto.prerequisitos_codigos`, y lo comprueba un test.
 
 ### 🐞 Deuda / pendiente
 - UI: spec 05 pendiente, en la rama `docs/spec05-web-ui`.
 - `websocket.py` y `notes.py` siguen siendo mock/TODO.
-- Contradicción de specs, pendiente de decisión: dirección de `PREREQUISITE_OF`. El seed de la spec 01 usa dependiente→prerrequisito; las queries usan prerrequisito→dependiente.
 - `graph/session.py` mantiene un singleton de módulo (P4); lo usan el lifespan y la CLI.
 - `GenerateRecommendationNode._verify_solution_with_sympy` casi siempre devuelve True (riesgo P1).
 - No se aplica el timeout de SymPy.
@@ -36,8 +36,7 @@
 
 ### ⏭️ Próximos pasos
 1. Spec 05 (UI) en `docs/spec05-web-ui`.
-2. Resolver la dirección de `PREREQUISITE_OF`.
-3. Verificación real de soluciones en `GenerateRecommendationNode` y aplicación del timeout de SymPy.
+2. Verificación real de soluciones en `GenerateRecommendationNode` y aplicación del timeout de SymPy.
 
 ---
 
