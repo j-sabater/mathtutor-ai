@@ -8,7 +8,7 @@ from returns.result import Failure, Result, Success
 from mathtutor.ingestion.strategies.protocol import OCRError, OCRRequest, OCRResponse, OCRStrategy
 
 
-class MathpixStrategy(OCRStrategy):  # type: ignore[misc]
+class MathpixStrategy(OCRStrategy):
     """Estrategia OCR vía Mathpix API (fallback cloud)."""
 
     name = "mathpix"

@@ -15,15 +15,19 @@ from mathtutor.llm.protocol import (
 )
 
 
-class OllamaAdapter(LLMProtocol):  # type: ignore[misc]
+class OllamaAdapter(LLMProtocol):
     """Adapter para Ollama API local."""
 
     provider_name = "ollama"
 
     def __init__(self, base_url: str = "http://localhost:11434", model: str = "llama3.1:70b"):
         self.base_url = base_url.rstrip("/")
-        self.model_name = model
+        self._model_name = model
         self.client = httpx.AsyncClient(base_url=self.base_url, timeout=120.0)
+
+    @property
+    def model_name(self) -> str:
+        return self._model_name
 
     async def generate(self, request: LLMRequest) -> Result[LLMResponse, LLMError]:
         try:

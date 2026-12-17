@@ -8,12 +8,13 @@ from returns.result import Failure, Success
 
 from mathtutor.agent.nodes.base import BaseNode
 from mathtutor.agent.state import AgentState, ErrorClassification, GraphUpdateResult
+from mathtutor.domain.entities import EstadoIntento
 
 if TYPE_CHECKING:
     from mathtutor.graph.repositories import GraphRepository, PatronErrorRepository
 
 
-class UpdateGraphNode(BaseNode):  # type: ignore[misc]
+class UpdateGraphNode(BaseNode):
     """Actualiza grafo de conocimiento con patrón Saga (compensación en caso de fallo)."""
 
     node_name = "update_graph"
@@ -91,6 +92,9 @@ class UpdateGraphNode(BaseNode):  # type: ignore[misc]
             # Mock para testing
             return f"intento-mock-{state.trace_id[:8]}"
 
+        if state.ocr_result is None:
+            raise RuntimeError("ocr_result es None: no hay resultado OCR que persistir")
+
         latex_final = state.ocr_corrected_latex or state.ocr_result.latex_raw
         pasos_json = "\n".join(
             [f"{v.paso_numero}:{v.latex_original}:{v.es_correcto}" for v in state.validaciones]
@@ -105,7 +109,7 @@ class UpdateGraphNode(BaseNode):  # type: ignore[misc]
             imagenes=[],  # URLs ya guardadas en ingest
             latex_extraido=latex_final,
             pasos_structurados=pasos_json,
-            estado="corregido",
+            estado=EstadoIntento.CORREGIDO,
             puntuacion=state.puntuacion_global or 0.0,
             metadatos_ocr=metadatos_ocr,
         )
@@ -128,7 +132,7 @@ class UpdateGraphNode(BaseNode):  # type: ignore[misc]
         for ec in state.errores_clasificados:
             # Verificar si ya existe patrón
             if self._errors:
-                patron_result = await self._errors.get_by_codigo(ec.patron_codigo)
+                patron_result = await self._errors.get_patron_by_codigo(ec.patron_codigo)
                 es_nueva = isinstance(patron_result, Failure)
             else:
                 es_nueva = True
@@ -136,7 +140,7 @@ class UpdateGraphNode(BaseNode):  # type: ignore[misc]
             if es_nueva and self._errors:
                 # Crear nuevo patrón
                 concepto_codigo = self._infer_concepto_from_paso(ec.paso, state.ejercicio_id)
-                await self._errors.create(
+                await self._errors.create_patron(
                     codigo=ec.patron_codigo,
                     nombre=self._nombre_from_codigo(ec.patron_codigo),
                     descripcion=f"Error detectado en paso {ec.paso}",

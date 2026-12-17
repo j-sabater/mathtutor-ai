@@ -9,7 +9,7 @@ from typing import Any
 import structlog
 from langgraph.types import Command
 
-from mathtutor.agent.state import AgentState, StreamChunk
+from mathtutor.agent.state import AgentState, StreamChunk, StreamChunkType
 
 logger = structlog.get_logger(__name__)
 
@@ -28,7 +28,11 @@ class BaseNode(ABC):
         pass
 
     def _emit_stream(
-        self, state: AgentState, chunk_type: str, message: str, data: dict[str, Any] | None = None
+        self,
+        state: AgentState,
+        chunk_type: StreamChunkType,
+        message: str,
+        data: dict[str, Any] | None = None,
     ) -> None:
         """Añade chunk a la cola de streaming del estado."""
         chunk = StreamChunk(

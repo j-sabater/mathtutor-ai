@@ -15,6 +15,17 @@ from mathtutor.domain.value_objects import (
     StepValidation,
 )
 
+__all__ = [
+    "AgentState",
+    "ErrorClassification",
+    "GraphUpdateResult",
+    "OCRResult",
+    "PasoMatematico",
+    "StepValidation",
+    "StreamChunk",
+    "StreamChunkType",
+]
+
 
 class OCRResult(BaseModel):
     """Resultado del pipeline OCR híbrido."""
@@ -29,12 +40,17 @@ class OCRResult(BaseModel):
     imagenes_paths: list[str] = Field(default_factory=list)
 
 
+StreamChunkType = Literal[
+    "progress", "partial_result", "tool_call", "node_start", "node_end", "error"
+]
+
+
 class StreamChunk(BaseModel):
     """Chunk de streaming para WebSocket/HTMX."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    type: Literal["progress", "partial_result", "tool_call", "node_start", "node_end", "error"]
+    type: StreamChunkType
     node: str
     message: str
     data: dict[str, Any] | None = None

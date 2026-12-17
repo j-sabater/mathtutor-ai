@@ -1,11 +1,11 @@
 """Implementaciones concretas de repositorios Neo4j (Repository Pattern)."""
 
-# mypy: disable-error-code="no-redef"
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from typing import Any, TypeVar
 
 from neo4j import AsyncTransaction
 from returns.result import Failure, Result, Success
@@ -29,7 +29,6 @@ from mathtutor.graph.mappers import (
     map_node_to_intento,
     map_node_to_patron,
     map_node_to_sesion,
-    map_test_relation,
 )
 from mathtutor.graph.queries import get_query
 from mathtutor.graph.repositories import (
@@ -45,19 +44,22 @@ from mathtutor.graph.repositories import (
     RecommendationRepository,
     SesionRepository,
     StudentProfile,
+    TestRelationDTO,
 )
 from mathtutor.graph.session import get_session_manager
+
+T = TypeVar("T")
 
 
 @dataclass
 class Neo4jRepositories(
-    ConceptoRepository,  # type: ignore[misc]
-    EjercicioRepository,  # type: ignore[misc]
-    IntentoRepository,  # type: ignore[misc]
-    PatronErrorRepository,  # type: ignore[misc]
-    MasteryRepository,  # type: ignore[misc]
-    RecommendationRepository,  # type: ignore[misc]
-    SesionRepository,  # type: ignore[misc]
+    ConceptoRepository,
+    EjercicioRepository,
+    IntentoRepository,
+    PatronErrorRepository,
+    MasteryRepository,
+    RecommendationRepository,
+    SesionRepository,
 ):
     """Implementación unificada de todos los repositorios usando Neo4j."""
 
@@ -80,8 +82,11 @@ class Neo4jRepositories(
         return records[0] if records else None
 
     def _wrap_result(
-        self, record: dict[str, Any] | None, mapper: Any, error_msg: str = "No encontrado"
-    ) -> Result[Any, GraphError]:
+        self,
+        record: dict[str, Any] | None,
+        mapper: Callable[[dict[str, Any]], T],
+        error_msg: str = "No encontrado",
+    ) -> Result[T, GraphError]:
         """Wrapper común para mapear record a entidad."""
         if record is None:
             return Failure(GraphError(code="NOT_FOUND", message=error_msg, operation="read"))
@@ -92,27 +97,31 @@ class Neo4jRepositories(
 
     # ── ConceptoRepository ──────────────────────────────────────────────────
 
-    async def get_by_codigo(self, codigo: str) -> Result[Concepto, GraphError]:
+    async def get_concepto_by_codigo(self, codigo: str) -> Result[Concepto, GraphError]:
         query = get_query("conceptos", "read_by_codigo")
         record = await self._execute_single(query, {"codigo": codigo})
         return self._wrap_result(record, map_node_to_concepto, f"Concepto {codigo} no encontrado")
 
-    async def get_by_id(self, id: str) -> Result[Concepto, GraphError]:  # noqa: F811
+    async def get_concepto_by_id(self, id: str) -> Result[Concepto, GraphError]:
         query = get_query("conceptos", "read_by_id")
         record = await self._execute_single(query, {"id": id})
         return self._wrap_result(record, map_node_to_concepto, f"Concepto {id} no encontrado")
 
-    async def get_all(self) -> Result[list[Concepto], GraphError]:
+    async def get_all_conceptos(self) -> Result[list[Concepto], GraphError]:
         query = get_query("conceptos", "read_all")
         records = await self._execute(query)
         return Success([map_node_to_concepto(r) for r in records])
 
-    async def get_by_bloque(self, bloque: BloqueConcepto) -> Result[list[Concepto], GraphError]:
+    async def get_conceptos_by_bloque(
+        self, bloque: BloqueConcepto
+    ) -> Result[list[Concepto], GraphError]:
         query = get_query("conceptos", "read_by_bloque")
         records = await self._execute(query, {"bloque": bloque.value})
         return Success([map_node_to_concepto(r) for r in records])
 
-    async def get_with_prereqs(self, codigo: str) -> Result[ConceptoWithPrereqs, GraphError]:
+    async def get_concepto_with_prereqs(
+        self, codigo: str
+    ) -> Result[ConceptoWithPrereqs, GraphError]:
         query = get_query("conceptos", "read_with_prereqs")
         record = await self._execute_single(query, {"codigo": codigo})
         if record is None:
@@ -132,7 +141,7 @@ class Neo4jRepositories(
             )
         )
 
-    async def create(self, concepto: Concepto) -> Result[Concepto, GraphError]:  # noqa: F811
+    async def create_concepto(self, concepto: Concepto) -> Result[Concepto, GraphError]:
         query = get_query("conceptos", "create")
         params = {
             "id": concepto.id,
@@ -147,7 +156,7 @@ class Neo4jRepositories(
         record = await self._execute_single(query, params)
         return self._wrap_result(record, map_node_to_concepto, "Error creando concepto")
 
-    async def update(self, concepto: Concepto) -> Result[Concepto, GraphError]:  # noqa: F811
+    async def update_concepto(self, concepto: Concepto) -> Result[Concepto, GraphError]:
         query = get_query("conceptos", "update")
         params = {
             "id": concepto.id,
@@ -162,7 +171,7 @@ class Neo4jRepositories(
         record = await self._execute_single(query, params)
         return self._wrap_result(record, map_node_to_concepto, "Error actualizando concepto")
 
-    async def delete(self, codigo: str) -> Result[None, GraphError]:  # noqa: F811
+    async def delete_concepto(self, codigo: str) -> Result[None, GraphError]:
         query = get_query("conceptos", "delete")
         await self._execute(query, {"codigo": codigo})
         return Success(None)
@@ -186,12 +195,14 @@ class Neo4jRepositories(
 
     # ── EjercicioRepository ─────────────────────────────────────────────────
 
-    async def get_by_id(self, id: str) -> Result[Ejercicio, GraphError]:  # noqa: F811  # type: ignore
+    async def get_ejercicio_by_id(self, id: str) -> Result[Ejercicio, GraphError]:
         query = get_query("ejercicios", "read_by_id")
         record = await self._execute_single(query, {"id": id})
         return self._wrap_result(record, map_node_to_ejercicio, f"Ejercicio {id} no encontrado")
 
-    async def get_with_conceptos(self, id: str) -> Result[EjercicioWithConceptos, GraphError]:
+    async def get_ejercicio_with_conceptos(
+        self, id: str
+    ) -> Result[EjercicioWithConceptos, GraphError]:
         query = get_query("ejercicios", "read_with_conceptos")
         record = await self._execute_single(query, {"id": id})
         if record is None:
@@ -204,11 +215,17 @@ class Neo4jRepositories(
         data = dict(record)
         ejercicio = map_node_to_ejercicio(data.get("e", data))
         tests = [
-            map_test_relation({"r": t, "c": t.get("concepto", {})}) for t in data.get("tests", [])
+            TestRelationDTO(
+                concepto=map_node_to_concepto({"c": t["concepto"]}),
+                peso=t.get("peso") or 0.0,
+                es_principal=bool(t.get("es_principal", False)),
+            )
+            for t in data.get("tests", [])
+            if t.get("concepto") is not None
         ]
         return Success(EjercicioWithConceptos(ejercicio=ejercicio, tests=tests))
 
-    async def get_by_tipo_dificultad(
+    async def get_ejercicios_by_tipo_dificultad(
         self, tipo: TipoEjercicio, dificultad: int | None = None
     ) -> Result[list[Ejercicio], GraphError]:
         query = get_query("ejercicios", "read_by_tipo_dificultad")
@@ -216,7 +233,7 @@ class Neo4jRepositories(
         records = await self._execute(query, params)
         return Success([map_node_to_ejercicio(r) for r in records])
 
-    async def create(  # noqa: F811  # type: ignore
+    async def create_exercise(
         self,
         enunciado_latex: str,
         enunciado_texto: str,
@@ -265,7 +282,7 @@ class Neo4jRepositories(
 
         return Success(ejercicio_id)
 
-    async def update(self, ejercicio: Ejercicio) -> Result[Ejercicio, GraphError]:  # noqa: F811  # type: ignore
+    async def update_ejercicio(self, ejercicio: Ejercicio) -> Result[Ejercicio, GraphError]:
         query = get_query("ejercicios", "update")
         params = {
             "id": ejercicio.id,
@@ -282,7 +299,7 @@ class Neo4jRepositories(
         record = await self._execute_single(query, params)
         return self._wrap_result(record, map_node_to_ejercicio, "Error actualizando ejercicio")
 
-    async def delete(self, id: str) -> Result[None, GraphError]:  # noqa: F811  # type: ignore
+    async def delete_ejercicio(self, id: str) -> Result[None, GraphError]:
         query = get_query("ejercicios", "delete")
         await self._execute(query, {"id": id})
         return Success(None)
@@ -304,17 +321,19 @@ class Neo4jRepositories(
 
     # ── IntentoRepository ───────────────────────────────────────────────────
 
-    async def get_by_id(self, id: str) -> Result[Intento, GraphError]:  # noqa: F811  # type: ignore
+    async def get_intento_by_id(self, id: str) -> Result[Intento, GraphError]:
         query = get_query("intentos", "read_by_id")
         record = await self._execute_single(query, {"id": id})
         return self._wrap_result(record, map_node_to_intento, f"Intento {id} no encontrado")
 
-    async def get_by_ejercicio(self, ejercicio_id: str) -> Result[list[Intento], GraphError]:
+    async def get_intentos_by_ejercicio(
+        self, ejercicio_id: str
+    ) -> Result[list[Intento], GraphError]:
         query = get_query("intentos", "read_by_ejercicio")
         records = await self._execute(query, {"ejercicio_id": ejercicio_id})
         return Success([map_node_to_intento(r) for r in records])
 
-    async def get_by_alumna_estado(
+    async def get_intentos_by_alumna_estado(
         self, alumna_id: str, estado: EstadoIntento | None = None
     ) -> Result[list[Intento], GraphError]:
         query = get_query("intentos", "read_by_alumna_estado")
@@ -322,7 +341,7 @@ class Neo4jRepositories(
         records = await self._execute(query, params)
         return Success([map_node_to_intento(r) for r in records])
 
-    async def create_intento(  # noqa: F811
+    async def create_intento(
         self,
         ejercicio_id: str,
         alumna_id: str,
@@ -362,21 +381,21 @@ class Neo4jRepositories(
 
         return Success(intento_id)
 
-    async def update_estado(
+    async def update_intento_estado(
         self, intento_id: str, estado: EstadoIntento
     ) -> Result[None, GraphError]:
         query = get_query("intentos", "update_estado")
         await self._execute(query, {"id": intento_id, "estado": estado.value})
         return Success(None)
 
-    async def update_correccion(
+    async def update_intento_correccion(
         self, intento_id: str, puntuacion: float, corregido_at: datetime
     ) -> Result[None, GraphError]:
         query = get_query("intentos", "update_correccion")
         await self._execute(query, {"id": intento_id, "puntuacion": puntuacion})
         return Success(None)
 
-    async def link_session(
+    async def link_intento_session(
         self, intento_id: str, sesion_id: str, orden: int
     ) -> Result[None, GraphError]:
         query = get_query("intentos", "link_session")
@@ -385,31 +404,31 @@ class Neo4jRepositories(
         )
         return Success(None)
 
-    async def delete(self, intento_id: str) -> Result[None, GraphError]:  # noqa: F811  # type: ignore
+    async def delete_intento(self, intento_id: str) -> Result[None, GraphError]:
         query = get_query("intentos", "delete")
         await self._execute(query, {"intento_id": intento_id})
         return Success(None)
 
     # ── PatronErrorRepository ───────────────────────────────────────────────
 
-    async def get_by_codigo(self, codigo: str) -> Result[PatronDeError, GraphError]:  # noqa: F811  # type: ignore
+    async def get_patron_by_codigo(self, codigo: str) -> Result[PatronDeError, GraphError]:
         query = get_query("patrones", "read_by_codigo")
         record = await self._execute_single(query, {"codigo": codigo})
         return self._wrap_result(record, map_node_to_patron, f"Patrón {codigo} no encontrado")
 
-    async def get_by_concepto(
+    async def get_patrones_by_concepto(
         self, concepto_codigo: str
     ) -> Result[list[PatronDeError], GraphError]:
         query = get_query("patrones", "read_by_concepto")
         records = await self._execute(query, {"concepto_codigo": concepto_codigo})
         return Success([map_node_to_patron(r) for r in records])
 
-    async def get_all(self) -> Result[list[PatronDeError], GraphError]:  # noqa: F811  # type: ignore
+    async def get_all_patrones(self) -> Result[list[PatronDeError], GraphError]:
         query = get_query("patrones", "read_all")
         records = await self._execute(query)
         return Success([map_node_to_patron(r) for r in records])
 
-    async def create(  # noqa: F811  # type: ignore
+    async def create_patron(
         self,
         codigo: str,
         nombre: str,
@@ -621,7 +640,7 @@ class Neo4jRepositories(
 
     # ── SesionRepository ────────────────────────────────────────────────────
 
-    async def create(self, alumna_id: str, inicio: datetime) -> Result[str, GraphError]:  # noqa: F811
+    async def create_sesion(self, alumna_id: str, inicio: datetime) -> Result[str, GraphError]:
         from mathtutor.domain.entities import generate_id
 
         sesion_id = generate_id()
@@ -636,7 +655,7 @@ class Neo4jRepositories(
 
         return Success(sesion_id)
 
-    async def close(
+    async def close_sesion(
         self, sesion_id: str, fin: datetime, ejercicios_count: int, score_promedio: float
     ) -> Result[None, GraphError]:
         query = get_query("sesiones", "close")
@@ -651,12 +670,24 @@ class Neo4jRepositories(
         )
         return Success(None)
 
-    async def get_by_id(self, id: str) -> Result[SesionEstudio, GraphError]:  # noqa: F811  # type: ignore
+    async def get_active_sesion(self, alumna_id: str) -> Result[SesionEstudio | None, GraphError]:
+        """Devuelve la sesión más reciente de la alumna si sigue abierta (sin ``fin``)."""
+        query = get_query("sesiones", "read_by_alumna")
+        record = await self._execute_single(query, {"alumna_id": alumna_id, "limit": 1})
+        if record is None:
+            return Success(None)
+        try:
+            sesion = map_node_to_sesion(record)
+        except Exception as e:
+            return Failure(GraphError(code="MAPPING_ERROR", message=str(e), operation="map"))
+        return Success(sesion if sesion.fin is None else None)
+
+    async def get_sesion_by_id(self, id: str) -> Result[SesionEstudio, GraphError]:
         query = get_query("sesiones", "read_by_id")
         record = await self._execute_single(query, {"id": id})
         return self._wrap_result(record, map_node_to_sesion, f"Sesión {id} no encontrada")
 
-    async def delete(self, id: str) -> Result[None, GraphError]:  # noqa: F811  # type: ignore
+    async def delete_sesion(self, id: str) -> Result[None, GraphError]:
         query = get_query("sesiones", "delete")
         await self._execute(query, {"id": id})
         return Success(None)

@@ -81,19 +81,19 @@ def sample_pasos() -> list[PasoMatematico]:
 @pytest.fixture
 def mock_concepto_repo():
     repo = AsyncMock()
-    repo.get_by_codigo = AsyncMock()
-    repo.get_by_id = AsyncMock()
-    repo.get_all = AsyncMock()
-    repo.create = AsyncMock()
+    repo.get_concepto_by_codigo = AsyncMock()
+    repo.get_concepto_by_id = AsyncMock()
+    repo.get_all_conceptos = AsyncMock()
+    repo.create_concepto = AsyncMock()
     return repo
 
 
 @pytest.fixture
 def mock_ejercicio_repo():
     repo = AsyncMock()
-    repo.get_by_id = AsyncMock()
-    repo.get_with_conceptos = AsyncMock()
-    repo.create = AsyncMock()
+    repo.get_ejercicio_by_id = AsyncMock()
+    repo.get_ejercicio_with_conceptos = AsyncMock()
+    repo.create_exercise = AsyncMock()
     return repo
 
 

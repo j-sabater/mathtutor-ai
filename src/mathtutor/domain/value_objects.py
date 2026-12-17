@@ -3,10 +3,16 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, TypeAlias
 
-import sympy as sp
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+# SymPy (1.14) no publica stubs ni marcador ``py.typed``: con ``disallow_any_unimported``
+# cada anotación ``sp.Expr`` se degrada a un ``Any`` implícito y mypy la rechaza.
+# Este alias hace explícito ese ``Any`` en un único punto del dominio; el resto del
+# código anota expresiones simbólicas con ``SymPyExpr``. Si SymPy llega a publicar
+# tipos, basta con cambiar el alias a ``sympy.Expr``.
+SymPyExpr: TypeAlias = Any
 
 
 class LatexString(str):
@@ -45,7 +51,7 @@ class PasoMatematico(BaseModel):
     numero: Annotated[int, Field(ge=1)]
     latex: LatexString
     descripcion: str = ""
-    expresion_sympy: sp.Expr | None = Field(default=None, exclude=True, repr=False)
+    expresion_sympy: SymPyExpr | None = Field(default=None, exclude=True, repr=False)
 
     @field_validator("latex", mode="before")
     @classmethod
@@ -125,4 +131,3 @@ class GraphUpdateResult(BaseModel):
 
 # Type aliases para uso interno
 LatexExpr = str  # Serialized sympy expression (srepr)
-SymPyExpr = sp.Expr  # Tipo real de SymPy (excluido de serialización)

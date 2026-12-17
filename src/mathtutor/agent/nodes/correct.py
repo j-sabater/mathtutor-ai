@@ -10,12 +10,13 @@ from returns.result import Failure
 from mathtutor.agent.nodes.base import BaseNode
 from mathtutor.agent.state import AgentState, StepValidation
 from mathtutor.agent.tools.protocols import ParseLatexRequest, SymPyToolProtocol
+from mathtutor.domain.value_objects import SymPyExpr
 
 if TYPE_CHECKING:
     from mathtutor.graph.repositories import EjercicioRepository
 
 
-class CorrectNode(BaseNode):  # type: ignore[misc]
+class CorrectNode(BaseNode):
     """Corrección matemática paso a paso usando SymPy como oráculo determinista."""
 
     node_name = "correct"
@@ -43,7 +44,9 @@ class CorrectNode(BaseNode):  # type: ignore[misc]
         try:
             # Obtener ejercicio y solución canónica
             if self._exercise_repo:
-                ejercicio_result = await self._exercise_repo.get_with_conceptos(state.ejercicio_id)
+                ejercicio_result = await self._exercise_repo.get_ejercicio_with_conceptos(
+                    state.ejercicio_id
+                )
                 if isinstance(ejercicio_result, Failure):
                     error_msg = (
                         f"Ejercicio {state.ejercicio_id} no encontrado: "
@@ -169,7 +172,7 @@ class CorrectNode(BaseNode):  # type: ignore[misc]
         return validation
 
     async def _validate_by_type(
-        self, expr: sp.Expr, expr_serialized: str, paso: Any, ejercicio: Any, tests: list[Any]
+        self, expr: SymPyExpr, expr_serialized: str, paso: Any, ejercicio: Any, tests: list[Any]
     ) -> StepValidation:
         """Valida paso según tipo de ejercicio usando SymPy."""
 
@@ -182,7 +185,7 @@ class CorrectNode(BaseNode):  # type: ignore[misc]
         return await self._validate_generic(expr, expr_serialized, paso, ejercicio)
 
     async def _validate_calculation(
-        self, expr: sp.Expr, expr_serialized: str, paso: Any, ejercicio: Any, tests: list[Any]
+        self, expr: SymPyExpr, expr_serialized: str, paso: Any, ejercicio: Any, tests: list[Any]
     ) -> StepValidation:
         """Valida paso de cálculo (límite, derivada, integral) contra solución canónica."""
 
@@ -314,7 +317,7 @@ class CorrectNode(BaseNode):  # type: ignore[misc]
         )
 
     def _classify_step_error(
-        self, student_expr: sp.Expr, canon_expr: sp.Expr, student_latex: str, canon_latex: str
+        self, student_expr: SymPyExpr, canon_expr: SymPyExpr, student_latex: str, canon_latex: str
     ) -> str:
         """Clasifica el tipo de error comparando expresión del alumno con canónica."""
         _ = sp.simplify(student_expr - canon_expr)  # Diferencia para debug (no usado directamente)
@@ -335,7 +338,7 @@ class CorrectNode(BaseNode):  # type: ignore[misc]
         return "ERR-ALGEBRA-SIMPLIFY"
 
     async def _validate_optimization(
-        self, expr: sp.Expr, expr_serialized: str, paso: Any, ejercicio: Any
+        self, expr: SymPyExpr, expr_serialized: str, paso: Any, ejercicio: Any
     ) -> StepValidation:
         """Valida paso de optimización."""
         return StepValidation(
@@ -350,7 +353,7 @@ class CorrectNode(BaseNode):  # type: ignore[misc]
         )
 
     async def _validate_generic(
-        self, expr: sp.Expr, expr_serialized: str, paso: Any, ejercicio: Any
+        self, expr: SymPyExpr, expr_serialized: str, paso: Any, ejercicio: Any
     ) -> StepValidation:
         """Validación genérica para otros tipos."""
         return StepValidation(

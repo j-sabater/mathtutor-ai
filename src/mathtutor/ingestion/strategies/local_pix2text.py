@@ -11,7 +11,7 @@ from returns.result import Failure, Result, Success
 from mathtutor.ingestion.strategies.protocol import OCRError, OCRRequest, OCRResponse, OCRStrategy
 
 
-class Pix2TextStrategy(OCRStrategy):  # type: ignore[misc]
+class Pix2TextStrategy(OCRStrategy):
     """Estrategia OCR local usando Pix2Text (requiere GPU)."""
 
     name = "pix2text"

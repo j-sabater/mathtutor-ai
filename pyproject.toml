@@ -72,15 +72,16 @@ python_version = "3.11"
 warn_return_any = true
 warn_unused_configs = true
 disallow_any_generics = true
-disallow_any_unimported = false
+disallow_any_unimported = true
 no_implicit_optional = true
-no_implicit_reexport = false
+no_implicit_reexport = true
 check_untyped_defs = true
 show_error_codes = true
 pretty = true
 namespace_packages = true
 explicit_package_bases = true
-ignore_missing_imports = true
+mypy_path = "src"
+enable_error_code = ["ignore-without-code"]
 
 [[tool.mypy.overrides]]
 module = "sympy.*"
@@ -98,8 +99,10 @@ ignore_missing_imports = true
 module = "returns.*"
 ignore_missing_imports = true
 
+# Dependencias opcionales (extras anthropic/openai/ollama/ocr-local): pueden no estar
+# instaladas en el entorno donde corre mypy.
 [[tool.mypy.overrides]]
-module = "mathtutor.*"
+module = ["anthropic.*", "openai.*", "ollama.*", "pix2text.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
@@ -136,4 +139,4 @@ where = ["src"]
 include = ["mathtutor*"]
 
 [tool.setuptools.package-data]
-mathtutor = ["graph/queries/*.cypher", "agent/prompts/versions/**/*.j2"]
+mathtutor = ["py.typed", "graph/queries/*.cypher", "agent/prompts/versions/**/*.j2"]

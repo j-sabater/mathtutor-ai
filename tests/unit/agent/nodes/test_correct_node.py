@@ -58,7 +58,7 @@ def mock_exercise_repo():
     )
     test_relation = TestRelationDTO(concepto=concepto, peso=1.0, es_principal=True)
     ejercicio_with_conceptos = EjercicioWithConceptos(ejercicio=ejercicio, tests=[test_relation])
-    mock.get_with_conceptos = AsyncMock(return_value=Success(ejercicio_with_conceptos))
+    mock.get_ejercicio_with_conceptos = AsyncMock(return_value=Success(ejercicio_with_conceptos))
     return mock
 
 
@@ -276,7 +276,9 @@ class TestCorrectNode:
         from returns.result import Failure
 
         mock_repo = MagicMock()
-        mock_repo.get_with_conceptos = AsyncMock(return_value=Failure(Exception("Not found")))
+        mock_repo.get_ejercicio_with_conceptos = AsyncMock(
+            return_value=Failure(Exception("Not found"))
+        )
 
         node = CorrectNode(sympy_tool=mock_sympy_tool, exercise_repo=mock_repo)
         result = await node(state_with_correct_step)

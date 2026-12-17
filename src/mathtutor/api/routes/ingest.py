@@ -75,7 +75,7 @@ async def ingest_intento(
         return IngestResponse(
             trace_id=trace_id,
             intento_id=intento_id,
-            estado=estado,
+            estado="error_ocr" if requiere_revision else "pendiente_revision",
             latex_extraido=ocr_result.latex_raw,
             pasos_detectados=len(ocr_result.pasos_structurados),
             confidence=ocr_result.confidence,

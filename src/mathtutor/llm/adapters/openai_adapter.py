@@ -16,7 +16,7 @@ from mathtutor.llm.protocol import (
 )
 
 
-class OpenAIAdapter(ToolCallingLLM):  # type: ignore[misc]
+class OpenAIAdapter(ToolCallingLLM):
     """Adapter para OpenAI API."""
 
     provider_name = "openai"
@@ -25,7 +25,11 @@ class OpenAIAdapter(ToolCallingLLM):  # type: ignore[misc]
         if not api_key:
             raise ValueError("OPENAI_API_KEY es requerido")
         self.client = AsyncOpenAI(api_key=api_key)
-        self.model_name = model
+        self._model_name = model
+
+    @property
+    def model_name(self) -> str:
+        return self._model_name
 
     async def generate(self, request: LLMRequest) -> Result[LLMResponse, LLMError]:
         try:

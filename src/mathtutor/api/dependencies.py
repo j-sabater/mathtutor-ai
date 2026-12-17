@@ -4,18 +4,14 @@ from __future__ import annotations
 
 from collections.abc import AsyncGenerator
 
+from neo4j import AsyncSession, AsyncTransaction
 from returns.result import Failure
 
 from mathtutor.agent.tools.error_classifier import ErrorClassifierEngine
 from mathtutor.agent.tools.protocols import SymPyToolProtocol
 from mathtutor.core.config import settings
 from mathtutor.graph.repositories_impl import Neo4jRepositories, create_repositories
-from mathtutor.graph.session import (
-    AsyncSession,
-    AsyncTransaction,
-    get_neo4j_session,
-    get_neo4j_transaction,
-)
+from mathtutor.graph.session import get_neo4j_session, get_neo4j_transaction
 from mathtutor.ingestion.pipeline import OCRPipeline
 from mathtutor.llm.factory import LLMFactory
 from mathtutor.llm.protocol import LLMProtocol
@@ -105,7 +101,7 @@ async def get_error_classifier() -> ErrorClassifierEngine:
 # ── Repository Dependencies ────────────────────────────────────────────
 
 
-async def get_repositories() -> Neo4jRepositories:
+async def get_repositories() -> AsyncGenerator[Neo4jRepositories, None]:
     """Dependency para repositorios Neo4j con transacción."""
     from mathtutor.graph.session import get_neo4j_transaction
 

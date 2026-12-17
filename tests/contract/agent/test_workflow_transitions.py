@@ -214,7 +214,9 @@ class TestWorkflowTransitions:
         )
 
         exercise_repo = MagicMock(spec=EjercicioRepository)
-        exercise_repo.get_with_conceptos = AsyncMock(return_value=Success(ejercicio_with_conceptos))
+        exercise_repo.get_ejercicio_with_conceptos = AsyncMock(
+            return_value=Success(ejercicio_with_conceptos)
+        )
 
         # Mock student profile
         from mathtutor.graph.repositories import StudentProfile
@@ -228,7 +230,7 @@ class TestWorkflowTransitions:
         )
 
         graph_repo = MagicMock(spec=GraphRepository)
-        graph_repo.create = AsyncMock(return_value=Success("ejercicio-gen-123"))
+        graph_repo.create_exercise = AsyncMock(return_value=Success("ejercicio-gen-123"))
         graph_repo.create_intento = AsyncMock(return_value=Success("intento-123"))
         graph_repo.link_intento_error = AsyncMock(return_value=Success(None))
         graph_repo.link_recommendation = AsyncMock(return_value=Success(None))
@@ -242,8 +244,8 @@ class TestWorkflowTransitions:
         graph_repo.unlink_recommendation = AsyncMock(return_value=Success(None))
 
         error_repo = MagicMock(spec=PatronErrorRepository)
-        error_repo.get_by_codigo = AsyncMock(return_value=Failure(Exception("Not found")))
-        error_repo.create = AsyncMock(return_value=Success(None))
+        error_repo.get_patron_by_codigo = AsyncMock(return_value=Failure(Exception("Not found")))
+        error_repo.create_patron = AsyncMock(return_value=Success(None))
         error_repo.unlink_intento_error = AsyncMock(return_value=Success(None))
 
         return exercise_repo, graph_repo, error_repo

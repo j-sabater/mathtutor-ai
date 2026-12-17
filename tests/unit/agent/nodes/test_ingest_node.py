@@ -53,7 +53,7 @@ def mock_exercise_repo():
     )
     test_relation = TestRelationDTO(concepto=concepto, peso=1.0, es_principal=True)
     ejercicio_with_conceptos = EjercicioWithConceptos(ejercicio=ejercicio, tests=[test_relation])
-    mock.get_with_conceptos = AsyncMock(return_value=Success(ejercicio_with_conceptos))
+    mock.get_ejercicio_with_conceptos = AsyncMock(return_value=Success(ejercicio_with_conceptos))
     return mock
 
 
@@ -118,7 +118,9 @@ class TestIngestNode:
         """Test ingesta cuando ejercicio no existe."""
 
         mock_repo = MagicMock()
-        mock_repo.get_with_conceptos = AsyncMock(return_value=Failure(Exception("Not found")))
+        mock_repo.get_ejercicio_with_conceptos = AsyncMock(
+            return_value=Failure(Exception("Not found"))
+        )
 
         node = IngestNode(ocr_pipeline=mock_ocr_pipeline, exercise_repo=mock_repo)
         result = await node(initial_state)

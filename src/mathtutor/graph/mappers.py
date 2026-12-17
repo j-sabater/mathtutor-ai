@@ -64,8 +64,8 @@ def map_node_to_concepto(record: Record | dict[str, Any]) -> Concepto:
         descripcion=props["descripcion"],
         latex_definicion=props["latex_definicion"],
         prerequisitos_codigos=props.get("prerequisitos_codigos", []),
-        created_at=_parse_datetime(props["created_at"]),
-        updated_at=_parse_datetime(props["updated_at"]),
+        created_at=_require_datetime(props["created_at"]),
+        updated_at=_require_datetime(props["updated_at"]),
     )
 
 
@@ -108,8 +108,8 @@ def map_node_to_ejercicio(record: Record | dict[str, Any]) -> Ejercicio:
         metadata_json=props.get("metadata_json", "{}"),
         solucion_canonica_latex=props.get("solucion_canonica_latex"),
         pasos_solucion=json.loads(props.get("pasos_solucion", "[]")),
-        created_at=_parse_datetime(props["created_at"]),
-        updated_at=_parse_datetime(props["updated_at"]),
+        created_at=_require_datetime(props["created_at"]),
+        updated_at=_require_datetime(props["updated_at"]),
     )
 
 
@@ -150,7 +150,7 @@ def map_node_to_intento(record: Record | dict[str, Any]) -> Intento:
         estado=EstadoIntento(props["estado"]),
         puntuacion=props.get("puntuacion", 0.0),
         metadatos_ocr=props.get("metadatos_ocr", "{}"),
-        created_at=_parse_datetime(props["created_at"]),
+        created_at=_require_datetime(props["created_at"]),
         corregido_at=_parse_datetime(props["corregido_at"]) if props.get("corregido_at") else None,
     )
 
@@ -192,8 +192,8 @@ def map_node_to_patron(record: Record | dict[str, Any]) -> PatronDeError:
         frecuencia_global=props.get("frecuencia_global", 0),
         ejemplo_latex=props["ejemplo_latex"],
         correccion_latex=props["correccion_latex"],
-        created_at=_parse_datetime(props["created_at"]),
-        updated_at=_parse_datetime(props["updated_at"]),
+        created_at=_require_datetime(props["created_at"]),
+        updated_at=_require_datetime(props["updated_at"]),
     )
 
 
@@ -221,7 +221,7 @@ def map_node_to_user(record: Record | dict[str, Any]) -> User:
         nombre=props["nombre"],
         email=props.get("email"),
         rol=RolUsuario(props["rol"]),
-        created_at=_parse_datetime(props["created_at"]),
+        created_at=_require_datetime(props["created_at"]),
     )
 
 
@@ -253,11 +253,11 @@ def map_node_to_sesion(record: Record | dict[str, Any]) -> SesionEstudio:
     return SesionEstudio(
         id=props["id"],
         alumna_id=props["alumna_id"],
-        inicio=_parse_datetime(props["inicio"]),
+        inicio=_require_datetime(props["inicio"]),
         fin=_parse_datetime(props["fin"]) if props.get("fin") else None,
         ejercicios_count=props.get("ejercicios_count", 0),
         score_promedio=props.get("score_promedio", 0.0),
-        created_at=_parse_datetime(props["created_at"]),
+        created_at=_require_datetime(props["created_at"]),
     )
 
 
@@ -284,7 +284,7 @@ def map_mastery_relation(record: Record | dict[str, Any]) -> MasteryLevel:
         alumna_id=data.get("u", {}).get("id", ""),
         concepto_codigo=concepto_data.get("codigo", ""),
         nivel=rel.get("nivel", 0.0),
-        ultima_actualizacion=_parse_datetime(rel.get("ultima_actualizacion")),
+        ultima_actualizacion=_require_datetime(rel.get("ultima_actualizacion")),
         intentos_totales=rel.get("intentos_totales", 0),
         aciertos_consecutivos=rel.get("aciertos_consecutivos", 0),
     )
@@ -313,6 +313,14 @@ def map_recommends_relation(record: Record | dict[str, Any]) -> RecommendsRelati
 
 
 # ── Helper ────────────────────────────────────────────────────────────
+
+
+def _require_datetime(value: str | datetime | None) -> datetime:
+    """Como ``_parse_datetime`` pero para campos obligatorios: falla si falta el valor."""
+    parsed = _parse_datetime(value)
+    if parsed is None:
+        raise ValueError("Campo datetime obligatorio ausente en el nodo Neo4j")
+    return parsed
 
 
 def _parse_datetime(value: str | datetime | None) -> datetime | None:

@@ -11,16 +11,17 @@ from returns.result import Failure, Result, Success
 from mathtutor.agent.nodes.base import BaseNode
 from mathtutor.agent.prompts.registry import GenerateExerciseContext, get_prompt_registry
 from mathtutor.agent.state import AgentState
+from mathtutor.domain.entities import FuenteEjercicio, RazonRecomendacion, TipoEjercicio
 from mathtutor.domain.rules import validate_latex_parseable
 from mathtutor.llm.protocol import LLMRequest
 
 if TYPE_CHECKING:
     from mathtutor.agent.tools.protocols import SymPyToolProtocol
-    from mathtutor.graph.repositories import GraphRepository
+    from mathtutor.graph.repositories import GraphRepository, StudentProfile
     from mathtutor.llm.protocol import LLMProtocol
 
 
-class GenerateRecommendationNode(BaseNode):  # type: ignore[misc]
+class GenerateRecommendationNode(BaseNode):
     """Genera ejercicio adaptado: LLM genera → SymPy valida → retry si falla (máx 3)."""
 
     node_name = "generate_recommendation"
@@ -131,8 +132,8 @@ class GenerateRecommendationNode(BaseNode):  # type: ignore[misc]
         if self._graph:
             result = await self._graph.get_student_profile(state.alumna_id)
             if isinstance(result, Success):
-                profile = result.unwrap()
-                return profile.model_dump()  # type: ignore[no-any-return]
+                profile: StudentProfile = result.unwrap()
+                return profile.model_dump()
 
         # Mock para testing
         return {
@@ -325,13 +326,13 @@ class GenerateRecommendationNode(BaseNode):  # type: ignore[misc]
         if not self._graph:
             return f"ejercicio-gen-{state.trace_id[:8]}"
 
-        result = await self._graph.create(
+        result = await self._graph.create_exercise(
             enunciado_latex=ejercicio["enunciado_latex"],
             enunciado_texto=ejercicio["enunciado_texto"],
-            tipo=target_concept["tipo_ejercicio"],
+            tipo=TipoEjercicio(target_concept["tipo_ejercicio"]),
             dificultad=2,
             tiempo_estimado=10,
-            fuente="generado_ia",
+            fuente=FuenteEjercicio.GENERADO_IA,
             solucion_canonica_latex=ejercicio.get("solucion_canonica_latex"),
             pasos_solucion=ejercicio.get("pasos_solucion", []),
             metadata_json="{}",
@@ -346,7 +347,9 @@ class GenerateRecommendationNode(BaseNode):  # type: ignore[misc]
         ejercicio_id: str = result.unwrap()
 
         # Link recomendación
-        await self._graph.link_recommendation(target_concept["codigo"], ejercicio_id, "refuerzo", 1)
+        await self._graph.link_recommendation(
+            target_concept["codigo"], ejercicio_id, RazonRecomendacion.REFUERZO, 1
+        )
 
         return ejercicio_id
 

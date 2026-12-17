@@ -9,7 +9,7 @@ import sympy as sp
 from pydantic import BaseModel, ConfigDict
 from returns.result import Failure, Result, Success
 
-from mathtutor.domain.value_objects import ErrorClassification, StepValidation
+from mathtutor.domain.value_objects import ErrorClassification, StepValidation, SymPyExpr
 
 
 class ClassificationError(BaseModel):
@@ -24,12 +24,12 @@ class ErrorClassifierEngine(Protocol):
     """Motor de reglas puro para clasificar errores matemáticos."""
 
     def classify(
-        self, validation: StepValidation, expected_expr: sp.Expr
+        self, validation: StepValidation, expected_expr: SymPyExpr
     ) -> Result[ErrorClassification, ClassificationError]: ...
 
     def register_rule(
         self,
-        condition: Callable[[StepValidation, sp.Expr], bool],
+        condition: Callable[[StepValidation, SymPyExpr], bool],
         patron_codigo: str,
         priority: int = 0,
     ) -> None: ...
@@ -44,7 +44,7 @@ class DefaultErrorClassifierEngine:
     """Implementación por defecto con reglas hardcodeadas para MVP."""
 
     def __init__(self) -> None:
-        self._rules: list[tuple[int, Callable[[StepValidation, sp.Expr], bool], str]] = []
+        self._rules: list[tuple[int, Callable[[StepValidation, SymPyExpr], bool], str]] = []
         self._register_default_rules()
 
     def _register_default_rules(self) -> None:
@@ -63,7 +63,7 @@ class DefaultErrorClassifierEngine:
 
     def register_rule(
         self,
-        condition: Callable[[StepValidation, sp.Expr], bool],
+        condition: Callable[[StepValidation, SymPyExpr], bool],
         patron_codigo: str,
         priority: int = 0,
     ) -> None:
@@ -72,7 +72,7 @@ class DefaultErrorClassifierEngine:
         self._rules.sort(key=lambda x: -x[0])
 
     def classify(
-        self, validation: StepValidation, expected_expr: sp.Expr
+        self, validation: StepValidation, expected_expr: SymPyExpr
     ) -> Result[ErrorClassification, ClassificationError]:
         if validation.es_correcto:
             return Failure(
@@ -114,7 +114,7 @@ class DefaultErrorClassifierEngine:
 # ── Rule Functions (Pure, Testable) ────────────────────────────────────
 
 
-def _detect_missing_chain_rule(validation: StepValidation, expected: sp.Expr) -> bool:
+def _detect_missing_chain_rule(validation: StepValidation, expected: SymPyExpr) -> bool:
     """Detecta si la derivada omite multiplicar por derivada interna (regla de la cadena)."""
     try:
         expr = sp.sympify(validation.expresion_sympy)
@@ -140,7 +140,7 @@ def _detect_missing_chain_rule(validation: StepValidation, expected: sp.Expr) ->
         return False
 
 
-def _detect_sign_error(validation: StepValidation, expected: sp.Expr) -> bool:
+def _detect_sign_error(validation: StepValidation, expected: SymPyExpr) -> bool:
     """Detecta error de signo (expresión correcta pero signo opuesto)."""
     try:
         expr = sp.sympify(validation.expresion_sympy)
@@ -149,13 +149,15 @@ def _detect_sign_error(validation: StepValidation, expected: sp.Expr) -> bool:
         return False
 
 
-def _detect_lhopital_misuse(validation: StepValidation, expected: sp.Expr) -> bool:
+def _detect_lhopital_misuse(validation: StepValidation, expected: SymPyExpr) -> bool:
     """Detecta mal uso de L'Hôpital (derivar sin indeterminación 0/0 o ∞/∞)."""
     latex = validation.latex_original.lower()
     return "l'hopital" in latex or "lhopital" in latex or "l'hôpital" in latex
 
 
-def _detect_limit_indeterminate_not_resolved(validation: StepValidation, expected: sp.Expr) -> bool:
+def _detect_limit_indeterminate_not_resolved(
+    validation: StepValidation, expected: SymPyExpr
+) -> bool:
     """Detecta indeterminación 0/0 o ∞/∞ sin resolver."""
     latex = validation.latex_original
     # Busca patrones de límite con fracción que se evalúa a 0/0 o ∞/∞
@@ -171,14 +173,14 @@ def _detect_limit_indeterminate_not_resolved(validation: StepValidation, expecte
     return "lim" in latex.lower() and has_indeterminate
 
 
-def _detect_integral_constant_missing(validation: StepValidation, expected: sp.Expr) -> bool:
+def _detect_integral_constant_missing(validation: StepValidation, expected: SymPyExpr) -> bool:
     """Detecta constante de integración faltante (+ C)."""
     expr = sp.sympify(validation.expresion_sympy)
     # Integral indefinida: expected tiene + C (símbolo) o constante numérica que expr no tiene
     if isinstance(expected, sp.Add):
         # Verificar si expected tiene un término que es constante de integración
         # (símbolo 'C' o 'c', o constante numérica)
-        def is_integration_constant(arg: sp.Basic) -> bool:
+        def is_integration_constant(arg: SymPyExpr) -> bool:
             return arg.free_symbols == set() or (
                 isinstance(arg, sp.Symbol) and arg.name in ("C", "c")
             )
@@ -194,7 +196,7 @@ def _detect_integral_constant_missing(validation: StepValidation, expected: sp.E
     return False
 
 
-def _detect_algebraic_simplification_error(validation: StepValidation, expected: sp.Expr) -> bool:
+def _detect_algebraic_simplification_error(validation: StepValidation, expected: SymPyExpr) -> bool:
     """Detecta error de simplificación algebraica (factorización, expansión)."""
     try:
         expr = sp.sympify(validation.expresion_sympy)
@@ -204,7 +206,7 @@ def _detect_algebraic_simplification_error(validation: StepValidation, expected:
         return False
 
 
-def _detect_domain_error(validation: StepValidation, expected: sp.Expr) -> bool:
+def _detect_domain_error(validation: StepValidation, expected: SymPyExpr) -> bool:
     """Detecta violación de dominio (raíz de negativo, log de ≤0, división por 0)."""
     latex = validation.latex_original.lower()
     domain_keywords = ["sqrt(-", "log(0", "log(-", "ln(0", "ln(-", "/0", "div(0"]

@@ -10,12 +10,13 @@ from returns.result import Success
 from mathtutor.agent.nodes.base import BaseNode
 from mathtutor.agent.state import AgentState, ErrorClassification
 from mathtutor.agent.tools.error_classifier import DefaultErrorClassifierEngine
+from mathtutor.domain.value_objects import SymPyExpr
 
 if TYPE_CHECKING:
     from mathtutor.graph.repositories import EjercicioRepository
 
 
-class ClassifyErrorsNode(BaseNode):  # type: ignore[misc]
+class ClassifyErrorsNode(BaseNode):
     """Clasifica errores detectados usando reglas puras Python (sin LLM)."""
 
     node_name = "classify_errors"
@@ -101,7 +102,7 @@ class ClassifyErrorsNode(BaseNode):  # type: ignore[misc]
                 update={"error": f"Error en clasificación: {e}", "current_node": "classify_errors"}
             )
 
-    async def _get_expected_expr(self, validation: Any, state: AgentState) -> sp.Expr:
+    async def _get_expected_expr(self, validation: Any, state: AgentState) -> SymPyExpr:
         """Obtiene la expresión SymPy esperada para comparar con la del alumno."""
         # Para MVP: construir expresión esperada básica
         # En implementación completa, vendría de ejercicio.solucion_canonica

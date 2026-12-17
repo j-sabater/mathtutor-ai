@@ -45,7 +45,7 @@ def mock_graph_repo():
     from types import SimpleNamespace
 
     mock = MagicMock(spec=GraphRepository)
-    mock.create = AsyncMock(return_value=Success("ejercicio-gen-123"))
+    mock.create_exercise = AsyncMock(return_value=Success("ejercicio-gen-123"))
 
     # Create a proper profile object with model_dump method
     profile_obj = SimpleNamespace(
@@ -200,7 +200,7 @@ class TestGenerateRecommendationNode:
         # Verificar que LLM fue llamado
         mock_llm.generate.assert_called_once()
         # Verificar que ejercicio se persistió
-        mock_graph_repo.create.assert_called_once()
+        mock_graph_repo.create_exercise.assert_called_once()
 
     @pytest.mark.asyncio
     async def test_generate_recommendation_retry_on_invalid(
@@ -339,7 +339,9 @@ class TestGenerateRecommendationNode:
             "intentos_recientes": [],
         }
         mock_graph_repo.get_student_profile = AsyncMock(return_value=Success(profile_obj))
-        mock_graph_repo.create = AsyncMock(return_value=Failure(Exception("Persist error")))
+        mock_graph_repo.create_exercise = AsyncMock(
+            return_value=Failure(Exception("Persist error"))
+        )
 
         mock_llm = MagicMock(spec=LLMProtocol)
         import json

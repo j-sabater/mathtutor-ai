@@ -10,12 +10,13 @@ from returns.result import Failure
 from mathtutor.agent.nodes.base import BaseNode
 from mathtutor.agent.state import AgentState, PasoMatematico
 from mathtutor.domain.rules import validate_latex_parseable
+from mathtutor.domain.value_objects import LatexString
 
 if TYPE_CHECKING:
     pass  # No external deps needed
 
 
-class ReviewOCRNode(BaseNode):  # type: ignore[misc]
+class ReviewOCRNode(BaseNode):
     """HITL: pausa ejecución → presenta LaTeX → espera aprobación/corrección del profesor."""
 
     node_name = "review_ocr"
@@ -117,9 +118,13 @@ class ReviewOCRNode(BaseNode):  # type: ignore[misc]
         lines = [line.strip() for line in latex_raw.split("\n") if line.strip()]
         pasos = []
         for i, line in enumerate(lines, 1):
-            pasos.append(PasoMatematico(numero=i, latex=line, descripcion=f"Paso {i}"))
+            pasos.append(PasoMatematico(numero=i, latex=LatexString(line), descripcion=f"Paso {i}"))
         return (
             pasos
             if pasos
-            else [PasoMatematico(numero=1, latex=latex_raw, descripcion="Expresión completa")]
+            else [
+                PasoMatematico(
+                    numero=1, latex=LatexString(latex_raw), descripcion="Expresión completa"
+                )
+            ]
         )

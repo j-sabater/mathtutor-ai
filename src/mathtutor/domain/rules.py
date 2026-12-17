@@ -4,12 +4,11 @@ from __future__ import annotations
 
 from typing import Any
 
-import sympy as sp
 from pydantic import BaseModel, ConfigDict, Field
 from returns.result import Failure, Result, Success
 
 from mathtutor.domain.entities import Concepto
-from mathtutor.domain.value_objects import PasoMatematico
+from mathtutor.domain.value_objects import PasoMatematico, SymPyExpr
 
 # ── Error Types ──────────────────────────────────────────────────────────
 
@@ -117,7 +116,7 @@ def validate_mastery_bounds(nivel: float) -> Result[None, BoundError]:
     return Success(None)
 
 
-def validate_latex_parseable(latex: str) -> Result[sp.Expr, ParseError]:
+def validate_latex_parseable(latex: str) -> Result[SymPyExpr, ParseError]:
     """
     RV-04: latex2sympy2.latex2sympy(latex) no lanza excepción.
     """

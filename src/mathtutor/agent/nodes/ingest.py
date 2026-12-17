@@ -9,13 +9,14 @@ from returns.result import Failure
 from mathtutor.agent.nodes.base import BaseNode
 from mathtutor.agent.state import AgentState, OCRResult, PasoMatematico
 from mathtutor.domain.rules import validate_latex_parseable
+from mathtutor.domain.value_objects import LatexString
 from mathtutor.ingestion.pipeline import OCRPipeline
 
 if TYPE_CHECKING:
     from mathtutor.graph.repositories import EjercicioRepository
 
 
-class IngestNode(BaseNode):  # type: ignore[misc]
+class IngestNode(BaseNode):
     """Ingesta multimodal: ejecuta OCR → estructura LaTeX en pasos → valida parseabilidad."""
 
     node_name = "ingest"
@@ -36,7 +37,9 @@ class IngestNode(BaseNode):  # type: ignore[misc]
         try:
             # 1. Recuperar ejercicio para contexto
             if self._exercise_repo:
-                ejercicio_result = await self._exercise_repo.get_with_conceptos(state.ejercicio_id)
+                ejercicio_result = await self._exercise_repo.get_ejercicio_with_conceptos(
+                    state.ejercicio_id
+                )
                 if isinstance(ejercicio_result, Failure):
                     error_msg = (
                         f"Ejercicio {state.ejercicio_id} no encontrado: "
@@ -53,19 +56,25 @@ class IngestNode(BaseNode):  # type: ignore[misc]
             # 2. Ejecutar pipeline OCR híbrido
             self._emit_progress(state, "Ejecutando OCR local...", {"strategy": "local"})
 
+            ocr_result: OCRResult
             if self._ocr_pipeline:
-                ocr_result = await self._ocr_pipeline.process(
+                pipeline_result = await self._ocr_pipeline.process(
                     images=state.imagenes,
                     context={
                         "tipo": ejercicio.tipo.value if ejercicio else "desconocido",
                         "conceptos": conceptos,
                     },
                 )
+                # El pipeline devuelve el value object de dominio; el estado del agente
+                # guarda su propio modelo ``OCRResult``.
+                ocr_result = OCRResult.model_validate(pipeline_result.model_dump())
             else:
                 # Fallback mock para testing
                 ocr_result = OCRResult(
                     latex_raw=r"x^2 + 2x + 1",
-                    pasos_structurados=[PasoMatematico(numero=1, latex=r"x^2 + 2x + 1")],
+                    pasos_structurados=[
+                        PasoMatematico(numero=1, latex=LatexString(r"x^2 + 2x + 1"))
+                    ],
                     strategy_used="mock",
                     confidence=1.0,
                     fallback_used=False,
@@ -108,9 +117,13 @@ class IngestNode(BaseNode):  # type: ignore[misc]
         lines = [line.strip() for line in latex_raw.split("\n") if line.strip()]
         pasos = []
         for i, line in enumerate(lines, 1):
-            pasos.append(PasoMatematico(numero=i, latex=line, descripcion=f"Paso {i}"))
+            pasos.append(PasoMatematico(numero=i, latex=LatexString(line), descripcion=f"Paso {i}"))
         return (
             pasos
             if pasos
-            else [PasoMatematico(numero=1, latex=latex_raw, descripcion="Expresión completa")]
+            else [
+                PasoMatematico(
+                    numero=1, latex=LatexString(latex_raw), descripcion="Expresión completa"
+                )
+            ]
         )

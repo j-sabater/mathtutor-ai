@@ -16,7 +16,7 @@ from mathtutor.llm.protocol import (
 )
 
 
-class AnthropicAdapter(ToolCallingLLM):  # type: ignore[misc]
+class AnthropicAdapter(ToolCallingLLM):
     """Adapter para Anthropic API."""
 
     provider_name = "anthropic"
@@ -25,7 +25,11 @@ class AnthropicAdapter(ToolCallingLLM):  # type: ignore[misc]
         if not api_key:
             raise ValueError("ANTHROPIC_API_KEY es requerido")
         self.client = anthropic.AsyncAnthropic(api_key=api_key)
-        self.model_name = model
+        self._model_name = model
+
+    @property
+    def model_name(self) -> str:
+        return self._model_name
 
     async def generate(self, request: LLMRequest) -> Result[LLMResponse, LLMError]:
         try:

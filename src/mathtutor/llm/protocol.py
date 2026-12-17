@@ -51,7 +51,9 @@ class LLMProtocol(Protocol):
 
     async def generate(self, request: LLMRequest) -> Result[LLMResponse, LLMError]: ...
 
-    async def stream(self, request: LLMRequest) -> AsyncIterator[str]: ...
+    # Sin ``async``: las implementaciones son generadores asíncronos (``async def`` +
+    # ``yield``), cuyo tipo es ``AsyncIterator[str]`` directamente, no una corrutina.
+    def stream(self, request: LLMRequest) -> AsyncIterator[str]: ...
 
 
 class ToolCallingLLM(LLMProtocol, Protocol):

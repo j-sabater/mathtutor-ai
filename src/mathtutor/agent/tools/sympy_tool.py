@@ -22,19 +22,20 @@ from mathtutor.agent.tools.protocols import (
     SymPyError,
     SymPyToolProtocol,
 )
+from mathtutor.domain.value_objects import SymPyExpr
 
 
-class Latex2SymPyTool(SymPyToolProtocol):  # type: ignore[misc]
+class Latex2SymPyTool(SymPyToolProtocol):
     """Wrapper de latex2sympy2 + SymPy para operaciones matemáticas deterministas."""
 
     def __init__(self, timeout_seconds: float = 10.0):
         self.timeout = timeout_seconds
 
-    def _to_sympy(self, serialized: str) -> sp.Expr:
+    def _to_sympy(self, serialized: str) -> SymPyExpr:
         """Deserializa expresión SymPy desde srepr."""
         return sp.sympify(serialized)
 
-    def _serialize(self, expr: sp.Expr) -> str:
+    def _serialize(self, expr: SymPyExpr) -> str:
         """Serializa expresión SymPy a srepr (canónico, lossless)."""
         return str(sp.srepr(expr))
 

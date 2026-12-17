@@ -6,8 +6,9 @@ from dataclasses import dataclass
 from typing import Any
 
 import structlog
+from returns.result import Success
 
-from mathtutor.domain.value_objects import OCRResult, PasoMatematico
+from mathtutor.domain.value_objects import LatexString, OCRResult, PasoMatematico
 from mathtutor.ingestion.strategies.protocol import OCRRequest, OCRResponse, OCRStrategy
 
 logger = structlog.get_logger(__name__)
@@ -33,13 +34,13 @@ class OCRPipeline:
         # 1. Intentar estrategia local si disponible
         if self.local_strategy:
             result = await self.local_strategy.process(request)
-            if result.is_success():
+            if isinstance(result, Success):
                 resp: OCRResponse = result.unwrap()
                 if resp.confidence >= self.confidence_threshold:
                     return OCRResult(
-                        latex_raw=resp.latex_raw,
+                        latex_raw=LatexString(resp.latex_raw),
                         pasos_structurados=await self._structure_steps(resp.latex_raw),
-                        strategy=resp.strategy_name,
+                        strategy_used=resp.strategy_name,
                         confidence=resp.confidence,
                         fallback_used=False,
                         imagenes_paths=[],
@@ -55,12 +56,12 @@ class OCRPipeline:
         # 2. Fallback API
         if self.fallback_strategy:
             result = await self.fallback_strategy.process(request)
-            if result.is_success():
+            if isinstance(result, Success):
                 fallback_resp: OCRResponse = result.unwrap()
                 return OCRResult(
-                    latex_raw=fallback_resp.latex_raw,
+                    latex_raw=LatexString(fallback_resp.latex_raw),
                     pasos_structurados=await self._structure_steps(fallback_resp.latex_raw),
-                    strategy=fallback_resp.strategy_name,
+                    strategy_used=fallback_resp.strategy_name,
                     confidence=fallback_resp.confidence,
                     fallback_used=True,
                     imagenes_paths=[],
@@ -75,9 +76,13 @@ class OCRPipeline:
         lines = [line.strip() for line in latex_raw.split("\n") if line.strip()]
         pasos = []
         for i, line in enumerate(lines, 1):
-            pasos.append(PasoMatematico(numero=i, latex=line, descripcion=f"Paso {i}"))
+            pasos.append(PasoMatematico(numero=i, latex=LatexString(line), descripcion=f"Paso {i}"))
         return (
             pasos
             if pasos
-            else [PasoMatematico(numero=1, latex=latex_raw, descripcion="Expresión completa")]
+            else [
+                PasoMatematico(
+                    numero=1, latex=LatexString(latex_raw), descripcion="Expresión completa"
+                )
+            ]
         )

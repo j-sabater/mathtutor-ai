@@ -122,6 +122,20 @@
 | `docker/docker-compose.yml` | Neo4j + Redis + API (dev) |
 | `scripts/seed_graph.py` | Puebla BD con currículo Matemáticas II |
 
+5. `mappers._parse_datetime` no reconoce `neo4j.time.DateTime` (lo que devuelve el driver para propiedades `datetime()`): devuelve `None` y `_require_datetime` lanza `ValueError`. Hay que convertir con `.to_native()`; afectará a los tests de integración.
+6. Dos modelos `OCRResult` (`domain.value_objects` y `agent.state`) con los mismos campos; `IngestNode` convierte entre ellos. Unificar en uno.
+7. `_structure_steps` está triplicado (`ingestion/pipeline.py`, `nodes/ingest.py`, `nodes/review_ocr.py`).
+
+### ✅ mypy estricto completo restaurado (2026-12-17)
+
+- `[tool.mypy]` vuelve a `disallow_any_unimported=true`, `no_implicit_reexport=true`, sin `ignore_missing_imports` global ni override `mathtutor.*`. El código de error del config original (`ignore-without-action`) no existe en mypy y lo rechaza; se usa `ignore-without-code`, que era la intención.
+- Causa de la mayoría de errores: mypy resolvía `mathtutor` desde el paquete instalado (editable, sin `py.typed`). Arreglo: `mypy_path = "src"` + `src/mathtutor/py.typed` (incluido en `package-data`).
+- `SymPyExpr: TypeAlias = Any` en `domain/value_objects.py`: SymPy 1.14 no publica tipos; alias explícito y único en lugar de `sp.Expr`.
+- Overrides `ignore_missing_imports` nuevos solo para extras opcionales de terceros: `anthropic`, `openai`, `ollama`, `pix2text`.
+- **Repositorios renombrados según spec 03 §5** (`get_concepto_by_codigo`, `get_ejercicio_with_conceptos`, `create_exercise`, `create_patron`, `delete_intento`, `create_sesion`…). Antes, siete protocolos compartían `create`/`get_by_id`/`delete`/`update`/`get_all`/`get_by_codigo` y en `Neo4jRepositories` cada definición pisaba la anterior (p. ej. `repo.create` era el de sesiones). Añadido `get_active_sesion` (faltaba).
+- Bugs reales destapados y corregidos: `OCRPipeline` usaba `result.is_success()` (no existe en `returns`) y `strategy=` en vez de `strategy_used=`; `get_ejercicio_with_conceptos` devolvía `TestRelation` en vez de `TestRelationDTO`; `IngestResponse.estado` recibía `EstadoIntento.PENDIENTE` (fuera del `Literal` del contrato); `GenerateRecommendationNode`/`UpdateGraphNode` pasaban strings donde el repo espera enums; `LLMProtocol.stream` declarado como corrutina (spec 03 actualizada).
+- Cero `# type: ignore` en `src/`.
+
 ---
 
 ## 🔄 Próximas Acciones (Prioridad)
@@ -243,21 +257,31 @@ make dev
 
 ## 🐛 Deuda Técnica Nueva (2026-12-17)
 
-1. **mypy relajado en `pyproject.toml`**: `disallow_any_unimported=false`, `no_implicit_reexport=false`, `ignore_missing_imports=true` global y `enable_error_code=["ignore-without-action"]` eliminado. Restaurar los flags originales da **335 errores en 31 ficheros** → tarea propia (choca con P8). El override `ignore_errors` de `repositories_impl` ya se quitó (mypy pasa sin él).
-2. **`asyncio_mode` cambiado de `auto` a `strict`**: los tests async necesitan `@pytest.mark.asyncio` explícito.
-3. **Symlink de prompts**: `versions/current` era un directorio con un symlink en bucle (`current/v1.0.0 -> v1.0.0`) que rompía `git diff`/`git add`. Ahora es symlink `current -> v1.0.0` (en Windows con `core.symlinks=false` se materializa como fichero de texto; `PromptRegistry` cae al fallback de versión más alta).
-4. `TestRelationDTO` en `graph/repositories.py` provoca `PytestCollectionWarning` al importarse en tests (nombre empieza por `Test`).
-5. `import-heading` de isort eliminado de la config de Ruff (claves inválidas); ajustes de lint movidos a `[tool.ruff.lint]`.
+1. **`asyncio_mode` cambiado de `auto` a `strict`**: los tests async necesitan `@pytest.mark.asyncio` explícito.
+2. **Symlink de prompts**: `versions/current` era un directorio con un symlink en bucle (`current/v1.0.0 -> v1.0.0`) que rompía `git diff`/`git add`. Ahora es symlink `current -> v1.0.0` (en Windows con `core.symlinks=false` se materializa como fichero de texto; `PromptRegistry` cae al fallback de versión más alta).
+3. `TestRelationDTO` en `graph/repositories.py` provoca `PytestCollectionWarning` al importarse en tests (nombre empieza por `Test`).
+4. `import-heading` de isort eliminado de la config de Ruff (claves inválidas); ajustes de lint movidos a `[tool.ruff.lint]`.
+5. `mappers._parse_datetime` no reconoce `neo4j.time.DateTime` (lo que devuelve el driver para propiedades `datetime()`): devuelve `None` y `_require_datetime` lanza `ValueError`. Hay que convertir con `.to_native()`; afectará a los tests de integración.
+6. Dos modelos `OCRResult` (`domain.value_objects` y `agent.state`) con los mismos campos; `IngestNode` convierte entre ellos. Unificar en uno.
+7. `_structure_steps` está triplicado (`ingestion/pipeline.py`, `nodes/ingest.py`, `nodes/review_ocr.py`).
+
+### ✅ mypy estricto completo restaurado (2026-12-17)
+
+- `[tool.mypy]` vuelve a `disallow_any_unimported=true`, `no_implicit_reexport=true`, sin `ignore_missing_imports` global ni override `mathtutor.*`. El código de error del config original (`ignore-without-action`) no existe en mypy y lo rechaza; se usa `ignore-without-code`, que era la intención.
+- Causa de la mayoría de errores: mypy resolvía `mathtutor` desde el paquete instalado (editable, sin `py.typed`). Arreglo: `mypy_path = "src"` + `src/mathtutor/py.typed` (incluido en `package-data`).
+- `SymPyExpr: TypeAlias = Any` en `domain/value_objects.py`: SymPy 1.14 no publica tipos; alias explícito y único en lugar de `sp.Expr`.
+- Overrides `ignore_missing_imports` nuevos solo para extras opcionales de terceros: `anthropic`, `openai`, `ollama`, `pix2text`.
+- **Repositorios renombrados según spec 03 §5** (`get_concepto_by_codigo`, `get_ejercicio_with_conceptos`, `create_exercise`, `create_patron`, `delete_intento`, `create_sesion`…). Antes, siete protocolos compartían `create`/`get_by_id`/`delete`/`update`/`get_all`/`get_by_codigo` y en `Neo4jRepositories` cada definición pisaba la anterior (p. ej. `repo.create` era el de sesiones). Añadido `get_active_sesion` (faltaba).
+- Bugs reales destapados y corregidos: `OCRPipeline` usaba `result.is_success()` (no existe en `returns`) y `strategy=` en vez de `strategy_used=`; `get_ejercicio_with_conceptos` devolvía `TestRelation` en vez de `TestRelationDTO`; `IngestResponse.estado` recibía `EstadoIntento.PENDIENTE` (fuera del `Literal` del contrato); `GenerateRecommendationNode`/`UpdateGraphNode` pasaban strings donde el repo espera enums; `LLMProtocol.stream` declarado como corrutina (spec 03 actualizada).
+- Cero `# type: ignore` en `src/`.
 
 ---
 
 ## 🔄 Próximas Acciones (Prioridad)
 
-1. Commit de este pase de calidad + tests de nodos (rama `feat/spec2-agent-architecture`)
-2. Resume API + WebSocket streaming (Spec 02)
-3. Restaurar mypy estricto completo (deuda #1)
-4. Integration tests con testcontainers + evals anti-alucinación (Spec 04)
+1. Resume API + WebSocket streaming (Spec 02)
+2. Integration tests con testcontainers + evals anti-alucinación (Spec 04)
 
 ---
 
-*Última actualización: 2026-12-17 — Tests de nodos Spec 02 + pase de calidad (lint/format/mypy verdes)*
+*Última actualización: 2026-12-17 — mypy estricto completo restaurado (flags originales, 0 errores)*
