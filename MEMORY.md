@@ -4,6 +4,43 @@
 
 ---
 
+## 🚀 Versión funcional mínima (2026-12-17, rama `feat/agent-api-wiring`)
+
+### ✅ Completado
+- [x] Seed curricular verificado con SymPy: 16 conceptos, 18 prerrequisitos, 10 ejercicios EvAU (`graph/seed.py`, `mathtutor seed`).
+- [x] Workflow LangGraph conectado a la API. `lifespan` → `open_agent_runtime` (checkpointer SQLite) → `app.state.agent_runtime`.
+  - `POST /api/ingest` arranca el flujo y se para antes de `review_ocr`.
+  - `POST /api/intentos/{id}/review` reanuda el flujo.
+  - `GET /api/workflows/{id}/status` y `GET /api/intentos/{id}/correction` devuelven el estado real.
+  - `trace_id` = `thread_id` = `intento_id`.
+- [x] `GET /api/progress/{alumna_id}` real: mastery, prerrequisitos < 0.7, top patrones 30d, racha 7d y siguiente recomendación.
+- [x] Nodos sin ramas mock. La puntuación usa la escala 0–10. Sin LLM, la recomendación sale del banco de ejercicios.
+- [x] Tests de integración con testcontainers (`tests/integration/`, neo4j:5.26-community; se saltan si no hay Docker). Se ejecutan con `pytest -m integration tests/integration`.
+
+### 🧠 Decisiones
+- Repositorios mediante `CypherExecutor` (`from_transaction` / `from_driver`). Nada de singletons en la capa de agente ni en la API.
+- `Latex2SymPyTool._preprocess_latex` solo normaliza LaTeX → LaTeX. Antes traducía a sintaxis Python y rompía fracciones, límites e integrales.
+- Dentro de una query `.cypher`, los comentarios van con `//`. `--` solo sirve para la cabecera `-- name:`.
+- `pasos_solucion` se guarda como lista nativa de Neo4j. El mapper también acepta JSON (datos antiguos).
+
+### 🐞 Deuda / pendiente
+- UI: spec 05 pendiente, en la rama `docs/spec05-web-ui`.
+- `websocket.py` y `notes.py` siguen siendo mock/TODO.
+- Contradicción de specs, pendiente de decisión: dirección de `PREREQUISITE_OF`. El seed de la spec 01 usa dependiente→prerrequisito; las queries usan prerrequisito→dependiente.
+- `graph/session.py` mantiene un singleton de módulo (P4); lo usan el lifespan y la CLI.
+- `GenerateRecommendationNode._verify_solution_with_sympy` casi siempre devuelve True (riesgo P1).
+- No se aplica el timeout de SymPy.
+- Los 4 tests de interrupt de `ReviewOCRNode` siguen saltados; ya podrían usar `InMemorySaver`.
+- Para OCR real hacen falta pix2text (GPU) o claves de Mathpix.
+- Duplicados: `OCRResult` y `_structure_steps`. `.env.example` tiene un modelo LLM desactualizado.
+
+### ⏭️ Próximos pasos
+1. Spec 05 (UI) en `docs/spec05-web-ui`.
+2. Resolver la dirección de `PREREQUISITE_OF`.
+3. Verificación real de soluciones en `GenerateRecommendationNode` y aplicación del timeout de SymPy.
+
+---
+
 ## 📋 Estado Actual del Proyecto
 
 ### ✅ Completado (Baseline MVP - Spec 01)
