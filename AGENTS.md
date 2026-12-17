@@ -175,6 +175,9 @@ make seed              # python scripts/seed_graph.py (datos curriculares base)
 
 # ── CI Local (simula GitHub Actions) ───────────────────────────────────
 make ci                # check + test + eval-quick + build-docker
+
+# ── Verificación desde Windows (el .venv vive en WSL) ─────────────────
+# wsl.exe -e bash -lc '"$(wslpath "<ruta del repo>")"/skills/dev-env-wsl/scripts/verify.sh [--fast]'
 ```
 
 ---
@@ -339,7 +342,8 @@ SECRET_KEY=dev-secret-change-in-prod
       └── scripts/          # Opcional: helpers
   ```
 - Para usar una skill: `skill <skill-id>` o se auto-carga si match en `triggers`.
-- Skills instaladas: **ninguna por defecto** (carpeta vacía). Se añadirán bajo demanda.
+- Skills instaladas:
+  - `dev-env-wsl`: cómo ejecutar ruff/mypy/pytest/make desde Windows (el `.venv` vive en WSL), worktrees y trampas conocidas. Verificación completa: `skills/dev-env-wsl/scripts/verify.sh` (dentro de WSL).
 
 ---
 

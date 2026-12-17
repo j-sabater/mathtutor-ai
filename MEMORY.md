@@ -255,6 +255,12 @@ make dev
 
 ---
 
+## 🧰 Skill del entorno (2026-12-17)
+
+- Creada `skills/dev-env-wsl/` (registrada en `AGENTS.md` §11.3): el `.venv` es de WSL, cómo lanzar las herramientas, worktrees (`.venv` compartido, `PYTHONPATH=src`, git de WSL no sirve en worktrees) y trampas conocidas.
+- `scripts/verify.sh`: ruff check + ruff format --check + mypy --strict + pytest unit/contract, con resumen final. Probado en checkout principal y en worktree.
+- `.gitattributes` con `* text=auto eol=lf`: `core.autocrlf=true` dejaba copias de trabajo en CRLF y `ruff format --check` fallaba en ~34 ficheros sin cambios reales.
+
 ## 🐛 Deuda Técnica Nueva (2026-12-17)
 
 1. **`asyncio_mode` cambiado de `auto` a `strict`**: los tests async necesitan `@pytest.mark.asyncio` explícito.
