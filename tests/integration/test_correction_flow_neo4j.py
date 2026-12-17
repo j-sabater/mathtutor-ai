@@ -111,7 +111,7 @@ async def test_prerequisite_edges_point_from_prerequisite_to_dependent(
 
     der01 = await seeded_repos.get_concepto_with_prereqs("DER-01")
     assert isinstance(der01, Success), der01
-    assert der01.unwrap().prerequisitos == []
+    assert [c.codigo for c in der01.unwrap().prerequisitos] == ["LIM-01"]
     # Transitivo: DER-04 ← DER-03 ← DER-02 ← DER-01
     assert {"DER-02", "DER-03", "DER-04"} <= {c.codigo for c in der01.unwrap().dependientes}
 
