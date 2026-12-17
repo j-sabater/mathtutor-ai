@@ -19,6 +19,7 @@ _QUERY_FILES = {
     "patrones": "patrones.cypher",
     "recommendations": "recommendations.cypher",
     "sesiones": "sesiones.cypher",
+    "usuarios": "usuarios.cypher",
     "schema": "schema.cypher",
 }
 

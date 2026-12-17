@@ -22,6 +22,7 @@ from mathtutor.domain.entities import (
     SesionEstudio,
     TipoEjercicio,
     TipoPrerequisito,
+    User,
 )
 from mathtutor.graph.mappers import (
     map_node_to_concepto,
@@ -156,6 +157,22 @@ class Neo4jRepositories(
         record = await self._execute_single(query, params)
         return self._wrap_result(record, map_node_to_concepto, "Error creando concepto")
 
+    async def upsert_concepto(self, concepto: Concepto) -> Result[None, GraphError]:
+        """Crea o actualiza un concepto por ``codigo`` (idempotente; conserva el id)."""
+        query = get_query("conceptos", "upsert")
+        params = {
+            "id": concepto.id,
+            "codigo": concepto.codigo,
+            "nombre": concepto.nombre,
+            "bloque": concepto.bloque.value,
+            "nivel": concepto.nivel,
+            "descripcion": concepto.descripcion,
+            "latex_definicion": concepto.latex_definicion,
+            "prerequisitos_codigos": concepto.prerequisitos_codigos,
+        }
+        await self._execute(query, params)
+        return Success(None)
+
     async def update_concepto(self, concepto: Concepto) -> Result[Concepto, GraphError]:
         query = get_query("conceptos", "update")
         params = {
@@ -281,6 +298,49 @@ class Neo4jRepositories(
             )
 
         return Success(ejercicio_id)
+
+    async def upsert_ejercicio(
+        self, ejercicio: Ejercicio, tests: list[tuple[str, float, bool]]
+    ) -> Result[None, GraphError]:
+        """Crea o actualiza un ejercicio por ``id`` y reemplaza sus aristas :TESTS."""
+        params = {
+            "id": ejercicio.id,
+            "enunciado_latex": str(ejercicio.enunciado_latex),
+            "enunciado_texto": ejercicio.enunciado_texto,
+            "tipo": ejercicio.tipo.value,
+            "dificultad": ejercicio.dificultad,
+            "tiempo_estimado": ejercicio.tiempo_estimado,
+            "fuente": ejercicio.fuente.value,
+            "metadata_json": ejercicio.metadata_json,
+            "solucion_canonica_latex": (
+                str(ejercicio.solucion_canonica_latex)
+                if ejercicio.solucion_canonica_latex is not None
+                else None
+            ),
+            "pasos_solucion": ejercicio.pasos_solucion,
+        }
+        await self._execute(get_query("ejercicios", "upsert"), params)
+
+        link_query = get_query("ejercicios", "link_concepto")
+        for codigo, peso, principal in tests:
+            linked = await self._execute(
+                link_query,
+                {
+                    "ejercicio_id": ejercicio.id,
+                    "concepto_codigo": codigo,
+                    "peso": peso,
+                    "es_principal": principal,
+                },
+            )
+            if not linked:
+                return Failure(
+                    GraphError(
+                        code="NOT_FOUND",
+                        message=f"Concepto {codigo} no existe para :TESTS de {ejercicio.id}",
+                        operation="upsert_ejercicio",
+                    )
+                )
+        return Success(None)
 
     async def update_ejercicio(self, ejercicio: Ejercicio) -> Result[Ejercicio, GraphError]:
         query = get_query("ejercicios", "update")
@@ -637,6 +697,16 @@ class Neo4jRepositories(
         query = get_query("recommendations", "get_recommendations_for_concepto")
         records = await self._execute(query, {"concepto_codigo": concepto_codigo, "limit": 20})
         return Success([map_node_to_ejercicio(r.get("e", r)) for r in records])
+
+    # ── Usuarios ────────────────────────────────────────────────────────────
+
+    async def upsert_user(self, user: User) -> Result[None, GraphError]:
+        """Crea o actualiza un usuario por ``id``."""
+        await self._execute(
+            get_query("usuarios", "upsert"),
+            {"id": user.id, "nombre": user.nombre, "email": user.email, "rol": user.rol.value},
+        )
+        return Success(None)
 
     # ── SesionRepository ────────────────────────────────────────────────────
 

@@ -76,3 +76,15 @@ SET c += row,
     c.created_at = coalesce(c.created_at, datetime()),
     c.updated_at = datetime()
 RETURN count(c) AS created_count
+
+-- name: upsert
+MERGE (c:Concepto {codigo: $codigo})
+ON CREATE SET c.id = $id, c.created_at = datetime()
+SET c.nombre = $nombre,
+    c.bloque = $bloque,
+    c.nivel = $nivel,
+    c.descripcion = $descripcion,
+    c.latex_definicion = $latex_definicion,
+    c.prerequisitos_codigos = $prerequisitos_codigos,
+    c.updated_at = datetime()
+RETURN c
