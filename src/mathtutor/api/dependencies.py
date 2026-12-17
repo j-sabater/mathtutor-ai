@@ -1,20 +1,58 @@
-"""Dependencias FastAPI (DI para repositorios, LLM, OCR, etc.)."""
+"""Dependencias FastAPI (DI para runtime del agente, repositorios, LLM, OCR, etc.).
+
+Los objetos de larga vida (driver Neo4j, grafo compilado) los crea el ``lifespan`` de
+``api/main.py`` y se guardan en ``app.state``; aquí solo se leen. Los tests sustituyen
+estas dependencias con ``app.dependency_overrides``.
+"""
 
 from __future__ import annotations
 
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 
+import httpx
+from fastapi import Request
 from neo4j import AsyncSession, AsyncTransaction
 from returns.result import Failure
 
 from mathtutor.agent.tools.error_classifier import ErrorClassifierEngine
 from mathtutor.agent.tools.protocols import SymPyToolProtocol
-from mathtutor.core.config import settings
-from mathtutor.graph.repositories_impl import Neo4jRepositories, create_repositories
+from mathtutor.agent.workflows.main_graph import AgentRuntime
+from mathtutor.core.config import Settings, settings
+from mathtutor.core.logging import get_logger
 from mathtutor.graph.session import get_neo4j_session, get_neo4j_transaction
 from mathtutor.ingestion.pipeline import OCRPipeline
 from mathtutor.llm.factory import LLMFactory
 from mathtutor.llm.protocol import LLMProtocol
+
+logger = get_logger(__name__)
+
+#: Descarga las imágenes de un intento a partir de sus URLs.
+ImageFetcher = Callable[[Sequence[str]], Awaitable[list[bytes]]]
+
+
+# ── Agent runtime ──────────────────────────────────────────────────────
+
+
+def get_agent_runtime(request: Request) -> AgentRuntime:
+    """Grafo compilado + repositorios abiertos por el ``lifespan``."""
+    runtime: AgentRuntime = request.app.state.agent_runtime
+    return runtime
+
+
+async def _download_images(urls: Sequence[str]) -> list[bytes]:
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        images: list[bytes] = []
+        for url in urls:
+            resp = await client.get(url)
+            resp.raise_for_status()
+            images.append(resp.content)
+        return images
+
+
+def get_image_fetcher() -> ImageFetcher:
+    """Descarga HTTP de imágenes (sustituible en tests)."""
+    return _download_images
+
 
 # ── Database Dependencies ──────────────────────────────────────────────
 
@@ -31,7 +69,66 @@ async def get_db_transaction() -> AsyncGenerator[AsyncTransaction, None]:
         yield tx
 
 
-# ── LLM Dependencies ──────────────────────────────────────────────────
+# ── Builders usados por el lifespan ────────────────────────────────────
+
+
+def build_llm(config: Settings) -> LLMProtocol | None:
+    """Proveedor LLM configurado, o ``None`` si falta la clave, el paquete o el proveedor.
+
+    Sin LLM el flujo de corrección funciona igual (el LLM no corrige: P1); solo la
+    recomendación pasa a elegir ejercicios existentes en lugar de generarlos.
+    """
+    missing_key = (config.llm_provider == "anthropic" and not config.anthropic_api_key) or (
+        config.llm_provider == "openai" and not config.openai_api_key
+    )
+    if missing_key:
+        logger.warning("llm_disabled", provider=config.llm_provider, reason="missing_api_key")
+        return None
+    try:
+        result = LLMFactory.create(config.llm_provider)
+    except RuntimeError as e:  # paquete opcional del proveedor no instalado
+        logger.warning("llm_disabled", provider=config.llm_provider, reason=str(e))
+        return None
+    if isinstance(result, Failure):
+        logger.warning("llm_disabled", provider=config.llm_provider, reason=str(result.failure()))
+        return None
+    return result.unwrap()
+
+
+def build_ocr_pipeline(config: Settings) -> OCRPipeline:
+    """Pipeline OCR híbrido (local → fallback) según configuración."""
+    # Importar aquí: las estrategias cargan dependencias opcionales pesadas
+    from mathtutor.ingestion.strategies.api_mathpix import MathpixStrategy
+    from mathtutor.ingestion.strategies.local_pix2text import Pix2TextStrategy
+
+    local = None
+    fallback = None
+
+    if config.ocr_local_enabled:
+        local = Pix2TextStrategy(
+            model_path=config.ocr_local_model,
+            device=config.ocr_local_device,
+        )
+
+    fallback_enabled = (
+        config.ocr_fallback_enabled
+        and config.ocr_fallback_provider == "mathpix"
+        and config.mathpix_app_id
+    )
+    if fallback_enabled:
+        fallback = MathpixStrategy(
+            app_id=config.mathpix_app_id,
+            app_key=config.mathpix_app_key,
+        )
+
+    return OCRPipeline(
+        local_strategy=local,
+        fallback_strategy=fallback,
+        confidence_threshold=0.7,
+    )
+
+
+# ── Dependencias sueltas (endpoints que no pasan por el grafo) ─────────
 
 
 async def get_llm() -> LLMProtocol:
@@ -42,43 +139,9 @@ async def get_llm() -> LLMProtocol:
     return result.unwrap()
 
 
-# ── OCR Dependencies ──────────────────────────────────────────────────
-
-
 async def get_ocr_pipeline() -> OCRPipeline:
     """Dependency para pipeline OCR híbrido (local + fallback)."""
-    # Importar aquí para evitar dependencias circulares
-    from mathtutor.ingestion.strategies.api_mathpix import MathpixStrategy
-    from mathtutor.ingestion.strategies.local_pix2text import Pix2TextStrategy
-
-    local = None
-    fallback = None
-
-    if settings.ocr_local_enabled:
-        local = Pix2TextStrategy(
-            model_path=settings.ocr_local_model,
-            device=settings.ocr_local_device,
-        )
-
-    fallback_enabled = (
-        settings.ocr_fallback_enabled
-        and settings.ocr_fallback_provider == "mathpix"
-        and settings.mathpix_app_id
-    )
-    if fallback_enabled:
-        fallback = MathpixStrategy(
-            app_id=settings.mathpix_app_id,
-            app_key=settings.mathpix_app_key,
-        )
-
-    return OCRPipeline(
-        local_strategy=local,
-        fallback_strategy=fallback,
-        confidence_threshold=0.7,
-    )
-
-
-# ── SymPy Tool Dependencies ───────────────────────────────────────────
+    return build_ocr_pipeline(settings)
 
 
 async def get_sympy_tool() -> SymPyToolProtocol:
@@ -88,22 +151,8 @@ async def get_sympy_tool() -> SymPyToolProtocol:
     return Latex2SymPyTool(timeout_seconds=settings.sympy_timeout_seconds)
 
 
-# ── Error Classifier Dependencies ─────────────────────────────────────
-
-
 async def get_error_classifier() -> ErrorClassifierEngine:
     """Dependency para motor de clasificación de errores."""
     from mathtutor.agent.tools.error_classifier import create_error_classifier
 
     return create_error_classifier()
-
-
-# ── Repository Dependencies ────────────────────────────────────────────
-
-
-async def get_repositories() -> AsyncGenerator[Neo4jRepositories, None]:
-    """Dependency para repositorios Neo4j con transacción."""
-    from mathtutor.graph.session import get_neo4j_transaction
-
-    async for tx in get_neo4j_transaction():
-        yield await create_repositories(tx)

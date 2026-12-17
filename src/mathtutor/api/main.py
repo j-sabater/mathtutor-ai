@@ -8,6 +8,8 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from mathtutor.agent.workflows.main_graph import open_agent_runtime
+from mathtutor.api.dependencies import build_llm, build_ocr_pipeline
 from mathtutor.api.routes import (
     agent_router,
     correction_router,
@@ -19,26 +21,34 @@ from mathtutor.api.routes import (
 )
 from mathtutor.core.config import settings
 from mathtutor.core.logging import get_logger, setup_logging
-from mathtutor.graph.session import close_neo4j, init_neo4j
+from mathtutor.graph.repositories_impl import Neo4jRepositories
+from mathtutor.graph.session import close_neo4j, get_session_manager, init_neo4j
 
 logger = get_logger(__name__)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
-    """Gestión de ciclo de vida: startup/shutdown."""
-    # Startup
+    """Ciclo de vida: driver Neo4j + runtime del agente (grafo compilado + checkpointer)."""
     setup_logging()
     logger.info("app_starting", env=settings.app_env)
     await init_neo4j()
-    logger.info("app_started")
-
-    yield
-
-    # Shutdown
-    logger.info("app_shutting_down")
-    await close_neo4j()
-    logger.info("app_shutdown_complete")
+    repos = Neo4jRepositories.from_driver(get_session_manager().driver, settings.neo4j_database)
+    try:
+        async with open_agent_runtime(
+            repos=repos,
+            ocr_pipeline=build_ocr_pipeline(settings),
+            checkpoint_path=settings.langgraph_checkpoint_path,
+            sympy_timeout_seconds=settings.sympy_timeout_seconds,
+            llm=build_llm(settings),
+        ) as runtime:
+            app.state.agent_runtime = runtime
+            logger.info("app_started")
+            yield
+    finally:
+        logger.info("app_shutting_down")
+        await close_neo4j()
+        logger.info("app_shutdown_complete")
 
 
 def create_app() -> FastAPI:

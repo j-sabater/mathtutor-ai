@@ -103,15 +103,18 @@ class TestIngestNode:
         assert result.error is None
 
     @pytest.mark.asyncio
-    async def test_ingest_success_without_pipeline(self, initial_state, mock_exercise_repo):
-        """Test ingesta exitosa sin pipeline (usa mock interno)."""
-        node = IngestNode(ocr_pipeline=None, exercise_repo=mock_exercise_repo)
+    async def test_ingest_pipeline_failure_sets_error(self, initial_state, mock_exercise_repo):
+        """Si todas las estrategias OCR fallan, el nodo deja ``error`` (sin OCR simulado)."""
+        from mathtutor.ingestion.pipeline import OCRPipelineError
+
+        pipeline = MagicMock()
+        pipeline.process = AsyncMock(side_effect=OCRPipelineError("sin estrategias"))
+        node = IngestNode(ocr_pipeline=pipeline, exercise_repo=mock_exercise_repo)
         result = await node(initial_state)
 
-        assert result.current_node == "review_ocr"
-        assert result.ocr_result is not None
-        assert result.ocr_result.latex_raw == r"x^2 + 2x + 1"
-        assert result.ocr_result.strategy_used == "mock"
+        assert result.ocr_result is None
+        assert result.error is not None
+        assert "sin estrategias" in result.error
 
     @pytest.mark.asyncio
     async def test_ingest_exercise_not_found(self, initial_state, mock_ocr_pipeline):
@@ -229,7 +232,7 @@ class TestIngestNodeLogging:
         await node(initial_state)
 
         assert len(calls) >= 1
-        assert any("OCR local" in call[1] for call in calls)
+        assert any("OCR" in call[1] for call in calls)
 
     @pytest.mark.asyncio
     async def test_emit_node_end_called(self, initial_state, mock_ocr_pipeline, mock_exercise_repo):

@@ -1,14 +1,15 @@
-"""Endpoints para gestión de workflows del agente (LangGraph)."""
+"""Endpoint GET /api/workflows/{trace_id}/status (estado del CorrectionWorkflow)."""
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from neo4j import AsyncTransaction
 from pydantic import BaseModel, ConfigDict
 
-from mathtutor.api.dependencies import get_db_transaction
+from mathtutor.agent.workflows.correction_service import WorkflowStatus, load_workflow
+from mathtutor.agent.workflows.main_graph import AgentRuntime
+from mathtutor.api.dependencies import get_agent_runtime
 from mathtutor.core.logging import get_logger
 
 logger = get_logger(__name__)
@@ -18,10 +19,18 @@ router = APIRouter(prefix="/api", tags=["agent"])
 
 class WorkflowStatusResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
+
     trace_id: str
     current_node: str
-    status: str  # "running", "interrupted", "completed", "failed"
+    status: Literal["interrupted", "completed", "failed"]
     error: str | None = None
+
+
+_STATUS: dict[WorkflowStatus, Literal["interrupted", "completed", "failed"]] = {
+    WorkflowStatus.INTERRUPTED: "interrupted",
+    WorkflowStatus.COMPLETED: "completed",
+    WorkflowStatus.FAILED: "failed",
+}
 
 
 @router.get(
@@ -31,33 +40,18 @@ class WorkflowStatusResponse(BaseModel):
 )
 async def get_workflow_status(
     trace_id: str,
-    tx: AsyncTransaction = Depends(get_db_transaction),  # noqa: B008
+    runtime: AgentRuntime = Depends(get_agent_runtime),  # noqa: B008
 ) -> WorkflowStatusResponse:
-    """Consulta el estado actual de un workflow en ejecución."""
-    logger.info("workflow_status_requested", trace_id=trace_id)
+    """Estado del thread según el último checkpoint de LangGraph.
 
-    # TODO: Implementar consulta a checkpointer (SqliteSaver)
-    raise HTTPException(
-        status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        detail="Requiere integración con LangGraph checkpointer.",
-    )
-
-
-@router.post(
-    "/workflows/{trace_id}/resume",
-    response_model=WorkflowStatusResponse,
-    summary="Reanudar workflow interrumpido",
-)
-async def resume_workflow(
-    trace_id: str,
-    payload: dict[str, Any],  # OCRReviewRequest u otro según nodo interrumpido
-    tx: AsyncTransaction = Depends(get_db_transaction),  # noqa: B008
-) -> WorkflowStatusResponse:
-    """Reanuda un workflow pausado en interrupt point (ej. review_ocr)."""
-    logger.info("workflow_resume_requested", trace_id=trace_id)
-
-    # TODO: Implementar graph.ainvoke(Command(resume=payload), config)
-    raise HTTPException(
-        status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        detail="Requiere integración con LangGraph checkpointer.",
+    ``interrupted`` = pausado esperando ``POST /api/intentos/{trace_id}/review``.
+    """
+    view = await load_workflow(runtime.graph, trace_id)
+    if view is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"Workflow {trace_id} no encontrado")
+    return WorkflowStatusResponse(
+        trace_id=trace_id,
+        current_node=view.current_node,
+        status=_STATUS[view.status],
+        error=view.state.error,
     )

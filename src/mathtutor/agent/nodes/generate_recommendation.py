@@ -21,6 +21,19 @@ if TYPE_CHECKING:
     from mathtutor.llm.protocol import LLMProtocol
 
 
+#: Concepto objetivo para una alumna sin historial de mastery.
+_CONCEPTO_INICIAL = "LIM-01"
+
+#: Tipo de ejercicio a generar según el prefijo de bloque del concepto.
+_TIPO_POR_BLOQUE: dict[str, TipoEjercicio] = {
+    "LIM": TipoEjercicio.CALCULO_LIMITE,
+    "DER": TipoEjercicio.DERIVAR_FUNCION,
+    "INT": TipoEjercicio.CALCULAR_INTEGRAL,
+    "OPT": TipoEjercicio.OPTIMIZACION,
+    "CON": TipoEjercicio.ESTUDIO_FUNCION,
+}
+
+
 class GenerateRecommendationNode(BaseNode):
     """Genera ejercicio adaptado: LLM genera → SymPy valida → retry si falla (máx 3)."""
 
@@ -28,9 +41,9 @@ class GenerateRecommendationNode(BaseNode):
 
     def __init__(
         self,
+        sympy_tool: SymPyToolProtocol,
+        graph_repo: GraphRepository,
         llm: LLMProtocol | None = None,
-        sympy_tool: SymPyToolProtocol | None = None,
-        graph_repo: GraphRepository | None = None,
     ):
         super().__init__()
         self._llm = llm
@@ -42,10 +55,13 @@ class GenerateRecommendationNode(BaseNode):
         self._log_start(state)
         self._emit_node_start(state, "Generando recomendación personalizada...")
 
+        if self._llm is None:
+            return self._recommend_from_bank(state)
+
         try:
             # 1. Obtener perfil alumna y concepto objetivo
             perfil = await self._get_student_profile(state)
-            target_concept = self._select_target_concept(perfil)
+            target_concept = await self._select_target_concept(perfil)
 
             if not target_concept:
                 self._emit_node_end(state, "No hay concepto objetivo para recomendar", {})
@@ -129,13 +145,12 @@ class GenerateRecommendationNode(BaseNode):
 
     async def _get_student_profile(self, state: AgentState) -> dict[str, Any]:
         """Obtiene perfil completo de la alumna desde grafo."""
-        if self._graph:
-            result = await self._graph.get_student_profile(state.alumna_id)
-            if isinstance(result, Success):
-                profile: StudentProfile = result.unwrap()
-                return profile.model_dump()
+        result = await self._graph.get_student_profile(state.alumna_id)
+        if isinstance(result, Success):
+            profile: StudentProfile = result.unwrap()
+            return profile.model_dump()
 
-        # Mock para testing
+        # Alumna sin historial en el grafo: perfil vacío
         return {
             "alumna_id": state.alumna_id,
             "mastery": {},
@@ -145,44 +160,43 @@ class GenerateRecommendationNode(BaseNode):
             "intentos_recientes": [],
         }
 
-    def _select_target_concept(self, perfil: dict[str, Any]) -> dict[str, Any] | None:
-        """Selecciona concepto objetivo: más débil con prereqs faltantes."""
-        # Para MVP: primer concepto con mastery bajo
-        mastery = perfil.get("mastery", {})
-        if not mastery:
-            return {
-                "codigo": "LIM-01",
-                "nombre": "Límite en un punto",
-                "bloque": "Límites",
-                "descripcion": "Definición formal de límite",
-                "tipo_ejercicio": "calculo_limite",
-            }
+    async def _select_target_concept(self, perfil: dict[str, Any]) -> dict[str, Any] | None:
+        """Concepto objetivo: el de menor mastery; sin historial, el primero del currículo."""
+        mastery: dict[str, float] = perfil.get("mastery") or {}
+        codigo = min(mastery, key=lambda c: mastery[c]) if mastery else _CONCEPTO_INICIAL
 
-        # Ordenar por mastery ascendente
-        sorted_concepts = sorted(mastery.items(), key=lambda x: x[1])
-        concepto_codigo = sorted_concepts[0][0]
-
+        result = await self._graph.get_concepto_by_codigo(codigo)
+        if isinstance(result, Failure):
+            self._logger.warning("target_concept_not_found", codigo=codigo)
+            return None
+        concepto = result.unwrap()
         return {
-            "codigo": concepto_codigo,
-            "nombre": concepto_codigo.replace("-", " ").title(),
-            "bloque": "Límites",
-            "descripcion": "Concepto a reforzar",
-            "tipo_ejercicio": "calculo_limite",
+            "codigo": concepto.codigo,
+            "nombre": concepto.nombre,
+            "bloque": concepto.bloque.value,
+            "descripcion": concepto.descripcion,
+            "tipo_ejercicio": _TIPO_POR_BLOQUE[concepto.codigo[:3]].value,
         }
+
+    def _recommend_from_bank(self, state: AgentState) -> AgentState:
+        """Sin LLM: recomienda el ejercicio existente que eligió ``UpdateGraphNode``."""
+        recomendadas = state.graph_update.recomendaciones_creadas if state.graph_update else []
+        ejercicio_id = recomendadas[0] if recomendadas else None
+        self._emit_node_end(
+            state,
+            "Recomendación del banco de ejercicios (sin LLM configurado)",
+            {"ejercicio_id": ejercicio_id},
+        )
+        return state.model_copy(
+            update={"ejercicio_recomendado_id": ejercicio_id, "current_node": "done"}
+        )
 
     async def _generate_exercise_with_llm(
         self, state: AgentState, target_concept: dict[str, Any], attempt: int
     ) -> dict[str, Any] | None:
         """Genera ejercicio candidato usando LLM."""
-        if not self._llm:
-            # Mock para testing
-            return {
-                "enunciado_latex": r"Calcular \lim_{x \to 0} \frac{\sin(x)}{x}",
-                "enunciado_texto": "Calcular el límite de sen(x)/x cuando x tiende a 0",
-                "solucion_canonica_latex": "1",
-                "pasos_solucion": [r"\lim_{x \to 0} \frac{\sin(x)}{x} = 1"],
-                "metadata": {"tags": ["evau", "limites"]},
-            }
+        if self._llm is None:  # pragma: no cover - __call__ ya desvía sin LLM
+            return None
 
         # Obtener perfil real para el prompt
         perfil = await self._get_student_profile(state)
@@ -266,7 +280,7 @@ class GenerateRecommendationNode(BaseNode):
                 return Failure(f"Paso no parseable: {paso_validation.failure()}")
 
         # 4. Si hay SymPy tool, verificar que la solución es correcta resolviendo el problema
-        if self._sympy and solucion and latex:
+        if solucion and latex:
             try:
                 is_valid = await self._verify_solution_with_sympy(latex, solucion, target_concept)
                 if not is_valid:
@@ -283,9 +297,6 @@ class GenerateRecommendationNode(BaseNode):
         self, enunciado_latex: str, solucion_canonica_latex: str, target_concept: dict[str, Any]
     ) -> bool:
         """Verifica que la solución canónica resuelve correctamente el enunciado usando SymPy."""
-        if not self._sympy:
-            return True
-
         try:
             tipo = target_concept.get("tipo_ejercicio", "")
 
@@ -323,9 +334,6 @@ class GenerateRecommendationNode(BaseNode):
         self, state: AgentState, ejercicio: dict[str, Any], target_concept: dict[str, Any]
     ) -> str:
         """Persiste ejercicio generado y crea link :RECOMMENDS."""
-        if not self._graph:
-            return f"ejercicio-gen-{state.trace_id[:8]}"
-
         result = await self._graph.create_exercise(
             enunciado_latex=ejercicio["enunciado_latex"],
             enunciado_texto=ejercicio["enunciado_texto"],

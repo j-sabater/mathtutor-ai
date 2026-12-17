@@ -21,28 +21,29 @@ class UpdateGraphNode(BaseNode):
 
     def __init__(
         self,
-        graph_repo: GraphRepository | None = None,
-        error_repo: PatronErrorRepository | None = None,
+        graph_repo: GraphRepository,
+        error_repo: PatronErrorRepository,
     ):
         super().__init__()
         self._graph = graph_repo
         self._errors = error_repo
-        self._executed_steps: list[tuple[str, Any]] = []  # Para compensación
 
     async def __call__(self, state: AgentState) -> AgentState:
         self._log_start(state, errores=len(state.errores_clasificados))
         self._emit_node_start(state, "Actualizando grafo de conocimiento (Saga)...")
-        self._executed_steps = []
+        # Pasos ejecutados para compensación. Local a la invocación: el nodo se comparte
+        # entre peticiones concurrentes en el grafo compilado de larga vida.
+        steps: list[tuple[str, Any]] = []
 
         try:
             # 1. Persistir Intento (estado corregido)
             self._emit_progress(state, "Persistiendo intento corregido...")
             intento_id = await self._persist_intento(state)
-            self._executed_steps.append(("delete_intento", intento_id))
+            steps.append(("delete_intento", intento_id))
 
             # 2. Para cada error clasificado: upsert PatronDeError + link :HAS_ERROR
             self._emit_progress(state, "Registrando errores detectados...")
-            errores_persistidos = await self._persist_errors(state, intento_id)
+            errores_persistidos = await self._persist_errors(state, intento_id, steps)
 
             # 3. Actualizar Mastery Level por concepto (EWMA)
             self._emit_progress(state, "Actualizando niveles de mastery (EWMA)...")
@@ -50,7 +51,7 @@ class UpdateGraphNode(BaseNode):
 
             # 4. Generar recomendación inmediata
             self._emit_progress(state, "Generando recomendación de siguiente ejercicio...")
-            recomendaciones = await self._generate_recommendations(state)
+            recomendaciones = await self._generate_recommendations(state, steps)
 
             self._emit_node_end(
                 state,
@@ -77,7 +78,7 @@ class UpdateGraphNode(BaseNode):
         except Exception as e:
             # COMPENSACIÓN: Rollback en orden inverso
             self._emit_error(state, f"Error en actualización grafo, iniciando rollback: {e}", e)
-            await self._compensate(state)
+            await self._compensate(state, steps)
             # Retornar estado con error en lugar de re-lanzar para que LangGraph maneje el flujo
             return state.model_copy(
                 update={
@@ -88,10 +89,6 @@ class UpdateGraphNode(BaseNode):
 
     async def _persist_intento(self, state: AgentState) -> str:
         """Persiste el intento corregido."""
-        if not self._graph:
-            # Mock para testing
-            return f"intento-mock-{state.trace_id[:8]}"
-
         if state.ocr_result is None:
             raise RuntimeError("ocr_result es None: no hay resultado OCR que persistir")
 
@@ -112,6 +109,8 @@ class UpdateGraphNode(BaseNode):
             estado=EstadoIntento.CORREGIDO,
             puntuacion=state.puntuacion_global or 0.0,
             metadatos_ocr=metadatos_ocr,
+            # Mismo id que el thread LangGraph: la API enlaza intento y workflow.
+            intento_id=state.trace_id,
         )
 
         if isinstance(result, Failure):
@@ -121,23 +120,20 @@ class UpdateGraphNode(BaseNode):
         return intento_id
 
     async def _persist_errors(
-        self, state: AgentState, intento_id: str
+        self, state: AgentState, intento_id: str, steps: list[tuple[str, Any]]
     ) -> list[ErrorClassification]:
         """Registra errores detectados y crea links :HAS_ERROR."""
-        if not self._graph or not state.errores_clasificados:
+        if not state.errores_clasificados:
             return []
 
         errores_persistidos = []
 
         for ec in state.errores_clasificados:
             # Verificar si ya existe patrón
-            if self._errors:
-                patron_result = await self._errors.get_patron_by_codigo(ec.patron_codigo)
-                es_nueva = isinstance(patron_result, Failure)
-            else:
-                es_nueva = True
+            patron_result = await self._errors.get_patron_by_codigo(ec.patron_codigo)
+            es_nueva = isinstance(patron_result, Failure)
 
-            if es_nueva and self._errors:
+            if es_nueva:
                 # Crear nuevo patrón
                 concepto_codigo = self._infer_concepto_from_paso(ec.paso, state.ejercicio_id)
                 await self._errors.create_patron(
@@ -155,7 +151,7 @@ class UpdateGraphNode(BaseNode):
                 intento_id, ec.patron_codigo, ec.paso, ec.confianza
             )
             # Registrar para compensación
-            self._executed_steps.append(("unlink_intento_error", (intento_id, ec.patron_codigo)))
+            steps.append(("unlink_intento_error", (intento_id, ec.patron_codigo)))
 
             errores_persistidos.append(ec.model_copy(update={"es_nueva_instancia": es_nueva}))
 
@@ -163,9 +159,6 @@ class UpdateGraphNode(BaseNode):
 
     async def _update_mastery(self, state: AgentState) -> dict[str, float]:
         """Actualiza Mastery Level por concepto usando EWMA."""
-        if not self._graph:
-            return {}
-
         mastery_actualizado: dict[str, float] = {}
 
         # Obtener ejercicio con conceptos testeados
@@ -198,11 +191,10 @@ class UpdateGraphNode(BaseNode):
         correctos = sum(1 for v in validaciones if v.es_correcto)
         return correctos / len(validaciones)
 
-    async def _generate_recommendations(self, state: AgentState) -> list[str]:
+    async def _generate_recommendations(
+        self, state: AgentState, steps: list[tuple[str, Any]]
+    ) -> list[str]:
         """Genera recomendación de siguiente ejercicio."""
-        if not self._graph:
-            return []
-
         recomendaciones_result = await self._graph.generate_recommendations(
             state.alumna_id, limit=1
         )
@@ -218,9 +210,7 @@ class UpdateGraphNode(BaseNode):
                     tests = ejercicio_result.unwrap().tests
                     if tests:
                         concepto_codigo = tests[0].concepto.codigo
-                        self._executed_steps.append(
-                            ("unlink_recommendation", (concepto_codigo, ejercicios[0].id))
-                        )
+                        steps.append(("unlink_recommendation", (concepto_codigo, ejercicios[0].id)))
             return [ej.id for ej in ejercicios]
         return []
 
@@ -244,22 +234,22 @@ class UpdateGraphNode(BaseNode):
         }
         return nombres.get(codigo, "Error desconocido")
 
-    async def _compensate(self, state: AgentState) -> None:
+    async def _compensate(self, state: AgentState, steps: list[tuple[str, Any]]) -> None:
         """Ejecuta compensación (rollback) en orden inverso."""
         self._emit_progress(state, "Ejecutando compensación (rollback)...")
 
-        for action, param in reversed(self._executed_steps):
+        for action, param in reversed(steps):
             try:
-                if action == "delete_intento" and self._graph:
+                if action == "delete_intento":
                     await self._graph.delete_intento(param)
                     self._logger.info("compensate_deleted_intento", intento_id=param)
-                elif action == "unlink_intento_error" and self._errors:
+                elif action == "unlink_intento_error":
                     # param = (intento_id, patron_codigo)
                     await self._errors.unlink_intento_error(param[0], param[1])
                     self._logger.info(
                         "compensate_unlinked_error", intento_id=param[0], patron_codigo=param[1]
                     )
-                elif action == "unlink_recommendation" and self._graph:
+                elif action == "unlink_recommendation":
                     # param = (concepto_codigo, ejercicio_id)
                     await self._graph.unlink_recommendation(param[0], param[1])
                     self._logger.info(

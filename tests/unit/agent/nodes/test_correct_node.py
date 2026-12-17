@@ -223,7 +223,7 @@ class TestCorrectNode:
         assert len(result.validaciones) == 1
         assert result.validaciones[0].es_correcto is True
         assert result.validaciones[0].tipo_error is None
-        assert result.puntuacion_global == 100.0
+        assert result.puntuacion_global == 10.0
 
     @pytest.mark.asyncio
     async def test_correct_step_chain_rule_error(
@@ -386,7 +386,7 @@ class TestCorrectNodeScoring:
         """Test puntuación 100% cuando todos los pasos correctos."""
         node = CorrectNode(sympy_tool=mock_sympy_tool, exercise_repo=mock_exercise_repo)
         result = await node(state_with_correct_step)
-        assert result.puntuacion_global == 100.0
+        assert result.puntuacion_global == 10.0
 
     @pytest.mark.asyncio
     async def test_score_partial(self, mock_sympy_tool, mock_exercise_repo):
@@ -412,7 +412,7 @@ class TestCorrectNodeScoring:
         result = await node(state)
 
         # 1 correcto, 1 incorrecto = 50%
-        assert result.puntuacion_global == 50.0
+        assert result.puntuacion_global == 5.0
 
 
 class TestCorrectNodeLogging:
@@ -483,7 +483,7 @@ class TestCorrectNodeLogging:
 
         assert len(calls) == 1
         assert "completada" in calls[0][1]
-        assert calls[0][2]["puntuacion"] == 100.0
+        assert calls[0][2]["puntuacion"] == 10.0
         assert calls[0][2]["pasos_correctos"] == 1
         assert calls[0][2]["total_pasos"] == 1
 

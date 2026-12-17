@@ -23,8 +23,8 @@ class IngestNode(BaseNode):
 
     def __init__(
         self,
-        ocr_pipeline: OCRPipeline | None = None,
-        exercise_repo: EjercicioRepository | None = None,
+        ocr_pipeline: OCRPipeline,
+        exercise_repo: EjercicioRepository,
     ):
         super().__init__()
         self._ocr_pipeline = ocr_pipeline
@@ -36,57 +36,37 @@ class IngestNode(BaseNode):
 
         try:
             # 1. Recuperar ejercicio para contexto
-            if self._exercise_repo:
-                ejercicio_result = await self._exercise_repo.get_ejercicio_with_conceptos(
-                    state.ejercicio_id
+            ejercicio_result = await self._exercise_repo.get_ejercicio_with_conceptos(
+                state.ejercicio_id
+            )
+            if isinstance(ejercicio_result, Failure):
+                error_msg = (
+                    f"Ejercicio {state.ejercicio_id} no encontrado: {ejercicio_result.failure()}"
                 )
-                if isinstance(ejercicio_result, Failure):
-                    error_msg = (
-                        f"Ejercicio {state.ejercicio_id} no encontrado: "
-                        f"{ejercicio_result.failure()}"
-                    )
-                    self._emit_error(state, error_msg)
-                    return state.model_copy(update={"error": error_msg, "current_node": "ingest"})
-                ejercicio = ejercicio_result.unwrap().ejercicio
-                conceptos = [t.concepto.codigo for t in ejercicio_result.unwrap().tests]
-            else:
-                ejercicio = None
-                conceptos = []
-
-            # 2. Ejecutar pipeline OCR híbrido
-            self._emit_progress(state, "Ejecutando OCR local...", {"strategy": "local"})
-
-            ocr_result: OCRResult
-            if self._ocr_pipeline:
-                pipeline_result = await self._ocr_pipeline.process(
-                    images=state.imagenes,
-                    context={
-                        "tipo": ejercicio.tipo.value if ejercicio else "desconocido",
-                        "conceptos": conceptos,
-                    },
-                )
-                # El pipeline devuelve el value object de dominio; el estado del agente
-                # guarda su propio modelo ``OCRResult``.
-                ocr_result = OCRResult.model_validate(pipeline_result.model_dump())
-            else:
-                # Fallback mock para testing
-                ocr_result = OCRResult(
-                    latex_raw=r"x^2 + 2x + 1",
-                    pasos_structurados=[
-                        PasoMatematico(numero=1, latex=LatexString(r"x^2 + 2x + 1"))
-                    ],
-                    strategy_used="mock",
-                    confidence=1.0,
-                    fallback_used=False,
-                    imagenes_paths=[],
-                )
-
-            # 3. Validar LaTeX parseable (RV-04)
-            validation = validate_latex_parseable(ocr_result.latex_raw)
-            if isinstance(validation, Failure):
-                error_msg = f"LaTeX no parseable por SymPy: {validation.failure()}"
                 self._emit_error(state, error_msg)
                 return state.model_copy(update={"error": error_msg, "current_node": "ingest"})
+            ejercicio = ejercicio_result.unwrap().ejercicio
+            conceptos = [t.concepto.codigo for t in ejercicio_result.unwrap().tests]
+
+            # 2. Ejecutar pipeline OCR híbrido
+            self._emit_progress(state, "Ejecutando OCR...", {"strategy": "hybrid"})
+            pipeline_result = await self._ocr_pipeline.process(
+                images=state.imagenes,
+                context={"tipo": ejercicio.tipo.value, "conceptos": conceptos},
+            )
+            # El pipeline devuelve el value object de dominio; el estado del agente
+            # guarda su propio modelo ``OCRResult``.
+            ocr_result = OCRResult.model_validate(pipeline_result.model_dump())
+
+            # 3. Validar LaTeX parseable (RV-04), paso a paso: el texto completo tiene
+            #    una línea por paso y no es una única expresión.
+            lineas = [ln.strip() for ln in ocr_result.latex_raw.splitlines() if ln.strip()]
+            for linea in lineas or [ocr_result.latex_raw]:
+                validation = validate_latex_parseable(linea)
+                if isinstance(validation, Failure):
+                    error_msg = f"LaTeX no parseable por SymPy: {validation.failure()}"
+                    self._emit_error(state, error_msg)
+                    return state.model_copy(update={"error": error_msg, "current_node": "ingest"})
 
             # 4. Estructurar en pasos si no vino del pipeline
             if not ocr_result.pasos_structurados:

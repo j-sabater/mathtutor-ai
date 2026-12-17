@@ -26,6 +26,7 @@ from mathtutor.agent.tools.protocols import (
     ParseLatexResponse,
     SymPyToolProtocol,
 )
+from mathtutor.domain.entities import BloqueConcepto, Concepto
 from mathtutor.graph.repositories import GraphRepository
 from mathtutor.llm.protocol import LLMProtocol, LLMResponse
 
@@ -68,6 +69,18 @@ def mock_graph_repo():
     }
 
     mock.get_student_profile = AsyncMock(return_value=Success(profile_obj))
+    mock.get_concepto_by_codigo = AsyncMock(
+        return_value=Success(
+            Concepto(
+                codigo="DER-03",
+                nombre="Regla de la cadena",
+                bloque=BloqueConcepto.DERIVADAS,
+                nivel=2,
+                descripcion="Derivada de función compuesta",
+                latex_definicion=r"(f \circ g)'",
+            )
+        )
+    )
     return mock
 
 
@@ -339,6 +352,18 @@ class TestGenerateRecommendationNode:
             "intentos_recientes": [],
         }
         mock_graph_repo.get_student_profile = AsyncMock(return_value=Success(profile_obj))
+        mock_graph_repo.get_concepto_by_codigo = AsyncMock(
+            return_value=Success(
+                Concepto(
+                    codigo="LIM-01",
+                    nombre="Límite en un punto",
+                    bloque=BloqueConcepto.LIMITES,
+                    nivel=1,
+                    descripcion="Definición formal de límite",
+                    latex_definicion=r"\lim_{x \to a} f(x)",
+                )
+            )
+        )
         mock_graph_repo.create_exercise = AsyncMock(
             return_value=Failure(Exception("Persist error"))
         )
@@ -524,3 +549,49 @@ class TestGenerateRecommendationNodeLogging:
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+class TestGenerateRecommendationWithoutLLM:
+    """Sin proveedor LLM se recomienda del banco de ejercicios (sin inventar nada)."""
+
+    @pytest.mark.asyncio
+    async def test_uses_exercise_chosen_by_update_graph(
+        self, state_with_graph_update, mock_graph_repo, mock_sympy_tool
+    ):
+        state = state_with_graph_update.model_copy(
+            update={
+                "graph_update": state_with_graph_update.graph_update.model_copy(
+                    update={"recomendaciones_creadas": ["EJ-DER-003", "EJ-DER-004"]}
+                )
+            }
+        )
+        node = GenerateRecommendationNode(
+            graph_repo=mock_graph_repo, sympy_tool=mock_sympy_tool, llm=None
+        )
+
+        result = await node(state)
+
+        assert result.error is None
+        assert result.current_node == "done"
+        assert result.ejercicio_recomendado_id == "EJ-DER-003"
+        mock_graph_repo.create_exercise.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_no_recommendation_when_bank_is_empty(
+        self, state_with_graph_update, mock_graph_repo, mock_sympy_tool
+    ):
+        state = state_with_graph_update.model_copy(
+            update={
+                "graph_update": state_with_graph_update.graph_update.model_copy(
+                    update={"recomendaciones_creadas": []}
+                )
+            }
+        )
+        node = GenerateRecommendationNode(
+            graph_repo=mock_graph_repo, sympy_tool=mock_sympy_tool, llm=None
+        )
+
+        result = await node(state)
+
+        assert result.error is None
+        assert result.ejercicio_recomendado_id is None

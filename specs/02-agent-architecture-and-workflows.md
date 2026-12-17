@@ -666,6 +666,49 @@ make seed  # Ejecuta: LoadConcepts → CreatePrerequisites → CreateSeedExercis
 
 ---
 
+### 4.4 Integración API ↔ Workflow (implementado 2026-12-17)
+
+> Concreta §2.2, §3.2 y §7 para la versión funcional. Donde el pseudocódigo anterior
+> difiere, manda esta sección.
+
+**Ciclo de vida (sin estado global, AGENTS.md P4).** El `lifespan` de FastAPI abre
+`open_agent_runtime()` (`agent/workflows/main_graph.py`): conexión `aiosqlite` +
+`AsyncSqliteSaver` con serializador de allowlist explícita (`make_checkpoint_serde()`,
+necesario para rehidratar los modelos Pydantic del estado), grafo compilado y
+`Neo4jRepositories.from_driver(...)`. Se guarda en `app.state.agent_runtime` y se
+inyecta con `Depends(get_agent_runtime)`. Cada query del repositorio va en su propia
+transacción del driver; la atomicidad de `UpdateGraphNode` la da la Saga (§3.5).
+
+**Aristas.** Tras cada nodo hay una arista condicional: si el nodo dejó `error` en el
+estado, el flujo va a `END` (no se corrige sin OCR válido ni se persiste una corrección
+fallida). `interrupt_before=["review_ocr"]` se mantiene.
+
+**Identificadores.** `trace_id` (uuid4) = `thread_id` de LangGraph = `intento_id`.
+`UpdateGraphNode` persiste el `Intento` con ese id, de modo que la API consulta estado y
+resultado desde el checkpointer sin tablas auxiliares.
+
+| Endpoint | Efecto |
+|----------|--------|
+| `POST /api/ingest` | Descarga imágenes, ejecuta `ingest` y pausa antes de `review_ocr`. `201 IngestResponse` (`intento_id == trace_id`); `422` si `ingest` falla (ejercicio inexistente, OCR, RV-04). |
+| `POST /api/intentos/{trace_id}/review` | `approve` o `correct`. El LaTeX corregido se valida **línea a línea** (RV-04) *antes* de reanudar: si no parsea → `correction_invalid` y el workflow sigue en pausa. Si es válido, `Command(resume=...)` y la corrección completa se ejecuta en la propia petición. `404` si no existe, `409` si no está esperando revisión. |
+| `GET /api/workflows/{trace_id}/status` | `interrupted` \| `completed` \| `failed`, `current_node`, `error`. |
+| `GET /api/intentos/{intento_id}/correction` | `CorrectionResult` desde el estado final. `409` si está pendiente de revisión o falló. `mastery_actualizado` lee las aristas `:MASTERY_LEVEL` actuales; `duracion_ms` va de la ingesta al último checkpoint (incluye la espera de revisión humana). |
+
+El endpoint genérico `POST /api/workflows/{trace_id}/resume` (payload libre) se elimina:
+la única pausa del flujo es la revisión OCR y ya tiene su endpoint tipado.
+
+**Puntuación.** `CorrectNode` puntúa en escala **0–10** (Spec 01 `Intento.puntuacion`,
+Spec 03 `CorrectionResult.puntuacion`).
+
+**Sin LLM.** `llm` es opcional en el runtime (sin clave/proveedor → `None`). En ese caso
+`GenerateRecommendationNode` no genera: recomienda el ejercicio existente que eligió
+`UpdateGraphNode` (`graph_update.recomendaciones_creadas[0]`) o ninguno. Los nodos ya
+no tienen caminos simulados: sus dependencias son obligatorias.
+
+**Streaming.** `WS /api/ws/agent/{trace_id}` (§7.3) sigue pendiente.
+
+---
+
 ## 5. Manejo de Errores, Retries y Compensaciones
 
 ### 5.1 Estrategia de Retry (Por Nodo)

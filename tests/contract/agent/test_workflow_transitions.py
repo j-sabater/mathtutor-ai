@@ -167,10 +167,7 @@ class TestWorkflowTransitions:
 
         from mathtutor.domain.entities import BloqueConcepto, Concepto, Ejercicio, TipoEjercicio
         from mathtutor.graph.repositories import (
-            EjercicioRepository,
             EjercicioWithConceptos,
-            GraphRepository,
-            PatronErrorRepository,
             TestRelationDTO,
         )
 
@@ -213,7 +210,10 @@ class TestWorkflowTransitions:
             tests=[test_relation],
         )
 
-        exercise_repo = MagicMock(spec=EjercicioRepository)
+        # build_main_graph recibe un único objeto con todos los repositorios
+        # (como Neo4jRepositories); los tres nombres apuntan al mismo mock.
+        repos = MagicMock()
+        exercise_repo = graph_repo = error_repo = repos
         exercise_repo.get_ejercicio_with_conceptos = AsyncMock(
             return_value=Success(ejercicio_with_conceptos)
         )
@@ -229,7 +229,6 @@ class TestWorkflowTransitions:
             prerequisitos_faltantes={},
         )
 
-        graph_repo = MagicMock(spec=GraphRepository)
         graph_repo.create_exercise = AsyncMock(return_value=Success("ejercicio-gen-123"))
         graph_repo.create_intento = AsyncMock(return_value=Success("intento-123"))
         graph_repo.link_intento_error = AsyncMock(return_value=Success(None))
@@ -240,10 +239,10 @@ class TestWorkflowTransitions:
         )
         graph_repo.generate_recommendations = AsyncMock(return_value=Success([]))
         graph_repo.get_student_profile = AsyncMock(return_value=Success(student_profile))
+        graph_repo.get_concepto_by_codigo = AsyncMock(return_value=Success(concepto))
         graph_repo.delete_intento = AsyncMock(return_value=Success(None))
         graph_repo.unlink_recommendation = AsyncMock(return_value=Success(None))
 
-        error_repo = MagicMock(spec=PatronErrorRepository)
         error_repo.get_patron_by_codigo = AsyncMock(return_value=Failure(Exception("Not found")))
         error_repo.create_patron = AsyncMock(return_value=Success(None))
         error_repo.unlink_intento_error = AsyncMock(return_value=Success(None))
@@ -410,35 +409,18 @@ class TestWorkflowTransitions:
     ) -> StateGraph:
         """Build test graph with mocked dependencies."""
         from langgraph.checkpoint.memory import MemorySaver
-        from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 
-        from mathtutor.agent.workflows.main_graph import build_main_graph
+        from mathtutor.agent.workflows.main_graph import build_main_graph, make_checkpoint_serde
 
         exercise_repo, graph_repo, error_repo = mock_repos
 
         workflow = build_main_graph(
-            exercise_repo=exercise_repo,
-            graph_repo=graph_repo,
-            error_repo=error_repo,
+            repos=exercise_repo,
             llm=mock_llm,
             sympy_tool=mock_sympy_tool,
             ocr_pipeline=mock_ocr_pipeline,
         )
-        # Use MemorySaver with custom serde for interrupt/resume tests
-        # Register custom types for msgpack serialization
-        # Start with empty allowlist, then add our types
-        serde = JsonPlusSerializer(allowed_msgpack_modules=()).with_msgpack_allowlist(
-            [
-                ("mathtutor.agent.state", "StreamChunk"),
-                ("mathtutor.agent.state", "OCRResult"),
-                ("mathtutor.agent.state", "AgentState"),
-                ("mathtutor.domain.value_objects", "StepValidation"),
-                ("mathtutor.domain.value_objects", "ErrorClassification"),
-                ("mathtutor.domain.value_objects", "GraphUpdateResult"),
-                ("mathtutor.domain.value_objects", "PasoMatematico"),
-                ("mathtutor.domain.value_objects", "LatexString"),
-            ]
-        )
+        serde = make_checkpoint_serde()
         compiled = workflow.compile(
             checkpointer=MemorySaver(serde=serde), interrupt_before=["review_ocr"]
         )

@@ -9,7 +9,10 @@ from returns.result import Success
 
 from mathtutor.agent.nodes.base import BaseNode
 from mathtutor.agent.state import AgentState, ErrorClassification
-from mathtutor.agent.tools.error_classifier import DefaultErrorClassifierEngine
+from mathtutor.agent.tools.error_classifier import (
+    DefaultErrorClassifierEngine,
+    ErrorClassifierEngine,
+)
 from mathtutor.domain.value_objects import SymPyExpr
 
 if TYPE_CHECKING:
@@ -23,11 +26,11 @@ class ClassifyErrorsNode(BaseNode):
 
     def __init__(
         self,
-        error_classifier: DefaultErrorClassifierEngine | None = None,
+        error_classifier: ErrorClassifierEngine | None = None,
         exercise_repo: EjercicioRepository | None = None,
     ):
         super().__init__()
-        self._classifier = error_classifier or DefaultErrorClassifierEngine()
+        self._classifier: ErrorClassifierEngine = error_classifier or DefaultErrorClassifierEngine()
         self._exercise_repo = exercise_repo
 
     async def __call__(self, state: AgentState) -> AgentState:

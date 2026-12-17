@@ -23,8 +23,8 @@ class CorrectNode(BaseNode):
 
     def __init__(
         self,
-        sympy_tool: SymPyToolProtocol | None = None,
-        exercise_repo: EjercicioRepository | None = None,
+        sympy_tool: SymPyToolProtocol,
+        exercise_repo: EjercicioRepository,
     ):
         super().__init__()
         self._sympy = sympy_tool
@@ -43,23 +43,17 @@ class CorrectNode(BaseNode):
 
         try:
             # Obtener ejercicio y solución canónica
-            if self._exercise_repo:
-                ejercicio_result = await self._exercise_repo.get_ejercicio_with_conceptos(
-                    state.ejercicio_id
+            ejercicio_result = await self._exercise_repo.get_ejercicio_with_conceptos(
+                state.ejercicio_id
+            )
+            if isinstance(ejercicio_result, Failure):
+                error_msg = (
+                    f"Ejercicio {state.ejercicio_id} no encontrado: {ejercicio_result.failure()}"
                 )
-                if isinstance(ejercicio_result, Failure):
-                    error_msg = (
-                        f"Ejercicio {state.ejercicio_id} no encontrado: "
-                        f"{ejercicio_result.failure()}"
-                    )
-                    self._emit_error(state, error_msg)
-                    return state.model_copy(update={"error": error_msg, "current_node": "correct"})
-                ejercicio = ejercicio_result.unwrap().ejercicio
-                tests = ejercicio_result.unwrap().tests
-            else:
-                # Mock para testing
-                ejercicio = None
-                tests = []
+                self._emit_error(state, error_msg)
+                return state.model_copy(update={"error": error_msg, "current_node": "correct"})
+            ejercicio = ejercicio_result.unwrap().ejercicio
+            tests = ejercicio_result.unwrap().tests
 
             # LaTeX base (corregido por humano o original)
             latex_base = state.ocr_corrected_latex or state.ocr_result.latex_raw
@@ -116,60 +110,26 @@ class CorrectNode(BaseNode):
         """Valida un paso individual usando SymPy."""
 
         # 1. Parsear LaTeX del paso
-        if self._sympy:
-            parse_req = ParseLatexRequest(latex=paso.latex, variables={})
-            parse_result = await self._sympy.parse_latex(parse_req)
+        parse_req = ParseLatexRequest(latex=paso.latex, variables={})
+        parse_result = await self._sympy.parse_latex(parse_req)
 
-            if isinstance(parse_result, Failure):
-                return StepValidation(
-                    paso_numero=paso.numero,
-                    latex_original=paso.latex,
-                    latex_normalizado=paso.latex,
-                    expresion_sympy="PARSE_ERROR",
-                    es_correcto=False,
-                    tipo_error="ERR-PARSE-LATEX",
-                    mensaje_feedback="No se pudo interpretar la expresión matemática",
-                    sugerencia_correccion="Revisa la sintaxis LaTeX",
-                )
-
-            expr_serialized = parse_result.unwrap().expr_serialized
-            expr = sp.sympify(expr_serialized)
-        else:
-            # Fallback directo con latex2sympy2
-            try:
-                import latex2sympy2 as l2s
-
-                expr = l2s.latex2sympy(paso.latex)
-                expr_serialized = sp.srepr(expr)
-            except Exception as e:
-                return StepValidation(
-                    paso_numero=paso.numero,
-                    latex_original=paso.latex,
-                    latex_normalizado=paso.latex,
-                    expresion_sympy="PARSE_ERROR",
-                    es_correcto=False,
-                    tipo_error="ERR-PARSE-LATEX",
-                    mensaje_feedback=f"Error parseando LaTeX: {e}",
-                    sugerencia_correccion="Revisa la sintaxis LaTeX",
-                )
-
-        # 2. Validar según tipo de ejercicio
-        if ejercicio:
-            validation = await self._validate_by_type(expr, expr_serialized, paso, ejercicio, tests)
-        else:
-            # Sin ejercicio de referencia: validar sintaxis básica
-            validation = StepValidation(
+        if isinstance(parse_result, Failure):
+            return StepValidation(
                 paso_numero=paso.numero,
                 latex_original=paso.latex,
                 latex_normalizado=paso.latex,
-                expresion_sympy=expr_serialized,
-                es_correcto=True,
-                tipo_error=None,
-                mensaje_feedback="Paso válido sintácticamente",
-                sugerencia_correccion=None,
+                expresion_sympy="PARSE_ERROR",
+                es_correcto=False,
+                tipo_error="ERR-PARSE-LATEX",
+                mensaje_feedback="No se pudo interpretar la expresión matemática",
+                sugerencia_correccion="Revisa la sintaxis LaTeX",
             )
 
-        return validation
+        expr_serialized = parse_result.unwrap().expr_serialized
+        expr = sp.sympify(expr_serialized)
+
+        # 2. Validar según tipo de ejercicio
+        return await self._validate_by_type(expr, expr_serialized, paso, ejercicio, tests)
 
     async def _validate_by_type(
         self, expr: SymPyExpr, expr_serialized: str, paso: Any, ejercicio: Any, tests: list[Any]
@@ -376,5 +336,5 @@ class CorrectNode(BaseNode):
         peso_por_paso = 1.0 / len(validaciones)
         score = sum(peso_por_paso for v in validaciones if v.es_correcto)
 
-        # Escalar a 0-100
-        return round(score * 100, 1)
+        # Escala 0-10 (Spec 01 §3: Intento.puntuacion, Spec 03 §2.1.3: CorrectionResult)
+        return round(score * 10, 2)
