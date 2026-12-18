@@ -2,7 +2,101 @@
 
 > **Single Source of Truth** para la orquestación del sistema agéntico.
 > Gobierna: StateGraph LangGraph, nodos, transiciones, compensaciones, human-in-the-loop, prompt management.
-> **Versión**: 1.0.0 — Baseline MVP (Matemáticas II: Cálculo)
+> **Versión**: 2.0.0 — Agente conversacional del copiloto (ver `specs/05-desktop-app-and-chat-ui.md`).
+> La **Parte A** (nueva) gobierna el producto v2. La **Parte B** (§1–§10 originales) describe el
+> pipeline foto → OCR → corrección: **[Congelado v1]**, se conserva y se sigue testeando.
+
+---
+
+# Parte A — Agente conversacional (v2)
+
+## A1. Principios
+| Principio | Regla |
+|---|---|
+| **Una conversación = un hilo** | `Conversacion.id` es el `thread_id` del checkpointer (`AsyncSqliteSaver`). Los mensajes viven en el checkpoint. |
+| **LLM decide, herramientas actúan** | El LLM elige herramientas; toda lectura/escritura del grafo, todo cálculo y toda compilación son herramientas deterministas y testeadas (P1, P2). |
+| **Memoria solo por aprobación** | Ninguna herramienta escribe dominio/observaciones directamente: crean `Propuesta`s (RN-05, RN-09 de spec 01). |
+| **Generación verificada** | Los documentos se producen en un subflujo determinista (A5) con SymPy como oráculo. |
+| **Streaming** | Cada paso emite eventos tipados (spec 05 §14.2). |
+
+## A2. Grafo LangGraph `ConversationGraph`
+```mermaid
+flowchart TD
+    S[Mensaje del tutor] --> B[build_context: briefing base + propuestas pendientes de esta conversación]
+    B --> R[reason: LLM con herramientas]
+    R -- llamada a herramienta --> T[tools: ejecuta y devuelve resultado]
+    T --> R
+    R -- respuesta final --> E[END: turno terminado]
+```
+- `reason` usa `ToolCallingLLM` (spec 03) con el prompt `conversation/system.j2` (P7), en español.
+- Límite por turno: 8 llamadas a herramientas; al superarlo, el agente responde con lo que tiene.
+- Las herramientas de generación (A5) e importación (A6) son **subgrafos** invocados como herramienta;
+  devuelven un resumen y la referencia al `Documento`/`Importacion` creado.
+- Aprobar/descartar/revertir propuestas **no pasa por el LLM**: son endpoints que llaman al servicio de
+  dominio (spec 05 §14.1); después se emite `memory.updated`.
+
+### A2.1 Estado
+```python
+class ConversationState(TypedDict):
+    conversacion_id: str
+    messages: Annotated[list[AnyMessage], add_messages]   # historial
+    briefing: str | None                                  # construido en build_context
+    propuestas_pendientes: list[str]                      # ids de esta conversación
+    tool_calls_turno: int
+```
+
+## A3. Herramientas del agente
+| Herramienta | Tipo | Efecto |
+|---|---|---|
+| `estado_alumna()` | lectura | Resumen: dominio por concepto, bloque actual, pendientes, últimas observaciones. |
+| `vecindario_concepto(codigo)` | lectura | Query spec 01 §4.7. |
+| `historial_observaciones(codigo?, desde?)` | lectura | Observaciones aprobadas. |
+| `buscar_concepto(texto)` | lectura | Resuelve "regla de la cadena" → `DER-03` (coincidencia por nombre/sinónimos). |
+| `buscar_referencias(codigo, n)` | lectura | Ejercicios `evau_madrid`/`material_propio` del concepto (UC-15). |
+| `proponer_observacion(...)` | acción | Crea `Propuesta` tipo `observacion` (dirección, intensidad, conceptos, patrones, estimación inicial si falta dominio). |
+| `proponer_estado_curricular(...)` | acción | Crea `Propuesta` tipo `estado_curricular`. |
+| `generar_documento(encargo)` | acción | Ejecuta A5. |
+| `importar_referencia(ruta, metadatos)` | acción | Ejecuta A6 (normalmente iniciado desde la UI). |
+Contratos Pydantic de cada herramienta: spec 03 §8.
+
+## A4. Briefing
+Plantilla `briefing/v1.j2` renderizada desde las lecturas A3 (spec 05 §11): ≤ 1 500 tokens, solo
+memoria aprobada; las pendientes de la conversación se añaden en un bloque separado marcado
+"pendiente de aprobación". Para el experimento (spec 04) existe la variante `briefing/flat_log.j2`
+(observaciones en orden cronológico, mismo presupuesto), seleccionable por configuración.
+
+## A5. Subflujo `DocumentGeneration`
+```
+plan (LLM: estructura JSON del documento, usando briefing + 1–3 referencias)
+ → por ejercicio: verify (SymPy: enunciado bien planteado, solución, pasos)
+                  → anticopy (spec 03 §9) → fallo: regenerar ese ejercicio (máx. 3) / descartar
+ → render (plantilla LaTeX) → compile (Tectonic; fallo: reintento con el log, máx. 2)
+ → store (archivos en la carpeta de documentos + nodo Documento + relaciones)
+```
+- La frontera de verificación es la de spec 05 §9.5 (prosa marcada como no verificada; problemas con
+  enunciado solo si se formulan como ecuaciones).
+- Compensación: si `store` falla tras escribir archivos, se borran los archivos escritos (saga local).
+
+## A6. Subflujo `ReferenceImport`
+`extract` (texto directo o OCR; fórmulas re-transcritas a LaTeX por LLM con visión u OCR matemático)
+→ `split` (preguntas/apartados, separar solución oficial) → `tag` (área, conceptos, puntuación;
+`fuera_de_alcance_v1` si no es Análisis) → `review` (**interrupt**: el tutor aprueba/edita en la UI)
+→ `store`. Soporta los formatos EvAU 2017–2024 y PAU 2025+ (spec 05 §12.1).
+
+## A7. Errores
+- LLM caído o sin configurar → `turn.failed` con mensaje legible; el historial no se pierde.
+- Herramienta con `Failure` → el resultado de la herramienta lo describe y el LLM lo explica al tutor.
+- Ningún error deja el grafo a medias: las escrituras de dominio son transaccionales (spec 01 §4.8).
+
+## A8. Checklist v2
+- [ ] `ConversationGraph` + checkpointer por conversación.
+- [ ] Herramientas A3 con contratos (spec 03 §8) y tests unitarios con repositorios falsos.
+- [ ] Briefing (dos variantes) con tests de tamaño y de "solo memoria aprobada".
+- [ ] Subflujos A5 y A6 con tests de contrato; integración con Neo4j y Tectonic.
+
+---
+
+# Parte B — Pipeline de corrección de intentos **[Congelado v1]**
 
 ---
 
