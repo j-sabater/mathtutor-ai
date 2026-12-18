@@ -532,6 +532,10 @@ elimina los patrones creados si ninguna `Observacion` ni `Documento` los referen
 reversión se rechaza con `CONFLICT`.
 
 `nivel_nuevo` se calcula en el dominio (RV-07) antes de llamar al repositorio, nunca en Cypher.
+Al aprobar, el repositorio bloquea también el `User` (`bloquear_alumna`) y lee el nivel real de cada
+concepto: si difiere del `nivel_anterior` con el que se creó la propuesta (otra aprobación lo cambió),
+el dominio (`nivel_a_aplicar`) reaplica el paso RV-07 sobre el nivel real; los niveles editados por el
+tutor se aplican tal cual. El `CambioDominio`, la propuesta aprobada y el evento llevan los niveles reales.
 Como `UNWIND` de una lista vacía elimina las filas, el repositorio divide la operación en sentencias
 dentro de la misma transacción (crear observación y marcar `aprobada` → aplicar cambios → enlazar
 patrones), para que una propuesta sin cambios de dominio (p. ej. `estado_curricular`) también se apruebe.

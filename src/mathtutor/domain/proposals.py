@@ -11,6 +11,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from returns.result import Failure, Result, Success
 
 from mathtutor.domain.memory import (
+    CambioAAplicar,
+    CambioAplicado,
     CambioPropuesto,
     ConceptoCoincidencia,
     ContextoReversion,
@@ -148,6 +150,35 @@ def apply_edits(p: Propuesta, e: EdicionPropuesta) -> Result[Propuesta, Proposal
     if e.patrones is not None:
         update["patrones"] = list(e.patrones)
     return Success(p.model_copy(update=update))
+
+
+def nivel_a_aplicar(cambio: CambioAAplicar, nivel_actual: float | None) -> float:
+    """Nivel a fijar al aprobar, a partir del nivel real en ese momento (spec 01 §4.8).
+
+    Si el nivel real coincide con el previsto al crear la propuesta (o no hay nivel), se aplica
+    ``nivel_nuevo``. Si otra aprobación lo movió entretanto, se reaplica el paso RV-07 sobre el
+    nivel real para no perder aquella actualización. Sin paso (nivel editado) no se recalcula.
+    """
+    if cambio.direccion is None or nivel_actual is None or nivel_actual == cambio.nivel_previsto:
+        return cambio.nivel_nuevo
+    return apply_mastery_step(nivel_actual, cambio.direccion, cambio.intensidad)
+
+
+def con_niveles_aplicados(p: Propuesta, aplicados: Sequence[CambioAplicado]) -> Propuesta:
+    """Copia de ``p`` cuyos cambios reflejan los niveles realmente aplicados."""
+    reales = {a.concepto_codigo: a for a in aplicados}
+    cambios = [
+        c.model_copy(
+            update={
+                "nivel_anterior": reales[c.concepto_codigo].nivel_anterior,
+                "nivel_propuesto": reales[c.concepto_codigo].nivel_nuevo,
+            }
+        )
+        if c.concepto_codigo in reales
+        else c
+        for c in p.cambios
+    ]
+    return p.model_copy(update={"cambios": cambios})
 
 
 def compute_reversion(ctx: ContextoReversion) -> float | None:

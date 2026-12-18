@@ -215,26 +215,36 @@ class ProposalService:
         if isinstance(cargada, Failure):
             return cargada
         p = cargada.unwrap()
+        editados: set[str] = set()
         if edicion is not None:
             editada = apply_edits(p, edicion)
             if isinstance(editada, Failure):
                 return Failure(_proposal_error(editada.failure()))
             p = editada.unwrap()
-        cambios = [
-            CambioAAplicar(
-                cambio_id=_new_id(),
-                concepto_codigo=c.concepto_codigo,
-                nivel_nuevo=c.nivel_propuesto,
+            editados = {n.concepto_codigo for n in edicion.niveles}
+        # Los niveles no editados llevan su paso RV-07: el repositorio lo reaplica sobre el
+        # nivel real si otra aprobación lo cambió desde que se creó la propuesta (§4.8).
+        recalculable = p.tipo == TipoPropuesta.OBSERVACION
+        cambios: list[CambioAAplicar] = []
+        for c in p.cambios:
+            paso = recalculable and c.concepto_codigo not in editados
+            cambios.append(
+                CambioAAplicar(
+                    cambio_id=_new_id(),
+                    concepto_codigo=c.concepto_codigo,
+                    nivel_nuevo=c.nivel_propuesto,
+                    nivel_previsto=c.nivel_anterior,
+                    direccion=p.direccion if paso else None,
+                    intensidad=p.intensidad if paso else None,
+                )
             )
-            for c in p.cambios
-        ]
         observacion_id = None if p.tipo == TipoPropuesta.PATRON else _new_id()
         res = await self._repo.approve_propuesta(
             p, self._alumna_id, observacion_id, cambios, self._clock.now()
         )
         if isinstance(res, Failure):
             return Failure(_graph_error(res.failure()))
-        anteriores = {c.concepto_codigo: c.nivel_anterior for c in p.cambios}
+        aplicados = res.unwrap()
         return Success(
             PropuestaAprobada(
                 trace_id=p.id,
@@ -246,10 +256,10 @@ class ProposalService:
                         {
                             "cambio_id": c.cambio_id,
                             "concepto_codigo": c.concepto_codigo,
-                            "nivel_anterior": anteriores[c.concepto_codigo],
+                            "nivel_anterior": c.nivel_anterior,
                             "nivel_nuevo": c.nivel_nuevo,
                         }
-                        for c in cambios
+                        for c in aplicados
                     ],
                     "editada": p.editada,
                 },

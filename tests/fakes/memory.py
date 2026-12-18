@@ -10,6 +10,7 @@ from returns.result import Failure, Result, Success
 
 from mathtutor.domain.memory import (
     CambioAAplicar,
+    CambioAplicado,
     ConceptoCoincidencia,
     ContextoReversion,
     Conversacion,
@@ -25,7 +26,12 @@ from mathtutor.domain.memory import (
     TipoPropuesta,
     VecindarioConcepto,
 )
-from mathtutor.domain.proposals import compute_reversion, rank_conceptos
+from mathtutor.domain.proposals import (
+    compute_reversion,
+    con_niveles_aplicados,
+    nivel_a_aplicar,
+    rank_conceptos,
+)
 from mathtutor.graph.repositories import GraphError
 
 
@@ -193,7 +199,7 @@ class InMemoryMemoryRepository:
         observacion_id: str | None,
         cambios: list[CambioAAplicar],
         ahora: datetime,
-    ) -> Result[None, GraphError]:
+    ) -> Result[list[CambioAplicado], GraphError]:
         op = "approve_propuesta"
         es_patron = p.tipo == TipoPropuesta.PATRON
         if not es_patron and observacion_id is None:
@@ -213,9 +219,20 @@ class InMemoryMemoryRepository:
                 return Failure(_err("NOT_FOUND", "Patrón no existe", op, codigos=faltan))
         for n in p.patrones_nuevos:
             self.add_patron(n.codigo, n.concepto_codigo, n.severidad)
+        aplicados: list[CambioAplicado] = []
         if not es_patron and observacion_id is not None:
             for c in cambios:
-                self._registrar(p.id, c.concepto_codigo, c.nivel_nuevo, "propuesta")
+                anterior = self.niveles.get(c.concepto_codigo)
+                nuevo = nivel_a_aplicar(c, anterior)
+                self._registrar(p.id, c.concepto_codigo, nuevo, "propuesta")
+                aplicados.append(
+                    CambioAplicado(
+                        cambio_id=c.cambio_id,
+                        concepto_codigo=c.concepto_codigo,
+                        nivel_anterior=anterior,
+                        nivel_nuevo=nuevo,
+                    )
+                )
             self.observaciones[observacion_id] = _Observacion(
                 p.id,
                 ObservacionResumen(
@@ -230,10 +247,10 @@ class InMemoryMemoryRepository:
             )
             if p.bloque_actual is not None:
                 self.bloque_actual = p.bloque_actual
-        self.propuestas[p.id] = p.model_copy(
+        self.propuestas[p.id] = con_niveles_aplicados(p, aplicados).model_copy(
             update={"estado": EstadoPropuesta.APROBADA, "resuelta_at": ahora}
         )
-        return Success(None)
+        return Success(aplicados)
 
     async def discard_propuesta(self, id: str, ahora: datetime) -> Result[None, GraphError]:
         op = "discard_propuesta"

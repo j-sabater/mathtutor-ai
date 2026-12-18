@@ -21,6 +21,7 @@ from returns.result import Failure, Result, Success
 
 from mathtutor.domain.memory import (
     CambioAAplicar,
+    CambioAplicado,
     ConceptoCoincidencia,
     ContextoReversion,
     Conversacion,
@@ -33,7 +34,12 @@ from mathtutor.domain.memory import (
     TipoPropuesta,
     VecindarioConcepto,
 )
-from mathtutor.domain.proposals import compute_reversion, rank_conceptos
+from mathtutor.domain.proposals import (
+    compute_reversion,
+    con_niveles_aplicados,
+    nivel_a_aplicar,
+    rank_conceptos,
+)
 from mathtutor.graph.mappers import (
     map_record_to_conversacion,
     map_record_to_estado_alumna,
@@ -288,29 +294,38 @@ class Neo4jMemoryRepository:
         observacion_id: str | None,
         cambios: list[CambioAAplicar],
         ahora: datetime,
-    ) -> Result[None, GraphError]:
+    ) -> Result[list[CambioAplicado], GraphError]:
         """Aprueba ``p`` aplicando ``cambios`` en una transacción (spec 01 §4.8).
 
-        Orden: bloqueo → comprobar pendiente (CONFLICT) → patrones nuevos → Observacion →
-        cambios → enlaces de patrones → marcar aprobada. ``ahora`` se reserva: los instantes
-        los fija la BD con ``datetime()``.
+        Orden: bloqueo de la propuesta → comprobar pendiente (CONFLICT) → bloqueo de la alumna
+        → leer niveles reales → patrones nuevos → Observacion → cambios (nivel según
+        ``nivel_a_aplicar`` sobre el nivel real) → enlaces de patrones → marcar aprobada con los
+        niveles aplicados. ``ahora`` se reserva: los instantes los fija la BD con ``datetime()``.
         """
         op = "approve_propuesta"
         es_patron = p.tipo == TipoPropuesta.PATRON
         if not es_patron and observacion_id is None:
             return Failure(_err("INVALID", "Falta observacion_id", op))
 
+        aplicados: list[CambioAplicado] = []
+
         async def _work(run: CypherExecutor) -> None:
+            aplicados.clear()  # la transacción gestionada puede reintentarse
+            actuales: dict[str, float | None] = {}
             pid = {"propuesta_id": p.id}
             if not await self._tx_rows(run, "propuestas", "bloquear_propuesta", pid):
                 raise _Abort(_err("NOT_FOUND", f"Propuesta {p.id} no existe", op))
             if not await self._tx_rows(run, "propuestas", "aprobar_comprobar", pid):
                 raise _Abort(_err("CONFLICT", f"Propuesta {p.id} no está pendiente", op))
             if cambios:
+                # Serializa las aprobaciones de la alumna: la lectura siguiente ve el nivel
+                # confirmado por cualquier aprobación concurrente (sin actualizaciones perdidas).
+                await self._tx_rows(run, "propuestas", "bloquear_alumna", {"alumna_id": alumna_id})
                 codigos = [c.concepto_codigo for c in cambios]
                 niveles = await self._tx_rows(
                     run, "memoria", "niveles", {"alumna_id": alumna_id, "codigos": codigos}
                 )
+                actuales = {r["codigo"]: r["nivel"] for r in niveles}
                 desconocidos = [r["codigo"] for r in niveles if not r["existe"]]
                 if desconocidos:
                     raise _Abort(
@@ -363,10 +378,19 @@ class Neo4jMemoryRepository:
                             "alumna_id": alumna_id,
                             "cambio_id": c.cambio_id,
                             "concepto_codigo": c.concepto_codigo,
-                            "nivel_nuevo": c.nivel_nuevo,
+                            "nivel_nuevo": nivel_a_aplicar(c, actuales.get(c.concepto_codigo)),
                         },
                     )
-                    if not aplicado:
+                    if aplicado:
+                        aplicados.append(
+                            CambioAplicado(
+                                cambio_id=aplicado[0]["cambio_id"],
+                                concepto_codigo=aplicado[0]["concepto_codigo"],
+                                nivel_anterior=aplicado[0]["nivel_anterior"],
+                                nivel_nuevo=aplicado[0]["nivel_nuevo"],
+                            )
+                        )
+                    else:
                         raise _Abort(
                             _err(
                                 "NOT_FOUND",
@@ -394,7 +418,7 @@ class Neo4jMemoryRepository:
                     **pid,
                     "resumen": p.resumen,
                     "editada": p.editada,
-                    "cambios_json": _json_cambios(p),
+                    "cambios_json": _json_cambios(con_niveles_aplicados(p, aplicados)),
                     "patrones": list(p.patrones),
                     "patrones_nuevos_json": _json_patrones(p),
                 },
@@ -402,7 +426,10 @@ class Neo4jMemoryRepository:
             if not marcada:
                 raise _Abort(_err("CONFLICT", f"Propuesta {p.id} no está pendiente", op))
 
-        return await self._write(op, _work)
+        escrito = await self._write(op, _work)
+        if isinstance(escrito, Failure):
+            return Failure(escrito.failure())
+        return Success(list(aplicados))
 
     async def discard_propuesta(self, id: str, ahora: datetime) -> Result[None, GraphError]:
         op = "discard_propuesta"

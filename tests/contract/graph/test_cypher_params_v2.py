@@ -36,6 +36,7 @@ EXPECTED_PARAMS: dict[str, dict[str, set[str]]] = {
         "get_propuesta": {"id"},
         "list_propuestas": {"estado", "conversacion_id"},
         "bloquear_propuesta": {"propuesta_id"},
+        "bloquear_alumna": {"alumna_id"},
         "aprobar_comprobar": {"propuesta_id"},
         "aprobar_crear_observacion": {
             "propuesta_id",

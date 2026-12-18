@@ -39,7 +39,7 @@ ORDER BY p.created_at DESC, p.id DESC
 
 // ── Aprobar (spec 01 §4.8): sentencias separadas dentro de UNA transacción ──────────────
 // Orden: bloquear_propuesta → aprobar_comprobar (0 filas = CONFLICT, antes de crear nada) →
-//        aprobar_crear_observacion → aprobar_aplicar_cambio (×N) → aprobar_enlazar_patron (×M)
+//        [con cambios: bloquear_alumna → memoria.niveles] → aprobar_crear_observacion → aprobar_aplicar_cambio (×N) → aprobar_enlazar_patron (×M)
 //        / aprobar_crear_patron (×K) → aprobar_marcar. Todas exigen la propuesta "pendiente"
 // (0 filas = CONFLICT); la propuesta solo pasa a "aprobada" en aprobar_marcar, la última.
 
@@ -52,6 +52,14 @@ ORDER BY p.created_at DESC, p.id DESC
 MATCH (prop:Propuesta {id: $propuesta_id})
 SET prop._lock = coalesce(prop._lock, 0) + 1
 RETURN prop.id AS id
+
+// Aprobar con cambios de dominio, tras aprobar_comprobar: bloqueo de escritura del User
+// (escritura REAL, como bloquear_propuesta) para serializar las aprobaciones de la alumna; la
+// lectura de niveles posterior ve el nivel confirmado por otra aprobación concurrente.
+-- name: bloquear_alumna
+MATCH (u:User {id: $alumna_id})
+SET u._lock = coalesce(u._lock, 0) + 1
+RETURN u.id AS id
 
 // Segundo paso de aprobar (sentencia nueva, tras bloquear_propuesta): 0 filas = no está
 // pendiente (CONFLICT), sin haber creado nada todavía.

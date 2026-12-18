@@ -25,6 +25,7 @@ from mathtutor.domain.entities import (
 # Type alias to help mypy understand Result generics
 from mathtutor.domain.memory import (
     CambioAAplicar,
+    CambioAplicado,
     ConceptoCoincidencia,
     ContextoReversion,
     Conversacion,
@@ -339,7 +340,9 @@ class MemoryRepository(Protocol):
         observacion_id: str | None,
         cambios: list[CambioAAplicar],
         ahora: datetime,
-    ) -> Result[None, GraphError]: ...
+    ) -> Result[list[CambioAplicado], GraphError]:
+        """Aplica ``cambios`` (nivel según ``nivel_a_aplicar``); devuelve los niveles reales."""
+
     async def discard_propuesta(self, id: str, ahora: datetime) -> Result[None, GraphError]: ...
     async def get_reversion_context(
         self, propuesta_id: str, alumna_id: str

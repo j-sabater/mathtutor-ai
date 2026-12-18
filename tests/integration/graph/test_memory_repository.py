@@ -10,6 +10,8 @@ import pytest
 from neo4j import AsyncDriver
 from returns.result import Failure, Success
 
+from mathtutor.agent.services.proposals import ProponerObservacionInput, ProposalService
+from mathtutor.core.clock import FixedClock
 from mathtutor.domain.memory import (
     ALUMNA_ID,
     CambioAAplicar,
@@ -530,3 +532,44 @@ async def test_estado_linea_reports_last_change(migrated_driver: AsyncDriver) ->
     assert linea.ultimo_cambio is not None
     assert (linea.ultimo_cambio.codigo, linea.ultimo_cambio.nivel) == ("DER-03", 0.45)
     assert linea.ultima_observacion is not None
+
+
+@pytest.mark.asyncio
+async def test_sequential_approvals_on_same_concept_apply_both_steps(
+    migrated_driver: AsyncDriver,
+) -> None:
+    """Dos propuestas pendientes calculadas sobre el mismo nivel: ninguna pisa a la otra."""
+    await _set_mastery(migrated_driver, "DER-02", 0.40)
+    repo = await _setup(migrated_driver)
+    svc = ProposalService(repo, FixedClock(AHORA))
+    entrada = ProponerObservacionInput(
+        resumen="Falla la derivada de la potencia",
+        direccion=Direccion.DIFICULTAD,
+        intensidad=Intensidad.MODERADA,
+        conceptos=["DER-02"],
+    )
+    p1 = (await svc.proponer_observacion("c1", "t1", entrada)).unwrap()
+    p2 = (await svc.proponer_observacion("c1", "t2", entrada)).unwrap()
+    assert p1.cambios[0].nivel_propuesto == p2.cambios[0].nivel_propuesto == pytest.approx(0.25)
+
+    assert isinstance(await svc.aprobar(p1.id, None), Success)
+    ev = (await svc.aprobar(p2.id, None)).unwrap()
+
+    assert await _nivel(migrated_driver, "DER-02") == pytest.approx(0.10)
+    assert ev.payload["cambios"][0]["nivel_anterior"] == pytest.approx(0.25)
+    assert ev.payload["cambios"][0]["nivel_nuevo"] == pytest.approx(0.10)
+    cd = await _q(
+        migrated_driver,
+        "MATCH (:Propuesta {id: $p})-[:APLICO]->(cd:CambioDominio) "
+        "RETURN cd.nivel_anterior AS ant, cd.nivel_nuevo AS nuevo",
+        p=p2.id,
+    )
+    assert cd == [{"ant": pytest.approx(0.25), "nuevo": pytest.approx(0.10)}]
+    guardada = (await repo.get_propuesta(p2.id)).unwrap().cambios[0]
+    assert (guardada.nivel_anterior, guardada.nivel_propuesto) == (
+        pytest.approx(0.25),
+        pytest.approx(0.10),
+    )
+    # La reversión de la primera (por delta) deja solo el paso de la segunda.
+    assert isinstance(await svc.revertir(p1.id), Success)
+    assert await _nivel(migrated_driver, "DER-02") == pytest.approx(0.25)

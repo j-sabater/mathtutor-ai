@@ -375,3 +375,42 @@ async def test_fake_revert_observation_keeps_new_patterns(
     await svc.aprobar(p.id, None)
     assert isinstance(await svc.revertir(p.id), Success)
     assert "ERR-NUEVO-1" in repo.patrones
+
+
+@pytest.mark.asyncio
+async def test_aprobar_two_pending_on_same_concept_applies_both_steps(
+    svc: ProposalService, repo: InMemoryMemoryRepository
+) -> None:
+    p1 = await _crear(svc)
+    p2 = await _crear(svc)
+    assert p1.cambios[0].nivel_propuesto == p2.cambios[0].nivel_propuesto == pytest.approx(0.45)
+
+    await svc.aprobar(p1.id, None)
+    ev = (await svc.aprobar(p2.id, None)).unwrap()
+
+    assert repo.niveles["DER-03"] == pytest.approx(0.30)
+    cambio = ev.payload["cambios"][0]
+    assert cambio["nivel_anterior"] == pytest.approx(0.45)
+    assert cambio["nivel_nuevo"] == pytest.approx(0.30)
+    guardada = repo.propuestas[p2.id].cambios[0]
+    assert guardada.nivel_anterior == pytest.approx(0.45)
+    assert guardada.nivel_propuesto == pytest.approx(0.30)
+    # La reversión de la primera sigue siendo por delta.
+    assert isinstance(await svc.revertir(p1.id), Success)
+    assert repo.niveles["DER-03"] == pytest.approx(0.45)
+
+
+@pytest.mark.asyncio
+async def test_aprobar_edited_level_is_kept_after_other_approval(
+    svc: ProposalService, repo: InMemoryMemoryRepository
+) -> None:
+    p1 = await _crear(svc)
+    p2 = await _crear(svc)
+    await svc.aprobar(p1.id, None)
+    ed = EdicionPropuesta(niveles=[NivelEditado(concepto_codigo="DER-03", nivel=0.5)])
+
+    ev = (await svc.aprobar(p2.id, ed)).unwrap()
+
+    assert repo.niveles["DER-03"] == 0.5
+    assert ev.payload["cambios"][0]["nivel_anterior"] == pytest.approx(0.45)
+    assert ev.payload["cambios"][0]["nivel_nuevo"] == 0.5

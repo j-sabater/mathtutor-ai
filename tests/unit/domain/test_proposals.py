@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 import pytest
 
 from mathtutor.domain.memory import (
+    CambioAAplicar,
     CambioPropuesto,
     ContextoReversion,
     Direccion,
@@ -22,6 +23,7 @@ from mathtutor.domain.proposals import (
     build_cambios_estado_curricular,
     build_cambios_observacion,
     compute_reversion,
+    nivel_a_aplicar,
     rank_conceptos,
 )
 
@@ -263,3 +265,38 @@ def test_builders_dedupe_conceptos_preserving_order() -> None:
         ["INT-01", "INT-01"], {"INT-01": None}, {"INT-01": 0.2}
     ).unwrap()
     assert [c.concepto_codigo for c in r2] == ["INT-01"]
+
+
+def _a_aplicar(**kw: object) -> CambioAAplicar:
+    base: dict[str, object] = {
+        "cambio_id": "cd1",
+        "concepto_codigo": "DER-02",
+        "nivel_nuevo": 0.25,
+        "nivel_previsto": 0.40,
+        "direccion": Direccion.DIFICULTAD,
+        "intensidad": Intensidad.FUERTE,
+    }
+    base.update(kw)
+    return CambioAAplicar.model_validate(base)
+
+
+def test_nivel_a_aplicar_keeps_value_when_level_unchanged() -> None:
+    assert nivel_a_aplicar(_a_aplicar(), 0.40) == 0.25
+
+
+def test_nivel_a_aplicar_recomputes_step_from_current_level() -> None:
+    # Otra propuesta aprobada antes movió 0.40 → 0.25: el paso se aplica sobre 0.25.
+    assert nivel_a_aplicar(_a_aplicar(nivel_nuevo=0.15), 0.25) == pytest.approx(0.0)
+    assert nivel_a_aplicar(_a_aplicar(intensidad=Intensidad.MODERADA), 0.25) == pytest.approx(0.10)
+
+
+def test_nivel_a_aplicar_estimate_based_change_rebases_on_new_level() -> None:
+    cambio = _a_aplicar(nivel_previsto=None, nivel_nuevo=0.35, intensidad=Intensidad.MODERADA)
+    assert nivel_a_aplicar(cambio, None) == 0.35
+    assert nivel_a_aplicar(cambio, 0.35) == pytest.approx(0.20)
+
+
+def test_nivel_a_aplicar_without_step_keeps_absolute_value() -> None:
+    # Nivel editado por el tutor (o propuesta sin paso RV-07): se respeta tal cual.
+    editado = _a_aplicar(direccion=None, intensidad=None, nivel_nuevo=0.7)
+    assert nivel_a_aplicar(editado, 0.10) == 0.7

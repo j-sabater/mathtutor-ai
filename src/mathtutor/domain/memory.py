@@ -99,8 +99,27 @@ class EdicionPropuesta(_Frozen):
 
 
 class CambioAAplicar(_Frozen):
+    """Cambio de dominio a aplicar al aprobar (spec 01 §4.8).
+
+    ``nivel_nuevo`` se calculó sobre ``nivel_previsto``. Si hay paso RV-07 (``direccion``) y el
+    nivel real al aprobar difiere de ``nivel_previsto``, el paso se recalcula sobre el nivel real
+    (``nivel_a_aplicar``). Sin ``direccion`` (nivel editado por el tutor) se aplica tal cual.
+    """
+
     cambio_id: str
     concepto_codigo: str
+    nivel_nuevo: float
+    nivel_previsto: float | None = None
+    direccion: Direccion | None = None
+    intensidad: Intensidad | None = None
+
+
+class CambioAplicado(_Frozen):
+    """Cambio efectivamente aplicado: niveles reales anterior y nuevo."""
+
+    cambio_id: str
+    concepto_codigo: str
+    nivel_anterior: float | None
     nivel_nuevo: float
 
 
