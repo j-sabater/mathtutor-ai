@@ -2,6 +2,7 @@
 
 > **Single Source of Truth** para el modelo de datos del Knowledge Graph.
 > Gobierna: entidades de dominio, nodos/relaciones Neo4j, constraints, índices, queries canónicas y reglas de negocio invariantes.
+> **Estado**: **aprobada por el arquitecto** (2026-12-18).
 > **Versión**: 2.0.0 — Copiloto del tutor (ver `specs/05-desktop-app-and-chat-ui.md`).
 > Las secciones marcadas **[Congelado v1]** describen el flujo foto → OCR → corrección de intentos:
 > el código se conserva y se sigue testeando, pero no forma parte del producto v2.

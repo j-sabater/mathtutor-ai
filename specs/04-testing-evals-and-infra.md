@@ -1,6 +1,7 @@
 # specs/04-testing-evals-and-infra.md — Testing, Evals Anti-Alucinación, Docker y CI/CD
 
 > **Single Source of Truth** para estrategia de testing, evaluación de calidad del agente, infraestructura containerizada y pipeline CI/CD.
+> **Estado**: **aprobada por el arquitecto** (2026-12-18).
 > **Versión**: 2.0.0 — Parte A: copiloto del tutor (v2). Parte B: testing v1 congelado.
 
 ---

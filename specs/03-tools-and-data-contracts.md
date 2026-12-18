@@ -1,6 +1,7 @@
 # specs/03-tools-and-data-contracts.md — Contratos de Datos, Herramientas y Capa Agnóstica LLM
 
 > **Single Source of Truth** para todos los contratos de entrada/salida (Pydantic v2), firmas de herramientas deterministas, interfaces de proveedores y parsers.
+> **Estado**: **aprobada por el arquitecto** (2026-12-18).
 > **Versión**: 2.0.0 — Contratos del copiloto del tutor (Parte A). Parte B = contratos v1.
 
 ---

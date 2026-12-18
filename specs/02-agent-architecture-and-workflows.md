@@ -2,6 +2,7 @@
 
 > **Single Source of Truth** para la orquestación del sistema agéntico.
 > Gobierna: StateGraph LangGraph, nodos, transiciones, compensaciones, human-in-the-loop, prompt management.
+> **Estado**: **aprobada por el arquitecto** (2026-12-18).
 > **Versión**: 2.0.0 — Agente conversacional del copiloto (ver `specs/05-desktop-app-and-chat-ui.md`).
 > La **Parte A** (nueva) gobierna el producto v2. La **Parte B** (§1–§10 originales) describe el
 > pipeline foto → OCR → corrección: **[Congelado v1]**, se conserva y se sigue testeando.
