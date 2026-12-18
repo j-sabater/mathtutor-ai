@@ -4,9 +4,9 @@ Lectura de memoria aprobada y creación de propuestas. ``texto_origen`` y ``conv
 los rellena el servidor (``ToolContext``); el modelo nunca los escribe.
 
 Esquemas estrictos: ``to_tool_specs`` fuerza ``additionalProperties: false`` en todo objeto
-(incluidos ``$defs``) y lista **todas** las propiedades en ``required``; las que tienen valor
-por defecto pasan a admitir ``null``. ``run_tool`` descarta esos ``null`` antes de validar con
-el modelo Pydantic original.
+(incluidos ``$defs``; un objeto sin propiedades recibe ``properties: {}``) y lista **todas** las
+propiedades en ``required``; las que tienen valor por defecto pasan a admitir ``null``.
+``run_tool`` descarta esos ``null`` antes de validar con el modelo Pydantic original.
 """
 
 from __future__ import annotations
@@ -253,7 +253,7 @@ def build_tools(
         ),
         ToolDefinition(
             "proponer_observacion",
-            "Propone una observación sobre la alumna. La alumna debe aprobarla; el servidor "
+            "Propone una observación sobre la alumna. El tutor debe aprobarla; el servidor "
             "calcula los niveles. Exige estimación inicial para conceptos sin nivel.",
             creacion,
             ProponerObservacionInput,
@@ -278,6 +278,9 @@ def build_tools(
 
 def _strictify(node: Any) -> None:
     if isinstance(node, dict):
+        if node.get("type") == "object" and not isinstance(node.get("properties"), dict):
+            # Los proveedores estrictos exigen ``properties`` y ``required`` en todo objeto.
+            node["properties"] = {}
         props = node.get("properties")
         if isinstance(props, dict):
             originales = set(node.get("required", []))

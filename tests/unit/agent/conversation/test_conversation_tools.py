@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
+from pydantic import BaseModel, ConfigDict
 from tests.fakes.memory import InMemoryMemoryRepository
 
 from mathtutor.agent.conversation.tools import (
@@ -82,6 +83,43 @@ def test_tool_specs_are_strict() -> None:
         for o in objs:
             assert o.get("additionalProperties") is False
             assert set(o.get("required", [])) == set(o.get("properties", {}))
+
+
+class _ConMapa(BaseModel):
+    """Modelo cuyo esquema incluye un objeto sin ``properties`` (un ``dict``)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    mapa: dict[str, int]
+
+
+async def _sin_uso(inp: Any, ctx: ToolContext) -> Any:  # pragma: no cover - no se ejecuta
+    raise AssertionError
+
+
+def test_objects_without_properties_get_empty_properties_and_required() -> None:
+    """Los proveedores estrictos exigen ``properties`` y ``required`` en todo objeto."""
+    _, defs = _setup()
+    extra = ToolDefinition("con_mapa", "d", "e", _ConMapa, _sin_uso)
+    specs = to_tool_specs([*defs.values(), extra])
+    for spec in specs:
+        for o in _walk_objects(spec.input_schema):
+            assert isinstance(o.get("properties"), dict), (spec.name, o)
+            assert isinstance(o.get("required"), list), (spec.name, o)
+            assert o.get("additionalProperties") is False
+    estado = next(s for s in specs if s.name == "estado_alumna").input_schema
+    assert (estado["properties"], estado["required"]) == ({}, [])
+    mapa = next(s for s in specs if s.name == "con_mapa").input_schema["properties"]["mapa"]
+    assert (mapa["properties"], mapa["required"]) == ({}, [])
+
+
+def test_no_tool_description_says_the_student_approves() -> None:
+    """Quien aprueba las propuestas es el tutor, nunca la alumna."""
+    _, defs = _setup()
+    for d in defs.values():
+        texto = d.description.lower()
+        assert "alumna debe aprobar" not in texto, d.name
+        assert "alumna aprueba" not in texto, d.name
+    assert "tutor" in defs["proponer_observacion"].description.lower()
 
 
 @pytest.mark.asyncio
