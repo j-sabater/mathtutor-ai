@@ -101,6 +101,12 @@ class AgentLLM(Protocol):
 
 class AgentLLMFactory(Protocol):
     def for_role(self, role: Literal["chat", "vision"]) -> AgentLLM: ...   # lee proveedor/modelo actuales de config
+    def with_models(self, *, chat: ModelRef | None = None,
+                    vision: ModelRef | None = None) -> "AgentLLMFactory": ...   # copia con modelos fijados (evals)
+
+class ModelRef(BaseModel):
+    provider: Literal["nvidia", "lmstudio"]
+    model: str
 ```
 Los adapters v1 actuales (`LLMProtocol`) se conservan para el código congelado.
 
@@ -395,6 +401,7 @@ class Settings(BaseSettings):
     app_data_dir: Path                            # %LOCALAPPDATA%\MathTutor en Windows
     tectonic_binary: Path | None = None
     briefing_variant: Literal["grafo", "log_plano"] = "grafo"   # experimento spec 04
+    llm_override: str | None = None               # MATHTUTOR_LLM="fake:<guion.json>"; solo con app_env="test" (spec 04 §A2.2)
 ```
 En la app de escritorio los ajustes editables viven en `config.json` (spec 05 §6) y los secretos en `keyring`.
 
@@ -1492,7 +1499,7 @@ class Settings(BaseSettings):
     mathpix_app_key: str = ""
 
     # App
-    app_env: Literal["development", "staging", "production"] = "development"
+    app_env: Literal["development", "test", "staging", "production"] = "development"  # "test" añadido en v2 (spec 04 §A6)
     app_host: str = "0.0.0.0"
     app_port: int = 8000
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "DEBUG"

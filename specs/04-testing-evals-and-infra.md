@@ -42,10 +42,14 @@ class ScriptedTurn(BaseModel):
 class FakeAgentLLM:   # implementa AgentLLM (spec 03 §A1.5)
     def __init__(self, capabilities: ModelCapabilities | None = None) -> None: ...
     def script_turns(self, *turns: ScriptedTurn) -> None: ...          # respuestas de stream_turn en orden
-    def script_structured(self, *outputs: BaseModel | str) -> None: ... # str = JSON inválido, para probar reintentos
+    def script_structured(self, *outputs: BaseModel | LLMError) -> None: ...
     def fail_with(self, error: LLMError, times: int = 1) -> None: ...
     calls: list[RecordedCall]                                           # para aserciones
 ```
+- **Nivel**: el fake sustituye al **protocolo** `AgentLLM` (por encima de los reintentos), para
+  probar agente, generación e importación. La lógica interna del adaptador (reintentos, JSON inválido,
+  429, acumulación de `tool_calls`) se prueba con el `OpenAICompatibleLLM` real contra un servidor
+  HTTP simulado (`respx` sobre el cliente `openai`) que devuelve respuestas crudas.
 - Se emite en trozos (`text_delta` de 5 caracteres) para probar el streaming.
 - La app se arranca con el fake en E2E vía `MATHTUTOR_LLM=fake:<ruta_guion.json>` (solo si
   `APP_ENV=test`; en otro entorno el arranque falla).
@@ -64,10 +68,10 @@ Cada fila es al menos un test; los valores exactos vienen de la spec citada.
 | Verificación | por tipo, un caso correcto y uno incorrecto; paso inválido marcado con su índice; `erf` en primitiva → mal planteado; timeout de SymPy → check fallido, no cuelgue; error típico que resulta correcto → regenerar | 03 §A4 |
 | Anti-copia | equivalente simbólico; misma estructura con otras constantes; enunciado con similitud 0.81 vs 0.79; referencia sin `expresion_principal_latex` | 03 §A9 |
 | Plantillas | enunciados sin dificultad ni "por qué"; soluciones con todo; A4 vertical en el preámbulo; escape de `%`, `&`, `_` en texto del LLM | 03 §A5 |
-| Adaptador | `tool_calls` acumulados por índice en streaming; argumentos inválidos → error de herramienta y reintento (máx. 2); respaldo JSON sin `json_schema`; 429 con `Retry-After`; limitador a 40 rpm (reloj falso); `finish_reason=length` → `TRUNCATED` | 03 §A1.3 |
+| Adaptador (con `respx`) | `tool_calls` acumulados por índice en streaming; argumentos inválidos → error de herramienta y reintento (máx. 2); respaldo JSON sin `json_schema`; 429 con `Retry-After`; limitador a 40 rpm (reloj falso); `finish_reason=length` → `TRUNCATED` | 03 §A1.3 |
 | Chequeo de capacidades | cada sonda en éxito/fallo y su efecto en qué roles admite el modelo | 03 §A1.2 |
 | Importación | fusión de fragmentos por `numero_pregunta`+`apartado` con `continua_en_siguiente`; solución oficial asociada; sin visión → todas las fórmulas a revisión | 03 §A10 |
-| Briefing | ≤ 1 500 tokens con el estado de ejemplo grande; variante `log_plano` con el mismo presupuesto | 05 §11 |
+| Briefing | ≤ 1 500 tokens (`tiktoken` `o200k_base`) con el estado de ejemplo grande; variante `log_plano` con el mismo presupuesto | 05 §11 |
 | Contrato API v2 | cada endpoint de spec 05 §14.1: códigos, esquema, `extra="forbid"`; token de sesión obligatorio | 05 §14 |
 | Contrato WS | orden `turn.started → message.delta* → … → turn.finished`; `turn.failed` y `llm.unavailable` | 05 §14.2, 03 §A11 |
 | Cypher v2 | todas las queries nuevas parametrizadas (extiende B §4.2) | 01 §4.7–4.10 |
@@ -90,13 +94,21 @@ NVIDIA (~40 peticiones/min) y de que LM Studio esté abierto. Resultados en `eva
 
 ### A5.1 Dataset (`evals/dataset/v2/`)
 - `escenarios/*.json`: **12 escenarios** = estado de la alumna (observaciones, dominio, patrones) + un
-  encargo del tutor en lenguaje natural. Reparto: 6 series de ejercicios, 3 apuntes, 3 ejemplos;
+  encargo del tutor en lenguaje natural + `generar_documento_input` (la llamada a la herramienta que
+  un agente correcto haría, escrita a mano). Reparto: 6 series de ejercicios, 3 apuntes, 3 ejemplos;
   cubren límites, derivadas, integrales y optimización; 4 con patrones de error marcados.
 - `transcripcion/*.json`: **15 preguntas** de exámenes reales con su `expresion_principal_latex` y
   enunciado transcritos a mano (verdad de referencia), elegidas entre formatos 2017–2024 y 2025+.
   El agente las prepara y el tutor las revisa antes del primer eval de visión.
 
 ### A5.2 Runners (`evals/runners/v2/`)
+Dos modos por escenario: **agente** (el encargo entra en la conversación completa; mide también si el
+agente llama a `generar_documento` con parámetros razonables) y **directo** (se ejecuta el subflujo de
+generación con `generar_documento_input`). "Verificado a la primera" se mide siempre en el subflujo de
+generación. Los modelos sin `tools` solo corren en modo directo. Los modelos se fijan con
+`AgentLLMFactory.with_models` (spec 03 §A1.5), sin tocar `config.json`. El juez se pasa con
+`--judge proveedor:modelo` y debe ser distinto de los evaluados; sin `--judge` no hay nota de juez.
+
 | Runner | Qué hace | Métricas |
 |---|---|---|
 | `generation_quality` | ejecuta los 12 escenarios con el modelo configurado | % ejercicios verificados a la primera; reintentos por documento; % documentos completos; cumplimiento de reglas de contenido (debe ser 100 % en lo entregado); peticiones y segundos por documento |
@@ -105,6 +117,9 @@ NVIDIA (~40 peticiones/min) y de que LM Studio esté abierto. Resultados en `eva
 | `briefing_experiment` | los 12 escenarios con `briefing_variant=grafo` y `=log_plano` (mismo modelo, mismo presupuesto de tokens) | % ejercicios que atacan los patrones registrados; desviación entre dificultad y dominio; repetición de material ya dado; preferencia a ciegas del tutor; juez LLM |
 
 ### A5.3 Revisión a ciegas del tutor
+Cuánto revisa el tutor: en `briefing_experiment`, 12 pares (grafo vs log plano). En
+`model_comparison`, las métricas automáticas ordenan los modelos y el tutor revisa solo los **2 mejores**
+(12 pares); el resto queda descartado por métricas.
 `make eval-review RUN=<carpeta>` abre una página local que muestra, por escenario, dos documentos
 (A y B en orden aleatorio, sin indicar condición ni modelo) y guarda la preferencia (A / B / igual) y
 un comentario. El desciframiento se hace al cerrar. Sirve para `briefing_experiment` y `model_comparison`.
@@ -130,7 +145,12 @@ el hallazgo del proyecto y se documenta en `evals/results/` y en `MEMORY.md`.
 ## A6. E2E (Playwright, UI servida en navegador)
 - La UI se prueba en Chromium servida por `uvicorn` (`APP_ENV=test`, `MATHTUTOR_LLM=fake:…`), no
   dentro de pywebview: mismo HTML/JS que la app de escritorio.
-- Escenarios: (1) primer arranque: elegir carpeta (diálogo simulado vía endpoint de test) →
+- Ganchos de test (solo existen con `APP_ENV=test`; con otro valor no se registran):
+  - token de sesión fijo leído de `MATHTUTOR_SESSION_TOKEN`; el servidor lo inyecta en la página como
+    lo haría pywebview (spec 05 §6.2);
+  - `POST /api/v2/_test/documents-root {path}` sustituye al diálogo nativo de carpeta;
+  - `MATHTUTOR_LLM=fake:<guion.json>` → `Settings.llm_override` (spec 03 §A12).
+- Escenarios: (1) primer arranque: elegir carpeta (vía el gancho de test) →
   configurar LM Studio → seed; (2) conversación con tarjeta de propuesta → aprobar → el panel del
   grafo cambia el color del concepto; (3) pedir serie → tarjeta de documento → abrir en el visor PDF.js
   → pantalla completa; (4) panel del grafo: hover muestra el valor exacto con 2 decimales; arrastre
@@ -139,7 +159,9 @@ el hallazgo del proyecto y se documenta en `evals/results/` y en `MEMORY.md`.
 - Capturas de pantalla de referencia por escenario (comparación visual con tolerancia) **[Propuesta]**.
 
 ## A7. App de escritorio y empaquetado
-- `tests/desktop/` (solo Windows, marcador `windows`; no en CI v1):
+- `tests/desktop/` (solo Windows, marcador `windows`, deseleccionado por defecto en `pyproject.toml`;
+  no en CI v1). Se ejecutan con el Python de Windows del venv `.venv-win` que crea `build_windows.ps1`
+  (el `.venv` de desarrollo vive en WSL) y **no cuentan** para los umbrales de cobertura:
   - supervisor de Neo4j: arranca, healthcheck `bolt`, se para al cerrar; puerto ocupado → otro puerto;
   - instancia única: segundo arranque enfoca la ventana existente;
   - token de sesión: petición sin token → 401.
@@ -150,7 +172,9 @@ el hallazgo del proyecto y se documenta en `evals/results/` y en `MEMORY.md`.
   3. precalienta la caché de paquetes de Tectonic compilando las plantillas de spec 03 §A5;
   4. PyInstaller (modo carpeta) + Inno Setup;
   5. **smoke test** del instalado: arranque en frío < 15 s hasta la ventana lista, `GET /health` = ok,
-     generar un PDF de prueba sin red (con LM Studio apagado y el fake desactivado: solo plantillas),
+     `MathTutor.exe smoke --out <tmp>` (comando CLI `mathtutor smoke`): verifica con SymPy y compila con
+     Tectonic una serie de ejercicios fija incluida en el paquete (`documents/fixtures/smoke_serie.json`),
+     sin red y sin LLM, y comprueba que salen los 2 PDFs;
      cerrar y comprobar que no queda ningún proceso `java`.
 - Tamaño del instalador registrado en cada build (objetivo orientativo 400–550 MB).
 

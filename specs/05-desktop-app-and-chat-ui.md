@@ -412,7 +412,7 @@ Estructura **[Propuesta]**:
 ## 11. Memoria compartida y briefing **[Propuesta]**
 
 - Fuente: solo datos **aprobados** (y, dentro de una conversación, sus propias pendientes marcadas como tales).
-- El briefing es texto estructurado y corto (objetivo ≤ 1 500 tokens) generado por una plantilla Jinja2
+- El briefing es texto estructurado y corto (objetivo ≤ 1 500 tokens, medidos con `tiktoken` `o200k_base` como contador de referencia independiente del modelo) generado por una plantilla Jinja2
   a partir de herramientas de lectura del grafo:
   - concepto(s) objetivo, nivel y bloque; prerrequisitos y su dominio (marcando los < 0.7);
   - observaciones recientes (fecha, texto resumido) y patrones de error con frecuencia;
