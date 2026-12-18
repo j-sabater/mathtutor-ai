@@ -34,7 +34,6 @@ from mathtutor.domain.memory import (
     ObservacionResumen,
     PatronResumen,
     Propuesta,
-    Reversion,
     VecindarioConcepto,
 )
 
@@ -309,6 +308,8 @@ class MemoryRepository(Protocol):
 
     ``approve_propuesta``, ``discard_propuesta`` y ``revert_propuesta`` son atómicas y fallan con
     ``CONFLICT`` si la propuesta ya no está en el estado esperado (sin efectos parciales).
+    El parámetro ``ahora`` está sin usar por ahora: los instantes los fija la BD con ``datetime()``.
+    ``revert_propuesta`` calcula los niveles a restaurar dentro de la transacción bloqueada.
     """
 
     async def create_conversacion(self, c: Conversacion) -> Result[Conversacion, GraphError]: ...
@@ -344,7 +345,7 @@ class MemoryRepository(Protocol):
         self, propuesta_id: str, alumna_id: str
     ) -> Result[list[ContextoReversion], GraphError]: ...
     async def revert_propuesta(
-        self, propuesta_id: str, alumna_id: str, reversiones: list[Reversion], ahora: datetime
+        self, propuesta_id: str, alumna_id: str, ahora: datetime
     ) -> Result[None, GraphError]: ...
     async def get_estado_alumna(
         self, alumna_id: str, max_observaciones: int

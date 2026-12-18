@@ -20,7 +20,6 @@ from mathtutor.domain.memory import (
     Intensidad,
     PatronNuevo,
     Propuesta,
-    Reversion,
     TipoPropuesta,
 )
 from mathtutor.domain.proposals import compute_reversion
@@ -344,16 +343,7 @@ async def test_revert_restores_previous_and_deletes_created_edge(
     assert por_codigo["DER-01"].estimacion_inicial == 0.5
     assert por_codigo["DER-01"].nivel_anterior is None
     assert por_codigo["DER-03"].nivel_anterior == 0.6 and por_codigo["DER-03"].nivel_actual == 0.45
-    revs = [
-        Reversion(
-            cambio_id=f"rv-{c.concepto_codigo}",
-            concepto_codigo=c.concepto_codigo,
-            nivel_restaurado=compute_reversion(c),
-        )
-        for c in ctxs
-    ]
-
-    assert isinstance(await repo.revert_propuesta("p1", ALUMNA_ID, revs, AHORA), Success)
+    assert isinstance(await repo.revert_propuesta("p1", ALUMNA_ID, AHORA), Success)
 
     assert await _nivel(migrated_driver, "DER-03") == 0.6
     assert await _nivel(migrated_driver, "DER-01") is None
@@ -365,7 +355,7 @@ async def test_revert_restores_previous_and_deletes_created_edge(
         "MATCH (cd:CambioDominio {motivo: 'reversion'}) RETURN count(cd) AS n",
     )
     assert inversos[0]["n"] == 2
-    again = await repo.revert_propuesta("p1", ALUMNA_ID, revs, AHORA)
+    again = await repo.revert_propuesta("p1", ALUMNA_ID, AHORA)
     assert isinstance(again, Failure) and again.failure().code == "CONFLICT"
 
 
@@ -390,8 +380,7 @@ async def test_revert_applies_inverse_delta_when_later_change(
     restaurado = compute_reversion(ctx)
     assert restaurado == pytest.approx(0.75)
 
-    revs = [Reversion(cambio_id="rv1", concepto_codigo="DER-03", nivel_restaurado=restaurado)]
-    assert isinstance(await repo.revert_propuesta("p1", ALUMNA_ID, revs, AHORA), Success)
+    assert isinstance(await repo.revert_propuesta("p1", ALUMNA_ID, AHORA), Success)
     nivel = await _nivel(migrated_driver, "DER-03")
     assert nivel == pytest.approx(0.75)
 
@@ -412,7 +401,7 @@ async def test_revert_patron_conflicts_when_pattern_in_use(migrated_driver: Asyn
         await repo.approve_propuesta(p_obs, ALUMNA_ID, "o1", _aplicar(p_obs), AHORA), Success
     )
 
-    res = await repo.revert_propuesta("pp", ALUMNA_ID, [], AHORA)
+    res = await repo.revert_propuesta("pp", ALUMNA_ID, AHORA)
 
     assert isinstance(res, Failure) and res.failure().code == "CONFLICT"
     assert (await repo.get_propuesta("pp")).unwrap().estado == EstadoPropuesta.APROBADA
@@ -420,7 +409,7 @@ async def test_revert_patron_conflicts_when_pattern_in_use(migrated_driver: Asyn
 
     # sin referencias, se borra
     await _q(migrated_driver, "MATCH (o:Observacion {id: 'o1'}) DETACH DELETE o")
-    assert isinstance(await repo.revert_propuesta("pp", ALUMNA_ID, [], AHORA), Success)
+    assert isinstance(await repo.revert_propuesta("pp", ALUMNA_ID, AHORA), Success)
     assert (await repo.existing_patrones(["ERR-NUEVO-X"])).unwrap() == set()
 
 
@@ -439,8 +428,7 @@ async def test_vecindario_matches_spec_shape(migrated_driver: AsyncDriver) -> No
     assert isinstance(
         await repo.approve_propuesta(p2, ALUMNA_ID, "o2", _aplicar(p2), AHORA), Success
     )
-    revs = [Reversion(cambio_id="rv", concepto_codigo="DER-03", nivel_restaurado=0.45)]
-    assert isinstance(await repo.revert_propuesta("p2", ALUMNA_ID, revs, AHORA), Success)
+    assert isinstance(await repo.revert_propuesta("p2", ALUMNA_ID, AHORA), Success)
 
     v = (await repo.get_vecindario("DER-03", ALUMNA_ID, 5, 5)).unwrap()
 

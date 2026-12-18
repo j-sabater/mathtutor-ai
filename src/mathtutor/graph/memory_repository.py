@@ -9,13 +9,14 @@ transacción se señala con una excepción privada para que el driver haga rollb
 from __future__ import annotations
 
 import json
+import uuid
 from collections.abc import Awaitable, Callable
 from datetime import datetime
 from typing import Any, TypeVar
 
 import structlog
 from neo4j import AsyncDriver, AsyncManagedTransaction, Query
-from neo4j.exceptions import Neo4jError
+from neo4j.exceptions import DriverError, Neo4jError
 from returns.result import Failure, Result, Success
 
 from mathtutor.domain.memory import (
@@ -29,11 +30,10 @@ from mathtutor.domain.memory import (
     ObservacionResumen,
     PatronResumen,
     Propuesta,
-    Reversion,
     TipoPropuesta,
     VecindarioConcepto,
 )
-from mathtutor.domain.proposals import rank_conceptos
+from mathtutor.domain.proposals import compute_reversion, rank_conceptos
 from mathtutor.graph.mappers import (
     map_record_to_conversacion,
     map_record_to_estado_alumna,
@@ -96,6 +96,9 @@ class Neo4jMemoryRepository:
             return Failure(abort.error)
         except Neo4jError as exc:
             _log.error("graph.memory.db_error", operation=operation, error=str(exc))
+            return Failure(_err("DB_ERROR", str(exc), operation))
+        except DriverError as exc:
+            _log.error("graph.memory.driver_error", operation=operation, error=str(exc))
             return Failure(_err("DB_ERROR", str(exc), operation))
         except (ValueError, KeyError, TypeError) as exc:
             return Failure(_err("MAPPING_ERROR", str(exc), operation))
@@ -446,9 +449,13 @@ class Neo4jMemoryRepository:
         return await self._guard("get_reversion_context", _go)
 
     async def revert_propuesta(
-        self, propuesta_id: str, alumna_id: str, reversiones: list[Reversion], ahora: datetime
+        self, propuesta_id: str, alumna_id: str, ahora: datetime
     ) -> Result[None, GraphError]:
-        """Revierte una propuesta aprobada (spec 01 §4.9); CONFLICT si no está aprobada."""
+        """Revierte una propuesta aprobada (spec 01 §4.9); CONFLICT si no está aprobada.
+
+        Los niveles a restaurar se calculan DENTRO de la transacción bloqueada (tras
+        ``revertir_marcar``) para no perder cambios concurrentes.
+        """
         op = "revert_propuesta"
 
         async def _work(run: CypherExecutor) -> None:
@@ -478,21 +485,50 @@ class Neo4jMemoryRepository:
                     )
             if not await self._tx_rows(run, "propuestas", "revertir_marcar", pid):
                 raise _Abort(_err("CONFLICT", f"Propuesta {propuesta_id} no está aprobada", op))
-            for r in reversiones:
-                params = {
+            estimaciones = {c.concepto_codigo: c.estimacion_inicial for c in propuesta.cambios}
+            contexto = await self._tx_rows(
+                run,
+                "propuestas",
+                "reversion_contexto",
+                {**pid, "alumna_id": alumna_id},
+            )
+            for fila_ctx in contexto:
+                codigo = fila_ctx["concepto_codigo"]
+                restaurado = compute_reversion(
+                    ContextoReversion(
+                        concepto_codigo=codigo,
+                        nivel_anterior=fila_ctx["nivel_anterior"],
+                        nivel_nuevo=fila_ctx["nivel_nuevo"],
+                        nivel_actual=fila_ctx["nivel_actual"],
+                        hubo_cambios_posteriores=bool(fila_ctx["hubo_cambios_posteriores"]),
+                        estimacion_inicial=estimaciones.get(codigo),
+                    )
+                )
+                params: dict[str, Any] = {
                     **pid,
                     "alumna_id": alumna_id,
-                    "cambio_id": r.cambio_id,
-                    "concepto_codigo": r.concepto_codigo,
+                    "cambio_id": uuid.uuid4().hex,
+                    "concepto_codigo": codigo,
                 }
-                if r.nivel_restaurado is None:
-                    await self._tx_rows(run, "propuestas", "revertir_borrar_mastery", params)
+                if restaurado is None:
+                    filas = await self._tx_rows(
+                        run, "propuestas", "revertir_borrar_mastery", params
+                    )
                 else:
-                    await self._tx_rows(
+                    filas = await self._tx_rows(
                         run,
                         "propuestas",
                         "revertir_cambio",
-                        {**params, "nivel_restaurado": r.nivel_restaurado},
+                        {**params, "nivel_restaurado": restaurado},
+                    )
+                if not filas:
+                    raise _Abort(
+                        _err(
+                            "NOT_FOUND",
+                            f"No se pudo revertir el cambio de {codigo}",
+                            op,
+                            codigos=[codigo],
+                        )
                     )
             if es_patron and codigos_patron:
                 await self._tx_rows(
