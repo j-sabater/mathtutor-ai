@@ -569,7 +569,7 @@ Eventos tipados (extensión de `StreamChunk`, spec 02 §7):
 ### 16.2 Métricas objetivo
 - Tasa de alucinación matemática en material entregado: **0 %** (SymPy como oráculo).
 - Material generado que compila a PDF a la primera o tras reintento: ≥ 99 %.
-- Tiempo de una serie de 6 ejercicios: objetivo < 60 s (orientativo; depende del LLM). **[Propuesta]**
+- Tiempo de una serie de 5 ejercicios: objetivo < 90 s (orientativo; depende del LLM gratuito). Umbrales completos en spec 04 §A5.5.
 
 ### 16.3 Experimento: ¿aporta el grafo? **[Propuesta]**
 - Conjunto fijo de escenarios (estado de la alumna + encargo).
