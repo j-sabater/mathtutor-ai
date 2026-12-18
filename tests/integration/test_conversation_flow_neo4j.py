@@ -16,6 +16,7 @@ import pytest_asyncio
 from neo4j import AsyncDriver
 from returns.result import Failure, Success
 
+from mathtutor.agent.services.proposals import ProponerObservacionInput
 from mathtutor.agent.wiring import V2Services, build_v2_services
 from mathtutor.cli.chat import run_chat
 from mathtutor.core.config import Settings
@@ -155,8 +156,6 @@ async def test_revert_pattern_proposal_conflicts_while_observation_uses_it(
         existe = "MATCH (p:PatronDeError {codigo: 'ERR-CADENA-INTERNA'}) RETURN count(p) AS n"
         assert await _count(aislado, existe) == 1
 
-        from mathtutor.agent.services.proposals import ProponerObservacionInput
-
         obs = await services.proposals.proponer_observacion(
             cid,
             "texto",
@@ -170,6 +169,36 @@ async def test_revert_pattern_proposal_conflicts_while_observation_uses_it(
         conflicto = await services.proposals.revertir(patron_id)
 
         assert isinstance(conflicto, Failure) and conflicto.failure().code == "CONFLICT"
+        assert await _count(aislado, existe) == 1
+
+
+@pytest.mark.asyncio
+async def test_pattern_revert_conflicts_even_after_observation_reverted(
+    aislado: AsyncDriver, neo4j_url: str, tmp_path: Path
+) -> None:
+    turns = [_llamada("proponer_patron", PATRON), {"text": "Patrón propuesto."}]
+    settings = _settings(neo4j_url, tmp_path, llm_override=_script(tmp_path, turns))
+
+    async with build_v2_services(settings) as services:
+        cid = await _nueva(services)
+        creadas, _ = await _turno(services, cid, "Hay un patrón nuevo")
+        patron_id = creadas[0]
+        assert isinstance(await services.proposals.aprobar(patron_id, None), Success)
+        obs = await services.proposals.proponer_observacion(
+            cid,
+            "texto",
+            ProponerObservacionInput.model_validate(
+                {**OBSERVACION, "patrones": ["ERR-CADENA-INTERNA"]}
+            ),
+        )
+        assert isinstance(obs, Success), obs
+        assert isinstance(await services.proposals.aprobar(obs.unwrap().id, None), Success)
+        assert isinstance(await services.proposals.revertir(obs.unwrap().id), Success)
+
+        conflicto = await services.proposals.revertir(patron_id)
+
+        assert isinstance(conflicto, Failure) and conflicto.failure().code == "CONFLICT"
+        existe = "MATCH (p:PatronDeError {codigo: 'ERR-CADENA-INTERNA'}) RETURN count(p) AS n"
         assert await _count(aislado, existe) == 1
 
 

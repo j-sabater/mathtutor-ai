@@ -548,6 +548,10 @@ transacción bloqueada** (`_lock`, tras marcar la propuesta `revertida`), no ant
 cambios concurrentes. Si la reversión elimina la relación `:MASTERY_LEVEL`, el `CambioDominio` de
 reversión lleva `nivel_nuevo = null`.
 
+Revertir una propuesta de tipo `patron` elimina los patrones que creó solo si nada los referencia.
+Las referencias incluyen las `Observacion` con `revertida = true` (conservan su `:EVIDENCIA_DE` como
+historia): en ese caso la reversión del patrón devuelve `CONFLICT` y el `PatronDeError` permanece.
+
 ### 4.10 Lectura: Grafo para el panel (UC-12)
 ```cypher
 MATCH (c:Concepto)

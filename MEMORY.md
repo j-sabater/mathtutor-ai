@@ -19,7 +19,7 @@
 - `build_v2_services` acepta `llm_factory` opcional para que los tests inspeccionen las llamadas del `FakeAgentLLM`.
 - El lifespan ya no usa `init_neo4j`/`close_neo4j` (singleton de `graph/session.py`): solo lo usan los comandos CLI `check-db` y `seed`/`migrate`.
 - El briefing se construye una vez al inicio de cada turno: una propuesta creada durante el turno aparece en el briefing del siguiente.
-- Revertir una propuesta de patrón sigue bloqueado por `CONFLICT` si una `Observacion` (aun revertida, queda como historia) referencia el patrón.
+- Revertir una propuesta de patrón da `CONFLICT` mientras exista una `Observacion` que lo referencie, también revertida (regla explícita en spec 01 §4.9; test `test_pattern_revert_conflicts_even_after_observation_reverted`).
 
 ### Deuda técnica / pendiente
 1. Carreras entre aprobaciones de dos propuestas distintas sobre el mismo concepto: `nivel_propuesto` se calcula al crear la propuesta. Aceptado para una sola usuaria.
