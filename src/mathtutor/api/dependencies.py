@@ -13,12 +13,18 @@ import httpx
 from fastapi import Request
 from neo4j import AsyncSession, AsyncTransaction
 from returns.result import Failure
+from starlette.requests import HTTPConnection
 
+from mathtutor.agent.conversation.events import EventBus
+from mathtutor.agent.conversation.service import ConversationService
+from mathtutor.agent.services.proposals import ProposalService
 from mathtutor.agent.tools.error_classifier import ErrorClassifierEngine
 from mathtutor.agent.tools.protocols import SymPyToolProtocol
 from mathtutor.agent.workflows.main_graph import AgentRuntime
+from mathtutor.core.clock import Clock
 from mathtutor.core.config import Settings, settings
 from mathtutor.core.logging import get_logger
+from mathtutor.graph.repositories import MemoryRepository
 from mathtutor.graph.session import get_neo4j_session, get_neo4j_transaction
 from mathtutor.ingestion.pipeline import OCRPipeline
 from mathtutor.llm.factory import LLMFactory
@@ -52,6 +58,39 @@ async def _download_images(urls: Sequence[str]) -> list[bytes]:
 def get_image_fetcher() -> ImageFetcher:
     """Descarga HTTP de imágenes (sustituible en tests)."""
     return _download_images
+
+
+# ── API v2 (servicios abiertos por el lifespan en ``app.state``) ───────
+
+
+def get_conversation_service(conn: HTTPConnection) -> ConversationService:
+    """Servicio de conversaciones (turnos en segundo plano)."""
+    service: ConversationService = conn.app.state.conversation_service
+    return service
+
+
+def get_proposal_service(conn: HTTPConnection) -> ProposalService:
+    """Servicio de aprobación/descarte/reversión de propuestas."""
+    service: ProposalService = conn.app.state.proposal_service
+    return service
+
+
+def get_memory_repository(conn: HTTPConnection) -> MemoryRepository:
+    """Repositorio de memoria de la alumna (Neo4j)."""
+    repo: MemoryRepository = conn.app.state.memory_repository
+    return repo
+
+
+def get_event_bus(conn: HTTPConnection) -> EventBus:
+    """Bus de eventos del chat."""
+    bus: EventBus = conn.app.state.event_bus
+    return bus
+
+
+def get_clock(conn: HTTPConnection) -> Clock:
+    """Reloj de la aplicación."""
+    clock: Clock = conn.app.state.clock
+    return clock
 
 
 # ── Database Dependencies ──────────────────────────────────────────────

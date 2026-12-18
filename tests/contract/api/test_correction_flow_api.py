@@ -109,7 +109,7 @@ class _World:
         async def fetch(urls: Sequence[str]) -> list[bytes]:
             return [b"img" for _ in urls]
 
-        app = create_app()
+        app = create_app(include_v1=True)
         app.dependency_overrides[get_agent_runtime] = lambda: runtime
         app.dependency_overrides[get_image_fetcher] = lambda: fetch
         self.client = TestClient(app)  # sin ``with``: no ejecuta el lifespan (Neo4j)
