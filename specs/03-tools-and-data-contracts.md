@@ -11,43 +11,64 @@
 > `ConfigDict(extra="forbid", frozen=True)` salvo que se indique. Los esquemas de API van en
 > `src/mathtutor/api/schemas/v2/`. **[Decisión del arquitecto]** marca lo decidido por el usuario.
 
-## A1. Proveedor LLM **[Decisión del arquitecto: Anthropic vía API, cuenta del usuario]**
+## A1. Proveedor LLM **[Decisión del arquitecto: NVIDIA API (gratuita) + LM Studio local como respaldo]**
 
-### A1.1 Configuración por defecto
-| Ajuste | Valor |
+Coste cero para el arquitecto: no se usa ningún proveedor de pago en v1. Los dos proveedores hablan
+el protocolo OpenAI (`/v1/chat/completions`), así que **un único adaptador** (`OpenAICompatibleLLM`,
+SDK oficial `openai` con `base_url`) sirve para ambos. Anthropic queda fuera de v1; el protocolo
+sigue agnóstico (P3) para añadirlo después.
+
+### A1.1 Proveedores
+| Proveedor | `base_url` por defecto | Credencial | Papel |
+|---|---|---|---|
+| `nvidia` | `https://integrate.api.nvidia.com/v1` (editable) | API key de build.nvidia.com en `keyring` (servicio `MathTutor`, usuario `nvidia_api_key`) | **Principal** |
+| `lmstudio` | `http://localhost:1234/v1` (editable) | ninguna | **Respaldo sin conexión** |
+
+- **Modelos elegidos y cambiables en Ajustes en cualquier momento** **[Decisión del arquitecto]**: uno
+  para conversación/generación (`modelo_chat`) y uno con visión para la importación (`modelo_vision`),
+  por proveedor. La lista sale de `GET /v1/models` del proveedor. El cambio aplica al siguiente turno;
+  cada mensaje y documento guarda qué proveedor/modelo lo produjo.
+- Sin modelo por defecto fijo: el inicial lo decide la comparación de modelos de spec 04 y queda en
+  `config.json` como valor sugerido.
+- **Respaldo** **[Propuesta]**: si NVIDIA falla por red o por 429 persistente (tras los reintentos),
+  la UI muestra un aviso con "Cambiar a LM Studio"; nunca se cambia de modelo en silencio.
+- Términos: el acceso gratuito de NVIDIA es "para prototipado", con límite ~40 peticiones/min y sin
+  garantía de disponibilidad ni de catálogo; por eso existe el respaldo local y el chequeo de capacidades.
+
+### A1.2 Chequeo de capacidades **[Propuesta]**
+Al elegir un modelo (botón "Probar" en Ajustes y al arrancar si cambió) se ejecutan 3 sondas baratas
+y se guarda el resultado en `config.json`:
+
+| Capacidad | Sonda | Si falla |
+|---|---|---|
+| `tools` | petición con una herramienta trivial y `tool_choice:"auto"`; ¿devuelve `tool_calls` con JSON válido? | El modelo no puede usarse para la conversación (sí para generación) |
+| `json_schema` | `response_format={"type":"json_schema",…}` con un esquema pequeño | Modo de respaldo: esquema en el prompt + validación Pydantic + reintentos |
+| `vision` | imagen pequeña con un número escrito | No puede ser `modelo_vision` |
+
+### A1.3 Comportamiento del adaptador
+| Aspecto | Regla |
 |---|---|
-| Modelo | `claude-opus-5-5` (configurable en Ajustes) |
-| Pensamiento | adaptativo (se omite `thinking`; en Opus 5.5 no se puede desactivar) |
-| Esfuerzo (`output_config.effort`) | conversación `medium`; generación de documentos e importación `high` |
-| Streaming | siempre en la conversación; `max_tokens` 64 000 en streaming, 16 000 sin streaming |
-| Herramientas | `tool_choice: auto` (Opus 5.5 rechaza `any`/`tool`), `strict: true` en cada herramienta, `eager_input_streaming: true` con validación del input contra su esquema antes de ejecutar |
-| Salida estructurada | `output_config.format` (JSON Schema de A3) para el plan de documento y la extracción de referencias |
-| Rechazos | comprobar siempre `stop_reason == "refusal"`; *fallback* del servidor activado por defecto (`betas=["server-side-fallback-2026-07-01"]`, `fallbacks="default"`), desactivable en Ajustes |
-| Caché | `cache_control` en system prompt + definiciones de herramientas (prefijo estable: nada variable antes del último breakpoint) |
-| PDFs/imágenes | bloques `document` (PDF base64, ≤ 32 MB) e `image` para la importación (A10) |
+| Streaming | siempre en la conversación (`stream=True`); los `tool_calls` se acumulan por índice |
+| Herramientas | `tools` + `tool_choice:"auto"`; los argumentos se validan con el modelo Pydantic de la herramienta antes de ejecutar; argumentos inválidos → resultado de herramienta con error y el modelo reintenta (máx. 2 por llamada) |
+| Salida estructurada | `response_format` json_schema si `json_schema`; si no, respaldo de A1.2. Siempre validación Pydantic; máx. 2 reintentos con el error de validación en el mensaje |
+| Parámetros | `temperature` 0.3 en conversación, 0.7 al generar ejercicios (variedad), 0.0 en importación; `max_tokens` por operación en config |
+| Límite de ritmo | limitador cliente (token bucket) a `llm_rpm` (40 por defecto para NVIDIA, sin límite para LM Studio); 429 → backoff exponencial con `Retry-After`, máx. 3 reintentos |
+| Contexto | `llm_context_tokens` por modelo (de la sonda o editable); si briefing + historial lo superan, se recortan los mensajes más antiguos de la conversación (nunca el briefing ni el system prompt) |
+| Errores | sin conexión → `LLMError(code="UNAVAILABLE", recoverable=True)`; `finish_reason="length"` → `TRUNCATED`; filtro de contenido → `REFUSED` |
 
-El bucle del agente lo ejecuta la app (LangGraph, spec 02 A2), no Managed Agents: las herramientas
-son locales (Neo4j, SymPy, sistema de archivos, Tectonic) y hay aprobación humana.
+El bucle del agente lo ejecuta la app (LangGraph, spec 02 A2): herramientas locales y aprobación humana.
 
-### A1.2 Credenciales
-- Desarrollo: `ant auth login` (perfil del Claude Console) o `ANTHROPIC_API_KEY`; el cliente
-  `AsyncAnthropic()` sin argumentos resuelve ambos.
-- App instalada: API key introducida en Ajustes y guardada con `keyring`
-  (servicio `MathTutor`, usuario `anthropic_api_key`). Si no hay key pero existe un perfil `ant`, se usa.
-- La facturación es la de la organización del Claude Console (independiente de claude.ai).
+### A1.4 Consumo **[Propuesta]**
+Cada llamada registra proveedor, modelo, operación (`conversacion` | `generacion` | `importacion` |
+`eval`), tokens de entrada/salida (si el proveedor los da), latencia y reintentos en SQLite
+(`%LOCALAPPDATA%\MathTutor\usage.sqlite`). Sin costes ni tope (proveedores gratuitos); sirve para el
+experimento de spec 04 y para ver cuántas peticiones gasta cada documento.
 
-### A1.3 Consumo y tope mensual **[Propuesta]**
-- Cada llamada registra `usage` (input, output, cache read/creation) con fecha, modelo y operación
-  (`conversacion` | `generacion` | `importacion` | `eval`) en SQLite (`%LOCALAPPDATA%\MathTutor\usage.sqlite`).
-- Coste estimado con la tabla de precios del modelo configurado (editable en Ajustes).
-- **Tope mensual** en euros/dólares definido por el usuario: aviso al 80 %; al 100 % se bloquean
-  generación e importación (la conversación de solo lectura sigue) hasta que el usuario lo suba.
-
-### A1.4 Protocolo (amplía §4)
+### A1.5 Protocolo (amplía §4)
 ```python
 # src/mathtutor/llm/protocol.py
-class LLMContentBlock(BaseModel):  # texto | imagen | documento PDF
-    type: Literal["text", "image", "document"]
+class LLMContentBlock(BaseModel):  # texto | imagen
+    type: Literal["text", "image"]
     text: str | None = None
     media_type: str | None = None
     data_base64: str | None = None
@@ -57,23 +78,31 @@ class ToolSpec(BaseModel):
     description: str
     input_schema: dict[str, Any]          # JSON Schema con additionalProperties: false
 
+class ModelCapabilities(BaseModel):
+    tools: bool
+    json_schema: bool
+    vision: bool
+    context_tokens: int
+
 class ConversationStreamEvent(BaseModel):
-    type: Literal["text_delta", "tool_call", "message_end", "refusal", "error"]
+    type: Literal["text_delta", "tool_call", "message_end", "error"]
     text: str | None = None
     tool_call: ToolCall | None = None     # id, name, input (validado)
     usage: LLMUsage | None = None
 
 class AgentLLM(Protocol):
+    @property
+    def capabilities(self) -> ModelCapabilities: ...
     def stream_turn(self, *, system: str, messages: list[LLMMessage], tools: list[ToolSpec],
-                    effort: Effort) -> AsyncIterator[ConversationStreamEvent]: ...
+                    temperature: float) -> AsyncIterator[ConversationStreamEvent]: ...
     async def generate_structured(self, *, system: str, content: list[LLMContentBlock],
-                                  schema: type[BaseModel], effort: Effort
+                                  schema: type[BaseModel], temperature: float
                                   ) -> Result[BaseModel, LLMError]: ...
+
+class AgentLLMFactory(Protocol):
+    def for_role(self, role: Literal["chat", "vision"]) -> AgentLLM: ...   # lee proveedor/modelo actuales de config
 ```
-`AnthropicAgentLLM` implementa `AgentLLM` con el SDK oficial `anthropic` (async). **v1 solo implementa
-Anthropic** **[Decisión del arquitecto]**; el protocolo sigue siendo agnóstico (P3) para añadir OpenAI u
-Ollama después. Los adapters v1 actuales (`LLMProtocol`) se conservan para el código congelado. Las respuestas con `stop_reason="refusal"`
-devuelven `LLMError(code="REFUSAL")`; `max_tokens` → `LLMError(code="TRUNCATED", recoverable=True)`.
+Los adapters v1 actuales (`LLMProtocol`) se conservan para el código congelado.
 
 ## A2. Notación española **[Decisión del arquitecto: como en los exámenes EvAU]**
 
@@ -316,9 +345,16 @@ class ExtraccionPdf(BaseModel):
     formato: Literal["evau_lomce", "pau_lomloe", "material_propio"]
     ejercicios: list[EjercicioExtraido]
 ```
-- El PDF completo se envía como bloque `document` a `generate_structured(schema=ExtraccionPdf,
-  effort="high")`; el modelo lee texto e imagen de cada página, así que **no se usa OCR ni extracción
-  de texto local**, tampoco para escaneados. El pipeline OCR de `ingestion/` queda congelado (no se usa en v2).
+- **Extracción** **[Decisión del arquitecto: texto del PDF + modelo de visión para las fórmulas]**:
+  1. `pypdfium2` extrae el texto de cada página y la renderiza a PNG (200 ppp).
+  2. Página a página se llama a `generate_structured(schema=ExtraccionPagina)` con el modelo
+     `vision`: la imagen de la página + su texto extraído (el texto da acentos y estructura fiables; la
+     imagen, las fórmulas, que en el texto salen corruptas). `ExtraccionPagina` = fragmentos de
+     `EjercicioExtraido` de esa página, con `continua_en_siguiente: bool`.
+  3. Los fragmentos se fusionan por `numero_pregunta` + `apartado`; la solución oficial (en el mismo
+     PDF) se asocia a su pregunta. El resultado es `ExtraccionPdf`.
+  4. Sin modelo con visión disponible: solo texto, y **toda** fórmula se marca para revisión.
+  - El pipeline OCR de `ingestion/` queda congelado (no se usa en v2).
 - La importación **no es una herramienta del agente**: se inicia desde la UI (Archivo → Importar
   referencia). El subflujo (spec 02 §A6) se detiene en un *interrupt* de LangGraph para la revisión
   del tutor y continúa con `POST /api/v2/references/imports/{id}/approve`.
@@ -340,17 +376,21 @@ class WsEvent(BaseModel):
     data: dict[str, Any] = {}
     timestamp: datetime
 ```
+Evento adicional `llm.unavailable` (`{proveedor, motivo, alternativa: "lmstudio" | None}`) para el aviso de respaldo de §A1.1.
 `tool.*` llevan `{nombre, etiqueta}` con la etiqueta legible en español ("Verificando con SymPy (3/5)…").
 
 ## A12. Configuración v2 (amplía §8)
 ```python
 class Settings(BaseSettings):
     # … campos v1 …
-    anthropic_model: str = "claude-opus-5-5"
-    llm_effort_chat: Effort = "medium"
-    llm_effort_generation: Effort = "high"
-    llm_refusal_fallback: bool = True
-    usage_monthly_cap: float | None = None
+    llm_provider: Literal["nvidia", "lmstudio"] = "nvidia"
+    nvidia_base_url: str = "https://integrate.api.nvidia.com/v1"
+    lmstudio_base_url: str = "http://localhost:1234/v1"
+    llm_model_chat: str | None = None             # elegido en Ajustes (por proveedor en config.json)
+    llm_model_vision: str | None = None
+    llm_rpm: int = 40
+    llm_temperature_chat: float = 0.3
+    llm_temperature_generation: float = 0.7
     documents_root: Path | None = None            # carpeta elegida (spec 05 §9.6)
     app_data_dir: Path                            # %LOCALAPPDATA%\MathTutor en Windows
     tectonic_binary: Path | None = None
@@ -359,7 +399,7 @@ class Settings(BaseSettings):
 En la app de escritorio los ajustes editables viven en `config.json` (spec 05 §6) y los secretos en `keyring`.
 
 ## A13. Checklist v2
-- [ ] `AgentLLM` + `AnthropicAgentLLM` (streaming, herramientas strict, salida estructurada, PDF, fallback, consumo).
+- [ ] `AgentLLM` + `OpenAICompatibleLLM` (NVIDIA y LM Studio): streaming, herramientas, salida estructurada con respaldo, visión, límite de ritmo, chequeo de capacidades, consumo.
 - [ ] Notación española verificada contra el corpus + tests de ida y vuelta.
 - [ ] Modelos A3 con reglas de contenido y tests.
 - [ ] Verificación A4 por tipo, con timeout real.

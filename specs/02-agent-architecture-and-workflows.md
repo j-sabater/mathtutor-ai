@@ -79,8 +79,8 @@ plan (LLM: estructura JSON del documento, usando briefing + 1–3 referencias)
 - Compensación: si `store` falla tras escribir archivos, se borran los archivos escritos (saga local).
 
 ## A6. Subflujo `ReferenceImport`
-Se inicia desde la UI, no es herramienta del agente. `extract` (PDF completo como bloque `document` a
-Claude con salida estructurada `ExtraccionPdf`, spec 03 §A10; sin OCR)
+Se inicia desde la UI, no es herramienta del agente. `extract` (texto con `pypdfium2` + cada página
+renderizada al modelo de visión, salida estructurada por página fusionada en `ExtraccionPdf`, spec 03 §A10; sin OCR)
 → `split` (preguntas/apartados, separar solución oficial) → `tag` (área, conceptos, puntuación;
 `fuera_de_alcance_v1` si no es Análisis) → `review` (**interrupt**: el tutor aprueba/edita en la UI)
 → `store`. Soporta los formatos EvAU 2017–2024 y PAU 2025+ (spec 05 §12.1).

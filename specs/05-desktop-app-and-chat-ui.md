@@ -115,8 +115,10 @@ calibrar toda la app, se perdería el interés y se volvería a usar un LLM norm
 - **Desarrollo en WSL**; el **empaquetado se hace en Windows** (PyInstaller no compila de forma cruzada).
 - **Sin conexión salvo el LLM**: todo lo demás (Neo4j, LaTeX, SymPy, KaTeX, PDF.js, Cytoscape.js)
   funciona offline; las librerías JS se empaquetan, **sin CDN**. **[Propuesta]**
-- **LLM**: requiere un proveedor configurado (API key de Anthropic/OpenAI u Ollama local). Las claves
-  se guardan en el **Administrador de credenciales de Windows** vía `keyring`, nunca en texto plano. **[Propuesta]**
+- **LLM sin coste** **[Decisión del arquitecto]**: principal la API gratuita de NVIDIA (build.nvidia.com),
+  respaldo sin conexión LM Studio local; ambos con el mismo adaptador (spec 03 §A1). La API key de
+  NVIDIA se guarda en el **Administrador de credenciales de Windows** vía `keyring`, nunca en texto plano.
+  Con LM Studio la app funciona totalmente offline.
 
 ---
 
@@ -260,13 +262,17 @@ Solo tema claro en v1 (proyección en clase). Tema oscuro: no-objetivo. **[Propu
 
 ### 8.4 Ajustes
 - **Carpeta de documentos** (diálogo nativo de Windows). **[Decisión del arquitecto]**
-- Proveedor LLM y API key (guardada con `keyring`), modelo.
-- Botón "Probar conexión" para el LLM.
+- Proveedor LLM (NVIDIA / LM Studio), API key de NVIDIA (guardada con `keyring`), y **modelo de
+  conversación y modelo de visión, elegibles y cambiables en cualquier momento** desde la lista del
+  proveedor **[Decisión del arquitecto]**.
+- Botón "Probar" por modelo: comprueba conexión y capacidades (herramientas, JSON, visión) y muestra
+  qué funciones quedan disponibles con ese modelo (spec 03 §A1.2).
 - Información: versión, ruta de datos, abrir logs.
 
 ### 8.5 Primer arranque
 1. Bienvenida → **elegir carpeta de documentos** (obligatorio; no se genera nada sin carpeta).
-2. Configurar proveedor LLM (se puede omitir: la app funciona en modo limitado sin generación).
+2. Configurar proveedor LLM: API key de NVIDIA y/o dirección de LM Studio, y elegir modelos (se puede
+   omitir: la app funciona en modo limitado sin generación).
 3. Seed curricular automático (silencioso, idempotente).
 
 ---
@@ -433,16 +439,17 @@ Datos de la recopilación (2026-12-18):
 - Dos formatos: EvAU LOMCE 2017–2024 (opciones A/B hasta 2020, luego elegir entre preguntas) y PAU
   LOMLOE 2025+ (estructura distinta). El extractor debe soportar ambos.
 - Son PDFs vectoriales: el texto se extrae, pero las fórmulas y algunos acentos salen corruptos →
-  las fórmulas se **re-transcriben a LaTeX** (OCR matemático o LLM con visión sobre la página
-  renderizada), y la transcripción pasa por la revisión del tutor.
+  las fórmulas se **re-transcriben a LaTeX** con un modelo con visión sobre la página renderizada,
+  y la transcripción pasa por la revisión del tutor.
 - Los PDFs están versionados en git (`reference/evau-madrid/`, commit `fedb937` en la rama
   `claude/adoring-tu-416eb0`, pendiente de fusionar).
 
 ### 12.2 Importación **[Propuesta]**
 1. **Archivo → Importar referencia** → elegir PDF(s) + metadatos (tipo: examen EvAU / material propio;
    año, convocatoria si aplica — prellenados desde el nombre de archivo si sigue la convención del índice).
-2. Extracción: el PDF completo se envía a Claude, que lee texto e imagen de cada página y devuelve
-   los ejercicios en LaTeX (spec 03 §A10). Sin OCR local.
+2. Extracción **[Decisión del arquitecto]**: se extrae el texto del PDF y cada página renderizada se
+   envía, junto con su texto, al modelo de visión elegido, que devuelve los ejercicios en LaTeX con
+   notación española (spec 03 §A10). Sin modelo de visión: solo texto y todas las fórmulas a revisión.
 3. Etiquetado automático de cada ejercicio: bloque, conceptos (`TESTS`), apartado, puntuación y
    solución oficial (separada del enunciado, aunque vengan en el mismo PDF). Los de bloques fuera de
    Análisis se marcan `fuera_de_alcance_v1` (§3.1.1).
@@ -572,6 +579,14 @@ Eventos tipados (extensión de `StreamChunk`, spec 02 §7):
   repetición de material ya dado; evaluación a ciegas del tutor (preferencia A/B) + juez LLM con rúbrica.
 - Resultado documentado en `evals/` como respuesta a la pregunta de investigación del proyecto.
 
+### 16.4 Comparación de modelos **[Decisión del arquitecto]**
+- Los mismos escenarios y encargos de §16.3 se ejecutan con varios modelos candidatos (NVIDIA y
+  LM Studio) para elegir con evidencia el modelo de conversación y el de visión.
+- Métricas: % de ejercicios que pasan la verificación SymPy a la primera, reintentos, latencia,
+  peticiones por documento, cumplimiento de las reglas de contenido (spec 03 §A3.1), calidad juzgada
+  a ciegas por el tutor; para visión, exactitud de la transcripción en exámenes con solución conocida.
+- El ganador queda como modelo sugerido en `config.json`; el tutor puede cambiarlo en Ajustes.
+
 ---
 
 ## 17. Empaquetado y distribución **[Propuesta]**
@@ -606,11 +621,11 @@ Eventos tipados (extensión de `StreamChunk`, spec 02 §7):
   El `AgentState` del pipeline congelado no necesita ser compatible con el del agente conversacional.
 - **Build de Windows**: en v1, un script de build manual (`scripts/build_windows.ps1`) ejecutado en la
   máquina del arquitecto; CI en `windows-latest` es una mejora posterior.
-- **Proveedor LLM**: v1 solo Anthropic (Claude vía API, cuenta del arquitecto) **[Decisión del
-  arquitecto]**; el protocolo queda agnóstico para añadir otros después.
+- **Proveedor LLM**: v1 sin coste: NVIDIA API (principal) + LM Studio (respaldo offline) con un único
+  adaptador compatible OpenAI **[Decisión del arquitecto]**; el protocolo queda agnóstico para añadir
+  otros (p. ej. Anthropic) después.
 
 ## 20. Dejado al constructor
 - Estructura exacta de fragmentos HTMX, nombres de componentes Alpine, CSS concreto (respetando tokens §7).
 - Algoritmo de layout del grafo y parámetros de zoom.
-- Elección de modelo LLM por defecto dentro del proveedor configurado.
 - Formato exacto de las plantillas LaTeX (respetando §9.4).
