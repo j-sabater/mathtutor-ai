@@ -41,6 +41,8 @@ class V2Services:
     proposals: ProposalService
     bus: EventBus
     conversations: ConversationService
+    settings: Settings
+    llm_factory: AgentLLMFactory
 
 
 def build_v2_services(
@@ -104,4 +106,6 @@ async def _build(
             proposals=proposals,
             bus=bus,
             conversations=service,
+            settings=settings,
+            llm_factory=factory,
         )

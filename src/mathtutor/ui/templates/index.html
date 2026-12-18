@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MathTutor</title>
+  <link rel="stylesheet" href="/static/css/app.css">
+  {% if katex %}<link rel="stylesheet" href="/static/vendor/katex/katex.min.css">{% endif %}
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">∫</span>
+      <span class="brand-name">MathTutor</span>
+      <span class="brand-sub">copiloto del tutor · Matemáticas II</span>
+    </div>
+    <button id="settings-open" class="icon-btn" type="button" title="Ajustes" aria-label="Ajustes">⚙</button>
+  </header>
+
+  <main class="layout" id="layout">
+    <aside id="sidebar" class="sidebar">
+      <nav class="tabs" role="tablist">
+        <button type="button" class="tab active" data-tab="conversaciones" role="tab">Conversaciones</button>
+        <button type="button" class="tab" data-tab="archivo" role="tab">Archivo</button>
+      </nav>
+      <section id="tab-conversaciones" class="tab-panel">
+        <button id="new-conv" type="button" class="btn btn-primary btn-block">+ Nueva conversación</button>
+        <ul id="conv-list" class="conv-list" aria-label="Conversaciones"></ul>
+        <label class="toggle-archived"><input type="checkbox" id="show-archived"> Mostrar archivadas</label>
+      </section>
+      <section id="tab-archivo" class="tab-panel" hidden>
+        <div class="empty-state">
+          <div class="empty-icon" aria-hidden="true">📄</div>
+          <p><strong>Aún no hay documentos.</strong></p>
+          <p class="muted">Las series de ejercicios, apuntes y ejemplos en PDF aparecerán aquí cuando
+            llegue la generación de documentos (fase 4).</p>
+        </div>
+      </section>
+    </aside>
+
+    <div class="resizer" id="resizer-sidebar" role="separator" aria-orientation="vertical" title="Arrastra para redimensionar"></div>
+
+    <section id="chat" class="chat">
+      <div id="status-line" class="status-line" aria-live="polite">Cargando estado de la alumna…</div>
+      <div id="llm-banner" class="banner banner-error" hidden></div>
+      <div id="messages" class="messages" aria-live="polite">
+        <div class="empty-state" id="chat-empty">
+          <div class="empty-icon" aria-hidden="true">💬</div>
+          <p><strong>Empieza una conversación</strong></p>
+          <p class="muted">Cuéntame qué has visto en clase (“le cuesta la regla de la cadena…”) y te
+            propondré cómo actualizar su memoria. Nada cambia sin tu aprobación.</p>
+        </div>
+      </div>
+      <form id="composer" class="composer" autocomplete="off">
+        <textarea id="input" rows="2" placeholder="Escribe… (Enter envía · Mayús+Enter nueva línea · fórmulas con $…$)" aria-label="Mensaje"></textarea>
+        <button id="send" type="submit" class="btn btn-primary">Enviar</button>
+      </form>
+    </section>
+
+    <section id="viewer" class="viewer collapsed" aria-label="Visor de documentos">
+      <div class="viewer-empty muted">Sin documento abierto</div>
+    </section>
+  </main>
+
+  <button id="graph-toggle" class="graph-toggle" type="button" title="Grafo de conocimiento" aria-label="Abrir el grafo de conocimiento">⬡</button>
+
+  <div id="graph-panel" class="graph-panel" hidden role="dialog" aria-label="Grafo de conocimiento">
+    <header class="panel-header">
+      <h2>Grafo de conocimiento</h2>
+      <div class="panel-actions">
+        <button type="button" class="icon-btn" id="graph-fit" title="Recentrar">⌂</button>
+        <button type="button" class="icon-btn" id="graph-max" title="Ampliar">⤢</button>
+        <button type="button" class="icon-btn" id="graph-close" title="Cerrar">✕</button>
+      </div>
+    </header>
+    <div class="graph-body">
+      <div id="graph-canvas" class="graph-canvas"></div>
+      <aside id="graph-detail" class="graph-detail" hidden></aside>
+    </div>
+    <footer class="panel-footer">
+      <div class="legend">
+        <span class="legend-none"><i></i> sin datos</span>
+        <span class="legend-scale"><span>0</span><i id="legend-gradient"></i><span>1</span></span>
+        <span class="legend-pending"><i></i> propuesta pendiente</span>
+      </div>
+      <span class="muted">arrastrar: mover · rueda: zoom · clic: detalle · ⌂ recentrar</span>
+    </footer>
+    <div id="graph-tooltip" class="graph-tooltip" hidden></div>
+  </div>
+
+  <div id="settings-modal" class="modal" hidden role="dialog" aria-label="Ajustes">
+    <div class="modal-card">
+      <header class="panel-header">
+        <h2>Ajustes</h2>
+        <button type="button" class="icon-btn" id="settings-close" title="Cerrar">✕</button>
+      </header>
+      <div id="settings-body" class="modal-body">Cargando…</div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" hidden role="status"></div>
+
+  <script>window.MATHTUTOR = {{ config_json|safe }};</script>
+  {% if katex %}<script src="/static/vendor/katex/katex.min.js"></script>{% endif %}
+  <script src="/static/js/math.js"></script>
+  <script src="/static/js/graph.js"></script>
+  <script src="/static/js/app.js"></script>
+</body>
+</html>

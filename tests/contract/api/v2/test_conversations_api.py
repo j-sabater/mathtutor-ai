@@ -135,8 +135,8 @@ def test_student_status() -> None:
     assert body["pendientes"] == 0
 
 
-def test_solo_se_sirve_la_api_v2() -> None:
+def test_solo_se_sirve_la_api_v2_y_la_ui() -> None:
     paths = set(create_app().openapi()["paths"])
     assert "/health" in paths
     assert "/api/v2/conversations" in paths
-    assert all(p == "/health" or p.startswith("/api/v2/") for p in paths)
+    assert all(p in {"/health", "/"} or p.startswith(("/api/v2/", "/ui/")) for p in paths)

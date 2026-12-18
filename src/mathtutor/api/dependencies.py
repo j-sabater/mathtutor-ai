@@ -13,7 +13,9 @@ from mathtutor.agent.conversation.events import EventBus
 from mathtutor.agent.conversation.service import ConversationService
 from mathtutor.agent.services.proposals import ProposalService
 from mathtutor.core.clock import Clock
+from mathtutor.core.config import Settings
 from mathtutor.graph.repositories import MemoryRepository
+from mathtutor.llm.agent_factory import AgentLLMFactory
 
 
 def get_conversation_service(conn: HTTPConnection) -> ConversationService:
@@ -44,3 +46,15 @@ def get_clock(conn: HTTPConnection) -> Clock:
     """Reloj de la aplicación."""
     clock: Clock = conn.app.state.clock
     return clock
+
+
+def get_settings(conn: HTTPConnection) -> Settings:
+    """Ajustes con los que arrancaron los servicios."""
+    settings: Settings = conn.app.state.settings
+    return settings
+
+
+def get_llm_factory(conn: HTTPConnection) -> AgentLLMFactory:
+    """Factoría de LLM compartida con el agente (cachea adaptadores y capacidades)."""
+    factory: AgentLLMFactory = conn.app.state.llm_factory
+    return factory

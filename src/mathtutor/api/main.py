@@ -7,17 +7,22 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 
 from mathtutor.agent.wiring import build_v2_services
 from mathtutor.api.routes.v2 import (
     conversations_router,
+    graph_router,
     proposals_router,
+    settings_router,
     student_router,
     ws_router,
 )
 from mathtutor.api.routes.v2.errors import register_error_handlers
 from mathtutor.core.config import settings
 from mathtutor.core.logging import get_logger, setup_logging
+from mathtutor.ui.routes import STATIC_DIR
+from mathtutor.ui.routes import router as ui_router
 
 logger = get_logger(__name__)
 
@@ -34,6 +39,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             app.state.proposal_service = services.proposals
             app.state.event_bus = services.bus
             app.state.conversation_service = services.conversations
+            app.state.settings = services.settings
+            app.state.llm_factory = services.llm_factory
             logger.info("app_started")
             yield
     finally:
@@ -41,7 +48,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
 
 def create_app() -> FastAPI:
-    """Factory para crear la aplicación FastAPI (API v2 y ``/health``)."""
+    """Factory para crear la aplicación FastAPI (API v2, interfaz web y ``/health``)."""
     app = FastAPI(
         title="MathTutor-AI API",
         description="API del copiloto del tutor (Matemáticas II: Cálculo)",
@@ -65,7 +72,13 @@ def create_app() -> FastAPI:
     app.include_router(conversations_router)
     app.include_router(proposals_router)
     app.include_router(student_router)
+    app.include_router(graph_router)
+    app.include_router(settings_router)
     app.include_router(ws_router)
+
+    # Interfaz web (spec 05): página, render de mensajes y estáticos (sin CDN).
+    app.include_router(ui_router)
+    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
     # Health check
     @app.get("/health", tags=["health"])
