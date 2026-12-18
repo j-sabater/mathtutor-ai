@@ -1,9 +1,211 @@
 # specs/04-testing-evals-and-infra.md — Testing, Evals Anti-Alucinación, Docker y CI/CD
 
 > **Single Source of Truth** para estrategia de testing, evaluación de calidad del agente, infraestructura containerizada y pipeline CI/CD.
-> **Versión**: 1.0.0 — Baseline MVP (Matemáticas II: Cálculo)
+> **Estado**: **aprobada por el arquitecto** (2026-12-18).
+> **Versión**: 2.0.0 — Parte A: copiloto del tutor (v2). Parte B: testing v1 congelado.
 
 ---
+
+# Parte A — Testing, evals e infraestructura v2 (copiloto del tutor)
+
+> Cubre lo nuevo de specs 01–03 (Parte A / v2) y spec 05. **[Decisión del arquitecto]** marca lo
+> decidido por el usuario; **[Propuesta]** lo propuesto por el agente y aprobado con la spec.
+> La Parte B (v1) sigue vigente para el código congelado: sus tests se siguen ejecutando.
+
+## A1. Principios
+1. **Ningún test de `make test`, `make test-int` ni `make test-e2e` llama a un LLM real.** Usan
+   `FakeAgentLLM` (A2.2). Las llamadas reales solo ocurren en los evals manuales (A5).
+2. SymPy, Neo4j (testcontainer) y Tectonic son reales en integración: son el oráculo y el producto.
+3. Determinismo: semillas fijas, relojes inyectados (`Clock` Protocol), carpetas temporales por test.
+4. Cobertura de la Parte B se mantiene: unit + contract ≥ 90 %, integration ≥ 70 % (AGENTS.md §8).
+
+## A2. Dobles de prueba y fixtures
+
+### A2.1 Fixtures nuevas (`tests/conftest.py`, `tests/fixtures/v2.py`)
+| Fixture | Ámbito | Qué da |
+|---|---|---|
+| `neo4j_container` | session | Neo4j 5.26 testcontainer con migraciones v1 + `V2.0.0__copiloto.cypher` aplicadas |
+| `graph` | function | repositorios v2 sobre el contenedor; borra todos los nodos al terminar (aislamiento P6) |
+| `seeded_graph` | function | `graph` + seed curricular + una alumna con estado de ejemplo (`tests/fixtures/alumna_ejemplo.json`) |
+| `documents_root` | function | `tmp_path / "Documentos"` configurado como carpeta de documentos |
+| `fake_llm` | function | `FakeAgentLLM` con guion vacío |
+| `clock` | function | `FixedClock(2026-12-18T10:00:00+01:00)` |
+| `tectonic` | session | `TectonicCompiler` real; si el binario no está, el test **falla** (no se salta) en CI y se marca `skip` solo con `MATHTUTOR_ALLOW_NO_TECTONIC=1` en local |
+| `evau_pdf` | session | ruta a un PDF real de `reference/evau-madrid/` (2024-ordinaria) |
+
+### A2.2 `FakeAgentLLM`
+```python
+# tests/fakes/llm.py
+class ScriptedTurn(BaseModel):
+    text: str = ""
+    tool_calls: list[ToolCall] = []
+
+class FakeAgentLLM:   # implementa AgentLLM (spec 03 §A1.5)
+    def __init__(self, capabilities: ModelCapabilities | None = None) -> None: ...
+    def script_turns(self, *turns: ScriptedTurn) -> None: ...          # respuestas de stream_turn en orden
+    def script_structured(self, *outputs: BaseModel | LLMError) -> None: ...
+    def fail_with(self, error: LLMError, times: int = 1) -> None: ...
+    calls: list[RecordedCall]                                           # para aserciones
+```
+- **Nivel**: el fake sustituye al **protocolo** `AgentLLM` (por encima de los reintentos), para
+  probar agente, generación e importación. La lógica interna del adaptador (reintentos, JSON inválido,
+  429, acumulación de `tool_calls`) se prueba con el `OpenAICompatibleLLM` real contra un servidor
+  HTTP simulado (`respx` sobre el cliente `openai`) que devuelve respuestas crudas.
+- Se emite en trozos (`text_delta` de 5 caracteres) para probar el streaming.
+- La app se arranca con el fake en E2E vía `MATHTUTOR_LLM=fake:<ruta_guion.json>` (solo si
+  `APP_ENV=test`; en otro entorno el arranque falla).
+
+## A3. Tests unitarios y de contrato (casos obligatorios)
+Cada fila es al menos un test; los valores exactos vienen de la spec citada.
+
+| Área | Casos | Spec |
+|---|---|---|
+| RV-07 dominio | ±0.05/0.15/0.25 por intensidad; recorte a [0,1]; valor exacto en edición | 01 RV-07 |
+| RV-08 propuestas | transiciones válidas; `aprobada→pendiente` y `descartada→aprobada` rechazadas; tipo `patron` no crea Observacion | 01 RV-08, §4.8 |
+| RV-09 nombres | caracteres prohibidos de Windows, nombres reservados (`CON`, `NUL`…), longitud, colisiones (`-2`) | 01 RV-09 |
+| RV-10 estimación inicial | concepto sin datos usa la estimación propuesta; sin estimación → `None` (gris) | 01 RV-10 |
+| Notación | tabla A2 completa ida y vuelta; coma decimal vs separador (`(1, 5)` intervalo, `(1{,}5)` número); `\{1, 5\}` → `FiniteSet` | 03 §A2 |
+| Reglas de contenido | serie de 5 = 1/1/3 ordenada; N=8 y N=3 con la fórmula; apuntes con 1 ejemplo → error; práctica < 3 → error | 03 §A3.1 |
+| Verificación | por tipo, un caso correcto y uno incorrecto; paso inválido marcado con su índice; `erf` en primitiva → mal planteado; timeout de SymPy → check fallido, no cuelgue; error típico que resulta correcto → regenerar | 03 §A4 |
+| Anti-copia | equivalente simbólico; misma estructura con otras constantes; enunciado con similitud 0.81 vs 0.79; referencia sin `expresion_principal_latex` | 03 §A9 |
+| Plantillas | enunciados sin dificultad ni "por qué"; soluciones con todo; A4 vertical en el preámbulo; escape de `%`, `&`, `_` en texto del LLM | 03 §A5 |
+| Adaptador (con `respx`) | `tool_calls` acumulados por índice en streaming; argumentos inválidos → error de herramienta y reintento (máx. 2); respaldo JSON sin `json_schema`; 429 con `Retry-After`; limitador a 40 rpm (reloj falso); `finish_reason=length` → `TRUNCATED` | 03 §A1.3 |
+| Chequeo de capacidades | cada sonda en éxito/fallo y su efecto en qué roles admite el modelo | 03 §A1.2 |
+| Importación | fusión de fragmentos por `numero_pregunta`+`apartado` con `continua_en_siguiente`; solución oficial asociada; sin visión → todas las fórmulas a revisión | 03 §A10 |
+| Briefing | ≤ 1 500 tokens (`tiktoken` `o200k_base`) con el estado de ejemplo grande; variante `log_plano` con el mismo presupuesto | 05 §11 |
+| Contrato API v2 | cada endpoint de spec 05 §14.1: códigos, esquema, `extra="forbid"`; token de sesión obligatorio | 05 §14 |
+| Contrato WS | orden `turn.started → message.delta* → … → turn.finished`; `turn.failed` y `llm.unavailable` | 05 §14.2, 03 §A11 |
+| Cypher v2 | todas las queries nuevas parametrizadas (extiende B §4.2) | 01 §4.7–4.10 |
+
+## A4. Integración (Neo4j real + SymPy + Tectonic, LLM falso)
+1. Aprobar propuesta de observación → `Observacion`, `CambioDominio`, nivel nuevo; revertir → nivel anterior.
+2. Aprobar propuesta `patron` → `PatronDeError` creado; revertirla con una Observacion que lo usa → `CONFLICT`.
+3. Generar serie (guion del fake con 5 ejercicios válidos + 1 inválido) → el inválido se regenera;
+   2 PDFs en `Ejercicios\`, nodo `Documento` con SHA-256 correcto, `:CONTIENE` a 5 `Ejercicio`.
+4. Compilación fallida (LaTeX roto a propósito) → compensación: sin archivos huérfanos ni nodo.
+5. Importar `evau_pdf` con el fake de visión → interrupt de revisión → aprobar → `Ejercicio` con
+   `fuente="evau_madrid"`, año y convocatoria del nombre de archivo; reimportar → deduplicado por SHA-256.
+6. `move_root` con archivos existentes → rutas relativas siguen resolviendo; archivo borrado a mano → `no_encontrado`.
+7. Conversación de 2 turnos con el fake: el segundo turno recibe un briefing que incluye la propuesta aprobada en el primero.
+
+## A5. Evals con modelos reales (manuales) **[Propuesta]**
+Se ejecutan a mano (`make eval-v2 …`), nunca en CI: dependen de la red, de la cuota gratuita de
+NVIDIA (~40 peticiones/min) y de que LM Studio esté abierto. Resultados en `evals/results/<fecha>-<runner>/`
+(JSON + informe Markdown), versionados.
+
+### A5.1 Dataset (`evals/dataset/v2/`)
+- `escenarios/*.json`: **12 escenarios** = estado de la alumna (observaciones, dominio, patrones) + un
+  encargo del tutor en lenguaje natural + `generar_documento_input` (la llamada a la herramienta que
+  un agente correcto haría, escrita a mano). Reparto: 6 series de ejercicios, 3 apuntes, 3 ejemplos;
+  cubren límites, derivadas, integrales y optimización; 4 con patrones de error marcados.
+- `transcripcion/*.json`: **15 preguntas** de exámenes reales con su `expresion_principal_latex` y
+  enunciado transcritos a mano (verdad de referencia), elegidas entre formatos 2017–2024 y 2025+.
+  El agente las prepara y el tutor las revisa antes del primer eval de visión.
+
+### A5.2 Runners (`evals/runners/v2/`)
+Dos modos por escenario: **agente** (el encargo entra en la conversación completa; mide también si el
+agente llama a `generar_documento` con parámetros razonables) y **directo** (se ejecuta el subflujo de
+generación con `generar_documento_input`). "Verificado a la primera" se mide siempre en el subflujo de
+generación. Los modelos sin `tools` solo corren en modo directo. Los modelos se fijan con
+`AgentLLMFactory.with_models` (spec 03 §A1.5), sin tocar `config.json`. El juez se pasa con
+`--judge proveedor:modelo` y debe ser distinto de los evaluados; sin `--judge` no hay nota de juez.
+
+| Runner | Qué hace | Métricas |
+|---|---|---|
+| `generation_quality` | ejecuta los 12 escenarios con el modelo configurado | % ejercicios verificados a la primera; reintentos por documento; % documentos completos; cumplimiento de reglas de contenido (debe ser 100 % en lo entregado); peticiones y segundos por documento |
+| `model_comparison` | `generation_quality` para cada modelo de `--models` (proveedor:modelo, lista) | las mismas, en una tabla por modelo; candidatos sin `tools` se excluyen de la conversación |
+| `vision_transcription` | importa las 15 preguntas con cada modelo de visión | % `expresion_principal_latex` equivalente con SymPy a la referencia; % enunciados con similitud > 0.9; fórmulas marcadas para revisión |
+| `briefing_experiment` | los 12 escenarios con `briefing_variant=grafo` y `=log_plano` (mismo modelo, mismo presupuesto de tokens) | % ejercicios que atacan los patrones registrados; desviación entre dificultad y dominio; repetición de material ya dado; preferencia a ciegas del tutor; juez LLM |
+
+### A5.3 Revisión a ciegas del tutor
+Cuánto revisa el tutor: en `briefing_experiment`, 12 pares (grafo vs log plano). En
+`model_comparison`, las métricas automáticas ordenan los modelos y el tutor revisa solo los **2 mejores**
+(12 pares); el resto queda descartado por métricas.
+`make eval-review RUN=<carpeta>` abre una página local que muestra, por escenario, dos documentos
+(A y B en orden aleatorio, sin indicar condición ni modelo) y guarda la preferencia (A / B / igual) y
+un comentario. El desciframiento se hace al cerrar. Sirve para `briefing_experiment` y `model_comparison`.
+
+### A5.4 Juez LLM
+Rúbrica en `evals/prompts/judge.j2` (P7): adecuación al encargo, a los patrones y al nivel; estilo
+EvAU; variedad. Escala 1–5 por criterio. **El juez es un modelo distinto del que genera**; su nota
+es secundaria: si contradice al tutor, manda el tutor.
+
+### A5.5 Umbrales
+| Métrica | Umbral | Bloquea |
+|---|---|---|
+| Alucinación matemática en material entregado | **0 %** | release |
+| Reglas de contenido en material entregado | **100 %** | release |
+| Compilación a PDF (a la primera o tras reintento) | ≥ 99 % | release |
+| Ejercicios verificados a la primera (modelo elegido) | ≥ 70 % | elección de modelo |
+| Transcripción: `expresion_principal_latex` equivalente | ≥ 90 % | elección de modelo de visión |
+| Serie de 5 ejercicios | < 90 s orientativo | no bloquea |
+
+El experimento del grafo **no tiene umbral**: su resultado (a favor, en contra o sin diferencia) es
+el hallazgo del proyecto y se documenta en `evals/results/` y en `MEMORY.md`.
+
+## A6. E2E (Playwright, UI servida en navegador)
+- La UI se prueba en Chromium servida por `uvicorn` (`APP_ENV=test`, `MATHTUTOR_LLM=fake:…`), no
+  dentro de pywebview: mismo HTML/JS que la app de escritorio.
+- Ganchos de test (solo existen con `APP_ENV=test`; con otro valor no se registran):
+  - token de sesión fijo leído de `MATHTUTOR_SESSION_TOKEN`; el servidor lo inyecta en la página como
+    lo haría pywebview (spec 05 §6.2);
+  - `POST /api/v2/_test/documents-root {path}` sustituye al diálogo nativo de carpeta;
+  - `MATHTUTOR_LLM=fake:<guion.json>` → `Settings.llm_override` (spec 03 §A12).
+- Escenarios: (1) primer arranque: elegir carpeta (vía el gancho de test) →
+  configurar LM Studio → seed; (2) conversación con tarjeta de propuesta → aprobar → el panel del
+  grafo cambia el color del concepto; (3) pedir serie → tarjeta de documento → abrir en el visor PDF.js
+  → pantalla completa; (4) panel del grafo: hover muestra el valor exacto con 2 decimales; arrastre
+  mueve la vista; (5) Ajustes: cambiar de modelo y "Probar"; (6) aviso `llm.unavailable` →
+  "Cambiar a LM Studio"; (7) KaTeX renderiza el corpus de fórmulas EvAU sin errores.
+- Capturas de pantalla de referencia por escenario (comparación visual con tolerancia) **[Propuesta]**.
+
+## A7. App de escritorio y empaquetado
+- `tests/desktop/` (solo Windows, marcador `windows`, deseleccionado por defecto en `pyproject.toml`;
+  no en CI v1). Se ejecutan con el Python de Windows del venv `.venv-win` que crea `build_windows.ps1`
+  (el `.venv` de desarrollo vive en WSL) y **no cuentan** para los umbrales de cobertura:
+  - supervisor de Neo4j: arranca, healthcheck `bolt`, se para al cerrar; puerto ocupado → otro puerto;
+  - instancia única: segundo arranque enfoca la ventana existente;
+  - token de sesión: petición sin token → 401.
+- `scripts/build_windows.ps1` **[Decisión del arquitecto: build manual]**:
+  1. crea venv limpio, instala `.[desktop]`;
+  2. descarga y verifica por SHA-256 Neo4j Community 5.26, JRE Temurin y Tectonic (versiones fijadas
+     en `scripts/desktop-deps.lock.json`);
+  3. precalienta la caché de paquetes de Tectonic compilando las plantillas de spec 03 §A5;
+  4. PyInstaller (modo carpeta) + Inno Setup;
+  5. **smoke test** del instalado: arranque en frío < 15 s hasta la ventana lista, `GET /health` = ok,
+     `MathTutor.exe smoke --out <tmp>` (comando CLI `mathtutor smoke`): verifica con SymPy y compila con
+     Tectonic una serie de ejercicios fija incluida en el paquete (`documents/fixtures/smoke_serie.json`),
+     sin red y sin LLM, y comprueba que salen los 2 PDFs;
+     cerrar y comprobar que no queda ningún proceso `java`.
+- Tamaño del instalador registrado en cada build (objetivo orientativo 400–550 MB).
+
+## A8. Infraestructura de desarrollo y CI
+- Docker sigue siendo solo para desarrollo (Neo4j de `make up`). La app de escritorio no usa Docker.
+- CI (GitHub Actions, `ubuntu-latest`) **[Propuesta]** cuando el repo tenga remoto: lint, mypy, unit,
+  contract, integración (testcontainers + Tectonic instalado), E2E con Playwright. Sin LLM real ni
+  evals. La Parte B §8 se adapta a esto; el job de evals v1 se elimina de CI.
+- Nuevos comandos (se documentan en AGENTS.md §5):
+```bash
+make test-e2e          # Playwright contra la UI en navegador con LLM falso
+make eval-v2 RUNNER=generation_quality|model_comparison|vision_transcription|briefing_experiment [MODELS=...]
+make eval-review RUN=evals/results/<carpeta>
+make build-windows     # powershell -File scripts/build_windows.ps1 (desde Windows)
+```
+
+## A9. Checklist v2
+- [ ] `FakeAgentLLM` + fixtures A2.
+- [ ] Casos A3 y A4 en verde.
+- [ ] E2E A6 en verde.
+- [ ] Dataset A5.1 (12 escenarios + 15 transcripciones revisadas por el tutor).
+- [ ] Runners A5.2, revisión a ciegas A5.3, juez A5.4.
+- [ ] `build_windows.ps1` + smoke test A7.
+- [ ] Primer `model_comparison` y `vision_transcription` ejecutados → modelos sugeridos en `config.json`.
+- [ ] `briefing_experiment` ejecutado y documentado.
+
+---
+
+# Parte B — Testing v1 **[Congelado v1; sigue vigente para el código congelado]**
+
 
 ## 1. Estrategia de Testing (Pirámide)
 
@@ -97,15 +299,18 @@ from src.mathtutor.graph.session import Neo4jSession
 from src.mathtutor.graph.repositories_impl import GraphRepositoryImpl
 from src.mathtutor.core.config import Settings
 
+
 @pytest.fixture(scope="session")
 def neo4j_container():
     """Neo4j 5.x para toda la sesión de tests."""
     with Neo4jContainer(image="neo4j:5.23", username="neo4j", password="testpass") as container:
         yield container
 
+
 @pytest.fixture(scope="session")
 def neo4j_uri(neo4j_container):
     return neo4j_container.get_connection_url()
+
 
 @pytest.fixture(scope="session")
 def neo4j_session(neo4j_uri):
@@ -113,12 +318,14 @@ def neo4j_session(neo4j_uri):
     yield session
     session.close()
 
+
 @pytest_asyncio.fixture
 async def graph_repo(neo4j_session):
     repo = GraphRepositoryImpl(neo4j_session)
     # Limpiar BD antes de cada test
     await repo.clear_database()
     yield repo
+
 
 @pytest.fixture
 def settings(neo4j_uri):
@@ -128,7 +335,7 @@ def settings(neo4j_uri):
         llm_provider="ollama",
         ollama_base_url="http://localhost:11434",
         ocr_local_enabled=False,
-        ocr_fallback_enabled=False
+        ocr_fallback_enabled=False,
     )
 ```
 
@@ -142,6 +349,7 @@ from src.mathtutor.domain.value_objects import PasoMatematico, MasterySnapshot
 from datetime import datetime
 import uuid
 
+
 @pytest.fixture
 def concepto_limite_basico():
     return Concepto(
@@ -154,8 +362,9 @@ def concepto_limite_basico():
         latex_definicion=r"\forall \epsilon > 0, \exists \delta > 0 ...",
         prerequisitos_codigos=[],
         created_at=datetime.utcnow(),
-        updated_at=datetime.utcnow()
+        updated_at=datetime.utcnow(),
     )
+
 
 @pytest.fixture
 def ejercicio_derivada_cadena(concepto_derivada_compuesta):
@@ -170,8 +379,9 @@ def ejercicio_derivada_cadena(concepto_derivada_compuesta):
         metadata_json='{"tags": ["chain_rule", "trigonometric"]}',
         solucion_canonica_latex=r"2x\cos(x^2)",
         created_at=datetime.utcnow(),
-        updated_at=datetime.utcnow()
+        updated_at=datetime.utcnow(),
     )
+
 
 @pytest.fixture
 def intento_con_error_chain_rule(ejercicio_derivada_cadena):
@@ -185,7 +395,7 @@ def intento_con_error_chain_rule(ejercicio_derivada_cadena):
         estado="pendiente",
         puntuacion=0.0,
         metadatos_ocr='{"strategy": "test", "confidence": 1.0}',
-        created_at=datetime.utcnow()
+        created_at=datetime.utcnow(),
     )
 ```
 
@@ -200,15 +410,16 @@ def intento_con_error_chain_rule(ejercicio_derivada_cadena):
 import pytest
 from src.mathtutor.domain.value_objects import PasoMatematico
 
+
 class TestPasoMatematico:
     def test_latex_valido_parseable(self):
         paso = PasoMatematico(numero=1, latex=r"\frac{d}{dx}\sin(x^2)")
         assert paso.latex == r"\frac{d}{dx}\sin(x^2)"
-    
+
     def test_latex_invalido_raise(self):
         with pytest.raises(ValueError, match="LaTeX no parseable por SymPy"):
             PasoMatematico(numero=1, latex=r"\frac{d}{dx}\sin(x^2")  # Falta llave
-    
+
     def test_latex_vacio_raise(self):
         with pytest.raises(ValueError):
             PasoMatematico(numero=1, latex="")
@@ -221,11 +432,15 @@ class TestPasoMatematico:
 from src.mathtutor.domain.rules import validate_prerequisite_dag
 from src.mathtutor.domain.entities import Concepto
 
-def test_prerequisite_dag_valido(concepto_limite_basico, concepto_limite_lateral, concepto_lhopital):
+
+def test_prerequisite_dag_valido(
+    concepto_limite_basico, concepto_limite_lateral, concepto_lhopital
+):
     # LIM-01 → LIM-02 → LIM-03 (válido)
     conceptos = [concepto_limite_basico, concepto_limite_lateral, concepto_lhopital]
     result = validate_prerequisite_dag(conceptos)
     assert result.is_success()
+
 
 def test_prerequisite_dag_ciclo_detectado(concepto_limite_basico, concepto_limite_lateral):
     # Crear ciclo artificial: LIM-01 → LIM-02 → LIM-01
@@ -245,47 +460,48 @@ import sympy as sp
 from src.mathtutor.agent.tools.error_classifier import ErrorClassifierEngine
 from src.mathtutor.domain.value_objects import StepValidation
 
+
 class TestErrorClassifierEngine:
     @pytest.fixture
     def engine(self):
         return ErrorClassifierEngine()
-    
+
     def test_detecta_chain_rule_faltante(self, engine):
         # Alumno deriva sen(x^2) → cos(x^2) (falta * 2x)
         validation = StepValidation(
             numero=1,
             latex=r"\cos(x^2)",
             descripcion="Derivada de sen(u) = cos(u)",
-            expresion_sympy=sp.cos(sp.Symbol('x')**2)
+            expresion_sympy=sp.cos(sp.Symbol("x") ** 2),
         )
-        expected = sp.diff(sp.sin(sp.Symbol('x')**2), sp.Symbol('x'))  # 2*x*cos(x^2)
-        
+        expected = sp.diff(sp.sin(sp.Symbol("x") ** 2), sp.Symbol("x"))  # 2*x*cos(x^2)
+
         result = engine.classify(validation, expected)
         assert result.is_success()
         assert result.unwrap().patron_codigo == "ERR-CHAIN-RULE"
         assert result.unwrap().confianza >= 0.9
-    
+
     def test_detecta_error_signo_integral(self, engine):
         validation = StepValidation(
             numero=1,
             latex=r"\int x^2 dx = \frac{x^2}{2}",
             descripcion="Integral de x^2",
-            expresion_sympy=sp.Symbol('x')**2 / 2
+            expresion_sympy=sp.Symbol("x") ** 2 / 2,
         )
-        expected = sp.Symbol('x')**3 / 3  # Correcto: x^3/3
-        
+        expected = sp.Symbol("x") ** 3 / 3  # Correcto: x^3/3
+
         result = engine.classify(validation, expected)
         assert result.unwrap().patron_codigo == "ERR-SIGN-ERROR"  # O ERR-ALGEBRA-SIMPLIFY
-    
+
     def test_fallback_no_categorizado(self, engine):
         validation = StepValidation(
             numero=1,
             latex=r"x = 5",
             descripcion="Conclusión aleatoria",
-            expresion_sympy=sp.Eq(sp.Symbol('x'), 5)
+            expresion_sympy=sp.Eq(sp.Symbol("x"), 5),
         )
-        expected = sp.Symbol('x')**2
-        
+        expected = sp.Symbol("x") ** 2
+
         result = engine.classify(validation, expected)
         assert result.unwrap().patron_codigo == "ERR-UNCATEGORIZED"
         assert result.unwrap().confianza == 0.5
@@ -300,18 +516,19 @@ from returns.result import Success, Failure
 from src.mathtutor.agent.tools.sympy_tool import Latex2SymPyTool
 from src.mathtutor.agent.tools.schemas import *
 
+
 class TestLatex2SymPyTool:
     @pytest.fixture
     def tool(self):
         return Latex2SymPyTool(timeout_seconds=5.0)
-    
+
     @pytest.mark.asyncio
     async def test_parse_latex_basico(self, tool):
         req = ParseLatexRequest(latex=r"x^2 + 2x + 1")
         result = await tool.parse_latex(req)
         assert isinstance(result, Success)
         assert "x**2 + 2*x + 1" in result.unwrap().expr_repr
-    
+
     @pytest.mark.asyncio
     async def test_parse_latex_fraccion(self, tool):
         req = ParseLatexRequest(latex=r"\frac{1}{x}")
@@ -319,37 +536,37 @@ class TestLatex2SymPyTool:
         assert isinstance(result, Success)
         expr = result.unwrap()
         assert "1/x" in expr.expr_repr or "x**(-1)" in expr.expr_repr
-    
+
     @pytest.mark.asyncio
     async def test_equals_simbolico_exitoso(self, tool):
         # (x+1)^2 == x^2 + 2x + 1
         p1 = await tool.parse_latex(ParseLatexRequest(latex=r"(x+1)^2"))
         p2 = await tool.parse_latex(ParseLatexRequest(latex=r"x^2 + 2x + 1"))
-        
+
         req = EqualsRequest(
             expr1_serialized=p1.unwrap().expr_serialized,
             expr2_serialized=p2.unwrap().expr_serialized,
-            method="symbolic"
+            method="symbolic",
         )
         result = await tool.equals(req)
         assert isinstance(result, Success)
         assert result.unwrap().are_equal is True
         assert result.unwrap().confidence == 1.0
-    
+
     @pytest.mark.asyncio
     async def test_equals_numerico_diferente(self, tool):
         p1 = await tool.parse_latex(ParseLatexRequest(latex=r"x + 1"))
         p2 = await tool.parse_latex(ParseLatexRequest(latex=r"x + 2"))
-        
+
         req = EqualsRequest(
             expr1_serialized=p1.unwrap().expr_serialized,
             expr2_serialized=p2.unwrap().expr_serialized,
-            method="numeric"
+            method="numeric",
         )
         result = await tool.equals(req)
         assert isinstance(result, Success)
         assert result.unwrap().are_equal is False
-    
+
     @pytest.mark.asyncio
     async def test_diff_chain_rule(self, tool):
         p = await tool.parse_latex(ParseLatexRequest(latex=r"\sin(x^2)"))
@@ -411,34 +628,70 @@ class TestCorrectionSchema:
 import re
 from src.mathtutor.graph.queries import CYPHER_QUERIES
 
+
 class TestCypherQueries:
     def test_no_string_interpolation_in_queries(self):
         """Todas las queries usan $param, nunca f-strings o %."""
         for name, query in CYPHER_QUERIES.items():
             # Buscar patrones de interpolación prohibidos
             forbidden = [
-                r'f".*\{',          # f-strings
-                r'%\{',             # % formatting
-                r'\+.*\{',          # concat con vars
-                r'format\('         # .format()
+                r'f".*\{',  # f-strings
+                r"%\{",  # % formatting
+                r"\+.*\{",  # concat con vars
+                r"format\(",  # .format()
             ]
             for pattern in forbidden:
                 matches = re.findall(pattern, query)
                 assert not matches, f"Query {name} usa interpolación prohibida: {matches}"
-    
+
     def test_all_params_prefixed_with_dollar(self):
         """Parámetros en query empiezan con $."""
         for name, query in CYPHER_QUERIES.items():
             # Encontrar todos los $param
-            params = re.findall(r'\$(\w+)', query)
+            params = re.findall(r"\$(\w+)", query)
             # Verificar que no hay identificadores sueltos que parezcan params
-            words = re.findall(r'\b[a-z_][a-z0-9_]*\b', query.lower())
+            words = re.findall(r"\b[a-z_][a-z0-9_]*\b", query.lower())
             # Heurística: palabras clave Cypher permitidas
-            cypher_keywords = {'match', 'where', 'return', 'create', 'merge', 'set', 'delete', 
-                              'detach', 'remove', 'on', 'create', 'match', 'with', 'unwind',
-                              'call', 'yield', 'as', 'by', 'limit', 'skip', 'order', 'asc', 'desc',
-                              'and', 'or', 'not', 'in', 'is', 'null', 'true', 'false',
-                              'distinct', 'count', 'sum', 'avg', 'min', 'max', 'collect'}
+            cypher_keywords = {
+                "match",
+                "where",
+                "return",
+                "create",
+                "merge",
+                "set",
+                "delete",
+                "detach",
+                "remove",
+                "on",
+                "create",
+                "match",
+                "with",
+                "unwind",
+                "call",
+                "yield",
+                "as",
+                "by",
+                "limit",
+                "skip",
+                "order",
+                "asc",
+                "desc",
+                "and",
+                "or",
+                "not",
+                "in",
+                "is",
+                "null",
+                "true",
+                "false",
+                "distinct",
+                "count",
+                "sum",
+                "avg",
+                "min",
+                "max",
+                "collect",
+            }
             for word in words:
                 if word not in cypher_keywords and word not in params and len(word) > 2:
                     # Podría ser parámetro sin $
@@ -456,6 +709,7 @@ class TestCypherQueries:
 import pytest
 from src.mathtutor.graph.repositories_impl import GraphRepositoryImpl
 
+
 @pytest.mark.integration
 class TestGraphRepositoryImpl:
     @pytest.mark.asyncio
@@ -465,35 +719,37 @@ class TestGraphRepositoryImpl:
         assert result.is_success()
         created = result.unwrap()
         assert created.codigo == "LIM-01"
-        
+
         # Get
         result = await graph_repo.get_concepto_by_codigo("LIM-01")
         assert result.is_success()
         fetched = result.unwrap()
         assert fetched.nombre == "Límite en un punto"
-    
+
     @pytest.mark.asyncio
     async def test_update_mastery_ewma(self, graph_repo, concepto_limite_basico):
         await graph_repo.create_concepto(concepto_limite_basico)
-        
+
         # Primera actualización: score 1.0 (acierto)
         result = await graph_repo.update_mastery_ewma("alumna_principal", "LIM-01", 1.0)
         assert result.is_success()
         nivel_1 = result.unwrap()
         assert 0.0 < nivel_1 <= 1.0
-        
+
         # Segunda: score 0.0 (fallo)
         result = await graph_repo.update_mastery_ewma("alumna_principal", "LIM-01", 0.0)
         assert result.is_success()
         nivel_2 = result.unwrap()
         assert nivel_2 < nivel_1  # EWMA decay
-    
+
     @pytest.mark.asyncio
-    async def test_generate_recommendations_based_on_mastery(self, graph_repo, seed_conceptos_derivadas):
+    async def test_generate_recommendations_based_on_mastery(
+        self, graph_repo, seed_conceptos_derivadas
+    ):
         # Setup: alumna con mastery bajo en DER-03 (chain rule)
         await graph_repo.update_mastery_ewma("alumna_principal", "DER-03", 0.3)
         await graph_repo.update_mastery_ewma("alumna_principal", "DER-01", 0.8)  # prereq OK
-        
+
         result = await graph_repo.generate_recommendations("alumna_principal", limit=3)
         assert result.is_success()
         recomendaciones = result.unwrap()
@@ -539,43 +795,47 @@ evals/dataset/
 ```python
 # evals/runners/precision_recall.py
 """Eval principal: Precision@1 / Recall@1 en detección de PatronDeError."""
+
 import json
 from pathlib import Path
 from src.mathtutor.agent.tools.error_classifier import ErrorClassifierEngine
 from src.mathtutor.agent.tools.sympy_tool import Latex2SymPyTool
 from src.mathtutor.domain.value_objects import StepValidation
 
+
 class HallucinationEvalRunner:
     def __init__(self):
         self.classifier = ErrorClassifierEngine()
         self.sympy = Latex2SymPyTool()
-    
+
     async def run_chain_rule_eval(self) -> dict:
         dataset_path = Path("evals/dataset/evau_errors/chain_rule_variants.jsonl")
         cases = [json.loads(line) for line in dataset_path.read_text().splitlines()]
-        
+
         tp = fp = fn = 0
         for case in cases:
             # Parsear input y expected con SymPy
             input_parse = await self.sympy.parse_latex(ParseLatexRequest(latex=case["input_latex"]))
-            expected_parse = await self.sympy.parse_latex(ParseLatexRequest(latex=case["expected_latex"]))
-            
+            expected_parse = await self.sympy.parse_latex(
+                ParseLatexRequest(latex=case["expected_latex"])
+            )
+
             if input_parse.is_failure() or expected_parse.is_failure():
                 continue  # Skip parse errors
-            
+
             validation = StepValidation(
                 numero=1,
                 latex=case["input_latex"],
                 descripcion="",
-                expresion_sympy=input_parse.unwrap().expr_serialized
+                expresion_sympy=input_parse.unwrap().expr_serialized,
             )
-            
+
             result = self.classifier.classify(validation, expected_parse.unwrap().expr_serialized)
-            
+
             if result.is_success():
                 pred = result.unwrap().patron_codigo
                 expected = case["patron_esperado"]
-                
+
                 if pred == expected:
                     tp += 1
                 else:
@@ -583,46 +843,50 @@ class HallucinationEvalRunner:
                     fn += 1  # También es FN para la clase esperada
             else:
                 fn += 1
-        
+
         precision = tp / (tp + fp) if (tp + fp) > 0 else 0.0
         recall = tp / (tp + fn) if (tp + fn) > 0 else 0.0
         f1 = 2 * precision * recall / (precision + recall) if (precision + recall) > 0 else 0.0
-        
+
         return {
             "dataset": "chain_rule_variants",
             "total_cases": len(cases),
-            "tp": tp, "fp": fp, "fn": fn,
+            "tp": tp,
+            "fp": fp,
+            "fn": fn,
             "precision": precision,
             "recall": recall,
             "f1": f1,
             "target_precision": 0.92,
             "target_recall": 0.88,
-            "passed": precision >= 0.92 and recall >= 0.88
+            "passed": precision >= 0.92 and recall >= 0.88,
         }
+
 
 # evals/runners/hallucination_check.py
 """Verifica tasa de alucinación matemática = 0% (SymPy oracle)."""
 import pytest
 
+
 class HallucinationChecker:
     """Test que el agente NUNCA valida matemáticas sin SymPy."""
-    
+
     @pytest.mark.asyncio
     async def test_correct_node_never_uses_llm_for_math(self, mock_llm, sympy_tool):
         """CorrectNode solo llama a SymPyTool, nunca a LLM para validar."""
         from src.mathtutor.agent.nodes.correct import CorrectNode
-        
+
         node = CorrectNode(sympy_tool=sympy_tool, exercise_repo=mock_repo)
         state = AgentState(..., ocr_result=OCRResult(pasos=[PasoMatematico(latex=r"\cos(x^2)")]))
-        
+
         # Espiar llamadas
-        with patch.object(sympy_tool, 'equals', wraps=sympy_tool.equals) as spy_sympy:
-            with patch.object(mock_llm, 'generate') as spy_llm:
+        with patch.object(sympy_tool, "equals", wraps=sympy_tool.equals) as spy_sympy:
+            with patch.object(mock_llm, "generate") as spy_llm:
                 await node(state)
-                
+
                 assert spy_sympy.called
                 assert not spy_llm.called, "LLM llamado para validación matemática (PROHIBIDO P1)"
-    
+
     @pytest.mark.asyncio
     async def test_sympy_oracle_accuracy(self, sympy_tool):
         """SymPyTool debe ser 100% preciso en equivalencias conocidas."""
@@ -633,15 +897,17 @@ class HallucinationChecker:
             (r"\int x dx", r"\frac{x^2}{2}", True),
             (r"x + 1", r"x + 2", False),
         ]
-        
+
         for latex1, latex2, expected_equal in test_cases:
             p1 = await sympy_tool.parse_latex(ParseLatexRequest(latex=latex1))
             p2 = await sympy_tool.parse_latex(ParseLatexRequest(latex=latex2))
-            result = await sympy_tool.equals(EqualsRequest(
-                expr1_serialized=p1.unwrap().expr_serialized,
-                expr2_serialized=p2.unwrap().expr_serialized,
-                method="both"
-            ))
+            result = await sympy_tool.equals(
+                EqualsRequest(
+                    expr1_serialized=p1.unwrap().expr_serialized,
+                    expr2_serialized=p2.unwrap().expr_serialized,
+                    method="both",
+                )
+            )
             assert result.is_success()
             assert result.unwrap().are_equal == expected_equal, f"Fallo: {latex1} vs {latex2}"
 ```
@@ -657,8 +923,8 @@ EVAL_THRESHOLDS = {
     "recall_lhopital": 0.85,
     "precision_overall": 0.90,
     "recall_overall": 0.85,
-    "hallucination_rate": 0.0,        # CERO tolerancia
-    "latency_p95_correction_ms": 3000, # < 3s P95
+    "hallucination_rate": 0.0,  # CERO tolerancia
+    "latency_p95_correction_ms": 3000,  # < 3s P95
     "ocr_confidence_mean": 0.85,
     "exercise_generation_success_rate": 0.80,  # 80% generaciones válidas en 1er intento
 }
@@ -1123,15 +1389,15 @@ async def main():
         await repo.create_concepto(concepto)
         print(f"✅ Creado: {c['codigo']} - {c['nombre']}")
     
-    # Crear relaciones PREREQUISITE_OF
+    # Crear relaciones PREREQUISITE_OF: (prerrequisito)-[:PREREQUISITE_OF]->(dependiente)
     for c in CONCEPTOS_MATE_II:
         for prereq in c["prereqs"]:
             await session.run("""
                 MATCH (a:Concepto {codigo: $from}), (b:Concepto {codigo: $to})
                 MERGE (a)-[r:PREREQUISITE_OF]->(b)
                 SET r.tipo = 'hard', r.peso = 1.0
-            """, from=c["codigo"], to=prereq)
-            print(f"🔗 {c['codigo']} → {prereq}")
+            """, from=prereq, to=c["codigo"])
+            print(f"🔗 {prereq} → {c['codigo']}")
     
     print("\n✅ Seed completado. Verificar DAG: make check-dag")
     session.close()

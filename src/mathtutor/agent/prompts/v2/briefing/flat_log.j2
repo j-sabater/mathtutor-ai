@@ -1,0 +1,21 @@
+{% from 'briefing/_macros.j2' import nivel, observacion, pendientes_block %}
+# Memoria aprobada de la alumna
+Bloque actual: {{ bloque_actual or 'sin definir' }}
+
+## Niveles de dominio (0-1)
+{% for c in conceptos %}
+- {{ c.codigo }} {{ c.nombre }}: {{ nivel(c.nivel) }}
+{% else %}
+(sin niveles registrados)
+{% endfor %}
+
+## Registro de observaciones (más recientes primero)
+{% for o in observaciones %}
+{{ observacion(o) }}
+{% else %}
+(sin observaciones)
+{% endfor %}
+{% if pendientes or pendientes_omitidas %}
+
+{{ pendientes_block(pendientes, pendientes_omitidas) }}
+{% endif %}

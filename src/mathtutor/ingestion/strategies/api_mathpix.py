@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import httpx
-from returns.result import Result, Success, Failure
+from returns.result import Failure, Result, Success
 
-from mathtutor.ingestion.strategies.protocol import OCRStrategy, OCRRequest, OCRResponse, OCRError
+from mathtutor.ingestion.strategies.protocol import OCRError, OCRRequest, OCRResponse, OCRStrategy
 
 
 class MathpixStrategy(OCRStrategy):
@@ -35,28 +35,31 @@ class MathpixStrategy(OCRStrategy):
                     "app_id": self.app_id,
                     "app_key": self.app_key,
                 },
-                data={"options_json": '{"math_inline_delimiters": ["$", "$"]}'}
+                data={"options_json": '{"math_inline_delimiters": ["$", "$"]}'},
             )
             resp.raise_for_status()
             data = resp.json()
 
-            return Success(OCRResponse(
-                latex_raw=data.get("latex", ""),
-                confidence=data.get("confidence", 0.95),
-                strategy_name=self.name,
-                metadata={"mathpix_id": data.get("latex_id")}
-            ))
+            return Success(
+                OCRResponse(
+                    latex_raw=data.get("latex", ""),
+                    confidence=data.get("confidence", 0.95),
+                    strategy_name=self.name,
+                    metadata={"mathpix_id": data.get("latex_id")},
+                )
+            )
         except httpx.HTTPStatusError as e:
-            return Failure(OCRError(
-                code="API_OCR_FAILED",
-                message=f"HTTP {e.response.status_code}: {e.response.text}",
-                strategy=self.name,
-                recoverable=False
-            ))
+            return Failure(
+                OCRError(
+                    code="API_OCR_FAILED",
+                    message=f"HTTP {e.response.status_code}: {e.response.text}",
+                    strategy=self.name,
+                    recoverable=False,
+                )
+            )
         except Exception as e:
-            return Failure(OCRError(
-                code="API_OCR_ERROR",
-                message=str(e),
-                strategy=self.name,
-                recoverable=False
-            ))
+            return Failure(
+                OCRError(
+                    code="API_OCR_ERROR", message=str(e), strategy=self.name, recoverable=False
+                )
+            )

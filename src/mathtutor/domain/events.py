@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 from uuid import uuid4
 
@@ -14,7 +14,7 @@ def generate_event_id() -> str:
 
 
 def now_utc() -> datetime:
-    return datetime.utcnow()
+    return datetime.now(UTC)
 
 
 class DomainEvent(BaseModel):
@@ -26,82 +26,172 @@ class DomainEvent(BaseModel):
     event_type: str
     timestamp: datetime = Field(default_factory=now_utc)
     trace_id: str
-    payload: dict
+    payload: dict[str, Any]
 
 
 class IntentoCreado(DomainEvent):
     """Emitido tras ingesta OCR exitosa."""
 
     event_type: Literal["IntentoCreado"] = "IntentoCreado"
-    payload: Annotated[dict, Field(..., description={
-        "intento_id": "str",
-        "ejercicio_id": "str",
-        "alumna_id": "str",
-        "estado": "str",
-    })]
+    payload: Annotated[
+        dict[str, Any],
+        Field(
+            ...,
+            description={
+                "intento_id": "str",
+                "ejercicio_id": "str",
+                "alumna_id": "str",
+                "estado": "str",
+            },
+        ),
+    ]
 
 
 class IntentoCorregido(DomainEvent):
     """Emitido tras corrección completa (SymPy + LLM)."""
 
     event_type: Literal["IntentoCorregido"] = "IntentoCorregido"
-    payload: Annotated[dict, Field(..., description={
-        "intento_id": "str",
-        "puntuacion": "float",
-        "errores": "list[PatronErrorRef]",
-        "duracion_ms": "int",
-    })]
+    payload: Annotated[
+        dict[str, Any],
+        Field(
+            ...,
+            description={
+                "intento_id": "str",
+                "puntuacion": "float",
+                "errores": "list[PatronErrorRef]",
+                "duracion_ms": "int",
+            },
+        ),
+    ]
 
 
 class MasteryActualizado(DomainEvent):
     """Emitido tras recálculo EWMA de mastery."""
 
     event_type: Literal["MasteryActualizado"] = "MasteryActualizado"
-    payload: Annotated[dict, Field(..., description={
-        "alumna_id": "str",
-        "concepto_codigo": "str",
-        "nivel_anterior": "float",
-        "nivel_nuevo": "float",
-        "delta": "float",
-    })]
+    payload: Annotated[
+        dict[str, Any],
+        Field(
+            ...,
+            description={
+                "alumna_id": "str",
+                "concepto_codigo": "str",
+                "nivel_anterior": "float",
+                "nivel_nuevo": "float",
+                "delta": "float",
+            },
+        ),
+    ]
 
 
 class PatronErrorDetectado(DomainEvent):
     """Emitido al detectar patrón de error (primera vez o recurrencia)."""
 
     event_type: Literal["PatronErrorDetectado"] = "PatronErrorDetectado"
-    payload: Annotated[dict, Field(..., description={
-        "intento_id": "str",
-        "patron_codigo": "str",
-        "paso": "int",
-        "confianza": "float",
-        "nueva_instancia": "bool",
-    })]
+    payload: Annotated[
+        dict[str, Any],
+        Field(
+            ...,
+            description={
+                "intento_id": "str",
+                "patron_codigo": "str",
+                "paso": "int",
+                "confianza": "float",
+                "nueva_instancia": "bool",
+            },
+        ),
+    ]
 
 
 class EjercicioRecomendado(DomainEvent):
     """Emitido cuando el agente genera una recomendación."""
 
     event_type: Literal["EjercicioRecomendado"] = "EjercicioRecomendado"
-    payload: Annotated[dict, Field(..., description={
-        "alumna_id": "str",
-        "ejercicio_id": "str",
-        "concepto_objetivo": "str",
-        "razon": "str",
-        "prioridad": "int",
-    })]
+    payload: Annotated[
+        dict[str, Any],
+        Field(
+            ...,
+            description={
+                "alumna_id": "str",
+                "ejercicio_id": "str",
+                "concepto_objetivo": "str",
+                "razon": "str",
+                "prioridad": "int",
+            },
+        ),
+    ]
 
 
 class ApunteGenerado(DomainEvent):
     """Emitido al completar generación de apunte personalizado."""
 
     event_type: Literal["ApunteGenerado"] = "ApunteGenerado"
-    payload: Annotated[dict, Field(..., description={
-        "alumna_id": "str",
-        "conceptos_cubiertos": "list[str]",
-        "patrones_abordados": "list[str]",
-        "url_pdf": "str",
-    })]
+    payload: Annotated[
+        dict[str, Any],
+        Field(
+            ...,
+            description={
+                "alumna_id": "str",
+                "conceptos_cubiertos": "list[str]",
+                "patrones_abordados": "list[str]",
+                "url_pdf": "str",
+            },
+        ),
+    ]
+
+
+class PropuestaCreada(DomainEvent):
+    """El agente crea una propuesta (v2)."""
+
+    event_type: Literal["PropuestaCreada"] = "PropuestaCreada"
+    payload: Annotated[
+        dict[str, Any],
+        Field(
+            ...,
+            description={
+                "propuesta_id": "str",
+                "conversacion_id": "str",
+                "tipo": "str",
+                "cambios": "list[CambioPropuesto]",
+                "patrones": "list[str]",
+            },
+        ),
+    ]
+
+
+class PropuestaAprobada(DomainEvent):
+    """El tutor aprueba una propuesta (v2)."""
+
+    event_type: Literal["PropuestaAprobada"] = "PropuestaAprobada"
+    payload: Annotated[
+        dict[str, Any],
+        Field(
+            ...,
+            description={
+                "propuesta_id": "str",
+                "observacion_id": "str",
+                "cambios": "list[CambioDominio]",
+                "editada": "bool",
+            },
+        ),
+    ]
+
+
+class PropuestaDescartada(DomainEvent):
+    """El tutor descarta una propuesta (v2)."""
+
+    event_type: Literal["PropuestaDescartada"] = "PropuestaDescartada"
+    payload: Annotated[dict[str, Any], Field(..., description={"propuesta_id": "str"})]
+
+
+class PropuestaRevertida(DomainEvent):
+    """El tutor revierte una propuesta aprobada (v2)."""
+
+    event_type: Literal["PropuestaRevertida"] = "PropuestaRevertida"
+    payload: Annotated[
+        dict[str, Any],
+        Field(..., description={"propuesta_id": "str", "cambios_inversos": "list[CambioDominio]"}),
+    ]
 
 
 # Factory functions para crear eventos con payload tipado
@@ -127,7 +217,7 @@ def create_intento_corregido(
     trace_id: str,
     intento_id: str,
     puntuacion: float,
-    errores: list[dict],
+    errores: list[dict[str, Any]],
     duracion_ms: int,
 ) -> IntentoCorregido:
     return IntentoCorregido(

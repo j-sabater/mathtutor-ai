@@ -20,6 +20,12 @@ dependencies = [
     "jinja2>=3.1.0",
     "typer>=0.15.0",
     "python-dotenv>=1.0.0",
+    "openai>=1.58.0",
+    "tiktoken>=0.8.0",
+    "langgraph>=1.2.0",
+    "langchain-core>=0.3.0",
+    "langgraph-checkpoint-sqlite>=3.1.0",
+    "aiosqlite>=0.20.0",
 ]
 
 [project.optional-dependencies]
@@ -33,13 +39,14 @@ dev = [
     "types-requests>=2.32.0",
     "pre-commit>=3.8.0",
     "testcontainers>=4.10.0",
+    "respx>=0.22.0",
 ]
 anthropic = ["anthropic>=0.49.0"]
-openai = ["openai>=1.58.0"]
+openai = []  # openai ya es dependencia base (v2)
 ollama = ["ollama>=0.4.0"]
 ocr-local = ["pix2text>=1.1.0"]
-ocr-api = ["mathpix>=1.0.0"]
-langgraph = ["langgraph>=0.2.0", "langchain-core>=0.3.0"]
+ocr-api = ["requests>=2.32.0"]
+langgraph = []  # langgraph ya es dependencia base (v2)
 
 [build-system]
 requires = ["setuptools>=75.0.0", "wheel"]
@@ -48,12 +55,14 @@ build-backend = "setuptools.build_meta"
 [tool.ruff]
 target-version = "py311"
 line-length = 100
+exclude = [".venv", "dist", "build", "*.egg-info", ".git", "__pycache__", "*.md", ".mypy_cache", ".pytest_cache"]
+src = ["src"]
+
+[tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B", "C4", "PTH", "T20", "PERF", "SIM", "RET"]
 ignore = ["S101", "PTH123"]
 fixable = ["E", "F", "W", "I", "UP", "B", "C4"]
 unfixable = ["S101", "PTH123"]
-exclude = [".venv", "dist", "build", "*.egg-info", ".git", "__pycache__", ".mypy_cache", ".pytest_cache"]
-src = ["src"]
 
 [tool.ruff.format]
 quote-style = "double"
@@ -63,7 +72,6 @@ line-ending = "lf"
 
 [tool.ruff.lint.isort]
 known-first-party = ["mathtutor"]
-import-headings = ["FUTURE", "STDLIB", "THIRDPARTY", "FIRSTPARTY", "LOCALFOLDER"]
 
 [tool.mypy]
 strict = true
@@ -79,7 +87,8 @@ show_error_codes = true
 pretty = true
 namespace_packages = true
 explicit_package_bases = true
-enable_error_code = ["ignore-without-action"]
+mypy_path = "src"
+enable_error_code = ["ignore-without-code"]
 
 [[tool.mypy.overrides]]
 module = "sympy.*"
@@ -97,8 +106,14 @@ ignore_missing_imports = true
 module = "returns.*"
 ignore_missing_imports = true
 
+# Dependencias opcionales (extras anthropic/openai/ollama/ocr-local): pueden no estar
+# instaladas en el entorno donde corre mypy.
+[[tool.mypy.overrides]]
+module = ["anthropic.*", "openai.*", "ollama.*", "pix2text.*"]
+ignore_missing_imports = true
+
 [tool.pytest.ini_options]
-asyncio_mode = "auto"
+asyncio_mode = "strict"
 testpaths = ["tests"]
 python_files = ["test_*.py"]
 python_classes = ["Test*"]
@@ -129,3 +144,6 @@ mathtutor-seed = "scripts.seed_graph:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 include = ["mathtutor*"]
+
+[tool.setuptools.package-data]
+mathtutor = ["py.typed", "graph/queries/*.cypher", "agent/prompts/versions/**/*.j2", "agent/prompts/v2/**/*.j2", "llm/assets/*.png"]

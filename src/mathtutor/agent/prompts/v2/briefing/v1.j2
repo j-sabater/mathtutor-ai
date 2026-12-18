@@ -1,0 +1,45 @@
+{% from 'briefing/_macros.j2' import nivel, observacion, pendientes_block %}
+# Memoria aprobada de la alumna
+Bloque actual: {{ bloque_actual or 'sin definir' }}
+
+## Niveles de dominio (0-1)
+{% for c in conceptos %}
+- {{ c.codigo }} {{ c.nombre }}: {{ nivel(c.nivel) }}
+{% else %}
+(sin niveles registrados)
+{% endfor %}
+{% if observaciones %}
+
+## Observaciones recientes
+{% for o in observaciones %}
+{{ observacion(o) }}
+{% endfor %}
+{% endif %}
+{% for f in focos %}
+
+### {{ f.codigo }} {{ f.nombre }} (bloque {{ f.bloque }}, nivel {{ nivel(f.nivel) }}{% if f.frecuencia_evau %}, frecuencia EvAU {{ f.frecuencia_evau }}{% endif %})
+{% if f.prerrequisitos %}
+Prerrequisitos:
+{% for q in f.prerrequisitos %}
+- {{ q.codigo }} {{ q.nombre }}: {{ nivel(q.nivel) }}{% if q.nivel is not none and q.nivel < 0.7 %} (débil <0.7){% endif %}
+
+{% endfor %}
+{% endif %}
+{% if f.observaciones %}
+Observaciones del concepto:
+{% for o in f.observaciones %}
+{{ observacion(o) }}
+{% endfor %}
+{% endif %}
+{% if f.documentos %}
+Documentos generados:
+{% for d in f.documentos %}
+- {{ d.fecha.strftime('%Y-%m-%d') }} {{ d.tipo }} "{{ d.titulo }}"{% for v in d.valoraciones %} {{ v }}{% endfor %}
+
+{% endfor %}
+{% endif %}
+{% endfor %}
+{% if pendientes or pendientes_omitidas %}
+
+{{ pendientes_block(pendientes, pendientes_omitidas) }}
+{% endif %}

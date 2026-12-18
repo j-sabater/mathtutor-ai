@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Protocol
+from typing import Any, Protocol
+
 from pydantic import BaseModel, ConfigDict, Field
 from returns.result import Result
 
@@ -12,7 +13,8 @@ class OCRRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
     images: list[bytes]  # Bytes de imagen/PDF
-    context: dict = Field(default_factory=dict)  # tipo_ejercicio, conceptos_esperados, etc.
+    # tipo_ejercicio, conceptos_esperados, etc.
+    context: dict[str, Any] = Field(default_factory=dict)
 
 
 class OCRResponse(BaseModel):
@@ -22,7 +24,7 @@ class OCRResponse(BaseModel):
     latex_raw: str
     confidence: float
     strategy_name: str
-    metadata: dict = Field(default_factory=dict)
+    metadata: dict[str, Any] = Field(default_factory=dict)
 
 
 class OCRError(BaseModel):

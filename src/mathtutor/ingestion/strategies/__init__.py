@@ -1,10 +1,10 @@
 """Estrategias OCR: Protocol e implementaciones."""
 
 from mathtutor.ingestion.strategies.protocol import (
-    OCRStrategy,
+    OCRError,
     OCRRequest,
     OCRResponse,
-    OCRError,
+    OCRStrategy,
 )
 
 __all__ = [

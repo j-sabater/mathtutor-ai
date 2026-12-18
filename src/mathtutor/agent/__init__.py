@@ -2,10 +2,10 @@
 
 from mathtutor.agent.state import (
     AgentState,
-    OCRResult,
-    StepValidation,
     ErrorClassification,
     GraphUpdateResult,
+    OCRResult,
+    StepValidation,
     StreamChunk,
 )
 

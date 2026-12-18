@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from typing import Annotated, Any, Literal
+
 from pydantic import BaseModel, ConfigDict, Field
-from typing import Annotated, Literal
 
 
 class ConceptoProgress(BaseModel):
@@ -42,4 +43,4 @@ class ProgressResponse(BaseModel):
     conceptos: list[ConceptoProgress]
     patrones_error_top: list[PatronErrorFrequency]
     racha_actual: int
-    siguiente_recomendacion: dict | None  # {ejercicio_id, concepto, razon}
+    siguiente_recomendacion: dict[str, Any] | None  # {ejercicio_id, concepto, razon}

@@ -2,16 +2,17 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+from typing import Any
+
 import anthropic
-from typing import AsyncIterator
-from returns.result import Result, Success, Failure
+from returns.result import Failure, Result, Success
 
 from mathtutor.llm.protocol import (
-    LLMProtocol,
-    ToolCallingLLM,
+    LLMError,
     LLMRequest,
     LLMResponse,
-    LLMError,
+    ToolCallingLLM,
 )
 
 
@@ -24,7 +25,11 @@ class AnthropicAdapter(ToolCallingLLM):
         if not api_key:
             raise ValueError("ANTHROPIC_API_KEY es requerido")
         self.client = anthropic.AsyncAnthropic(api_key=api_key)
-        self.model_name = model
+        self._model_name = model
+
+    @property
+    def model_name(self) -> str:
+        return self._model_name
 
     async def generate(self, request: LLMRequest) -> Result[LLMResponse, LLMError]:
         try:
@@ -41,29 +46,35 @@ class AnthropicAdapter(ToolCallingLLM):
                 stop_sequences=request.stop_sequences or None,
             )
 
-            return Success(LLMResponse(
-                text=resp.content[0].text if resp.content else "",
-                usage={
-                    "input_tokens": resp.usage.input_tokens,
-                    "output_tokens": resp.usage.output_tokens,
-                },
-                model=self.model_name,
-                provider=self.provider_name,
-            ))
+            return Success(
+                LLMResponse(
+                    text=resp.content[0].text if resp.content else "",
+                    usage={
+                        "input_tokens": resp.usage.input_tokens,
+                        "output_tokens": resp.usage.output_tokens,
+                    },
+                    model=self.model_name,
+                    provider=self.provider_name,
+                )
+            )
         except anthropic.APIError as e:
-            return Failure(LLMError(
-                code="ANTHROPIC_API_ERROR",
-                message=str(e),
-                provider=self.provider_name,
-                recoverable=e.status_code in (429, 500, 503),
-            ))
+            return Failure(
+                LLMError(
+                    code="ANTHROPIC_API_ERROR",
+                    message=str(e),
+                    provider=self.provider_name,
+                    recoverable=e.status_code in (429, 500, 503),
+                )
+            )
         except Exception as e:
-            return Failure(LLMError(
-                code="ANTHROPIC_UNEXPECTED_ERROR",
-                message=str(e),
-                provider=self.provider_name,
-                recoverable=False,
-            ))
+            return Failure(
+                LLMError(
+                    code="ANTHROPIC_UNEXPECTED_ERROR",
+                    message=str(e),
+                    provider=self.provider_name,
+                    recoverable=False,
+                )
+            )
 
     async def stream(self, request: LLMRequest) -> AsyncIterator[str]:
         messages = []
@@ -85,20 +96,21 @@ class AnthropicAdapter(ToolCallingLLM):
 
     async def chat_with_tools(
         self,
-        messages: list[dict],
+        messages: list[dict[str, Any]],
         tools: list[ToolCallingLLM.Tool],
         tool_choice: str = "auto",
-        response_format: dict | None = None,
+        response_format: dict[str, Any] | None = None,
     ) -> Result[LLMResponse, LLMError]:
         try:
             # Convertir tools a formato Anthropic
-            anthropic_tools = []
-            for tool in tools:
-                anthropic_tools.append({
+            anthropic_tools = [
+                {
                     "name": tool.name,
                     "description": tool.description,
                     "input_schema": tool.parameters,
-                })
+                }
+                for tool in tools
+            ]
 
             resp = await self.client.messages.create(
                 model=self.model_name,
@@ -107,19 +119,23 @@ class AnthropicAdapter(ToolCallingLLM):
                 tool_choice=tool_choice,
             )
 
-            return Success(LLMResponse(
-                text=resp.content[0].text if resp.content else "",
-                usage={
-                    "input_tokens": resp.usage.input_tokens,
-                    "output_tokens": resp.usage.output_tokens,
-                },
-                model=self.model_name,
-                provider=self.provider_name,
-            ))
+            return Success(
+                LLMResponse(
+                    text=resp.content[0].text if resp.content else "",
+                    usage={
+                        "input_tokens": resp.usage.input_tokens,
+                        "output_tokens": resp.usage.output_tokens,
+                    },
+                    model=self.model_name,
+                    provider=self.provider_name,
+                )
+            )
         except anthropic.APIError as e:
-            return Failure(LLMError(
-                code="ANTHROPIC_API_ERROR",
-                message=str(e),
-                provider=self.provider_name,
-                recoverable=e.status_code in (429, 500, 503),
-            ))
+            return Failure(
+                LLMError(
+                    code="ANTHROPIC_API_ERROR",
+                    message=str(e),
+                    provider=self.provider_name,
+                    recoverable=e.status_code in (429, 500, 503),
+                )
+            )

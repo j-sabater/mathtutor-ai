@@ -1,0 +1,2 @@
+# Todo el repo en LF (ruff exige line-ending = "lf"; scripts se ejecutan en WSL)
+* text=auto eol=lf

@@ -2,15 +2,13 @@
 
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
-from typing import AsyncGenerator, Any, Callable, TypeVar
+from collections.abc import AsyncGenerator, Callable
 from dataclasses import dataclass
+from typing import Any, TypeVar
 
-from neo4j import AsyncDriver, AsyncSession, AsyncTransaction, AsyncGraphDatabase
-from neo4j.exceptions import Neo4jError
+from neo4j import AsyncDriver, AsyncGraphDatabase, AsyncSession, AsyncTransaction
 
 from mathtutor.core.config import settings
-from mathtutor.core.exceptions import GraphTransactionError
 from mathtutor.core.logging import get_logger
 
 logger = get_logger(__name__)
@@ -21,6 +19,7 @@ T = TypeVar("T")
 @dataclass
 class Neo4jConfig:
     """Configuración de conexión Neo4j."""
+
     uri: str = settings.neo4j_uri
     user: str = settings.neo4j_user
     password: str = settings.neo4j_password
@@ -51,7 +50,9 @@ class Neo4jSessionManager:
         )
         # Verify connectivity (async in neo4j 6.x)
         await self._driver.verify_connectivity()
-        logger.info("neo4j_driver_initialized", uri=self._config.uri, database=self._config.database)
+        logger.info(
+            "neo4j_driver_initialized", uri=self._config.uri, database=self._config.database
+        )
 
     async def close(self) -> None:
         """Cierra el driver."""
@@ -75,6 +76,7 @@ class Neo4jSessionManager:
         """Ejecuta query de lectura simple (auto-commit) y retorna lista de records como dicts."""
         if self._driver is None:
             await self.initialize()
+        assert self._driver is not None
 
         session = self._driver.session(**kwargs)
         try:
@@ -92,6 +94,7 @@ class Neo4jSessionManager:
         """Ejecuta query de escritura en transacción explícita y retorna resultado."""
         if self._driver is None:
             await self.initialize()
+        assert self._driver is not None
 
         session = self._driver.session(**kwargs)
         try:
@@ -115,6 +118,7 @@ class Neo4jSessionManager:
         """Ejecuta trabajo personalizado en transacción de escritura explícita."""
         if self._driver is None:
             await self.initialize()
+        assert self._driver is not None
 
         session = self._driver.session(**kwargs)
         try:
@@ -137,6 +141,7 @@ class Neo4jSessionManager:
         """Ejecuta trabajo personalizado en transacción de lectura explícita."""
         if self._driver is None:
             await self.initialize()
+        assert self._driver is not None
 
         session = self._driver.session(**kwargs)
         try:
@@ -184,6 +189,7 @@ async def get_neo4j_session() -> AsyncGenerator[AsyncSession, None]:
     manager = get_session_manager()
     if manager._driver is None:
         await manager.initialize()
+    assert manager._driver is not None
     session = manager._driver.session()
     try:
         yield session
@@ -196,6 +202,7 @@ async def get_neo4j_transaction() -> AsyncGenerator[AsyncTransaction, None]:
     manager = get_session_manager()
     if manager._driver is None:
         await manager.initialize()
+    assert manager._driver is not None
     session = manager._driver.session()
     try:
         tx = await session.begin_transaction()

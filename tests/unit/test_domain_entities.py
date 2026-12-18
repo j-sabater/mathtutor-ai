@@ -6,11 +6,18 @@ import pytest
 from pydantic import ValidationError
 
 from mathtutor.domain.entities import (
-    Concepto, Ejercicio, Intento, PatronDeError, User,
-    BloqueConcepto, TipoEjercicio, EstadoIntento, FuenteEjercicio,
-    TipoPrerequisito, RolUsuario,
+    BloqueConcepto,
+    Concepto,
+    Ejercicio,
+    EstadoIntento,
+    FuenteEjercicio,
+    Intento,
+    PatronDeError,
+    RolUsuario,
+    TipoEjercicio,
+    User,
 )
-from mathtutor.domain.value_objects import PasoMatematico, LatexString
+from mathtutor.domain.value_objects import LatexString, PasoMatematico
 
 
 class TestConcepto:
@@ -142,8 +149,16 @@ class TestLatexString:
         assert str(latex) == r"\frac{d}{dx}x^2"
 
     def test_invalid_latex_raises(self):
-        with pytest.raises(ValidationError):
-            LatexString("invalid\\latex{")  # LaTeX malformed
+        # LatexString validation only triggers through Pydantic model validation
+        from pydantic import BaseModel, ConfigDict
+        from pydantic_core import ValidationError as PydanticValidationError
+
+        class TestModel(BaseModel):
+            model_config = ConfigDict(extra="forbid")
+            latex: LatexString
+
+        with pytest.raises(PydanticValidationError):
+            TestModel(latex="invalid\\latex{")  # LaTeX malformed
 
 
 class TestPasoMatematico:

@@ -2,39 +2,44 @@
 
 from __future__ import annotations
 
-from returns.result import Result, Success, Failure
+from typing import Any
 
-from mathtutor.llm.protocol import LLMProtocol, LLMError
+from returns.result import Failure, Result, Success
+
 from mathtutor.core.config import settings
+from mathtutor.llm.protocol import LLMError, LLMProtocol
 
 
 class LLMFactory:
     """Factory que crea instancias de proveedores LLM."""
 
     @staticmethod
-    def create(provider: str | None = None, **kwargs) -> Result[LLMProtocol, LLMError]:
-        provider = provider or settings.llm_provider
+    def create(provider: str | None = None, **kwargs: Any) -> Result[LLMProtocol, LLMError]:
+        provider = provider or settings.v1_llm_provider
 
         if provider == "anthropic":
             return Success(_create_anthropic(**kwargs))
-        elif provider == "openai":
+        if provider == "openai":
             return Success(_create_openai(**kwargs))
-        elif provider == "ollama":
+        if provider == "ollama":
             return Success(_create_ollama(**kwargs))
-        else:
-            return Failure(LLMError(
+        return Failure(
+            LLMError(
                 code="UNKNOWN_PROVIDER",
                 message=f"Proveedor no soportado: {provider}",
                 provider="factory",
-                recoverable=False
-            ))
+                recoverable=False,
+            )
+        )
 
 
-def _create_anthropic(**kwargs) -> LLMProtocol:
+def _create_anthropic(**kwargs: Any) -> LLMProtocol:
     try:
-        import anthropic
-    except ImportError:
-        raise RuntimeError("anthropic package not installed. Install with: pip install mathtutor-ai[anthropic]")
+        import anthropic  # noqa: F401
+    except ImportError as e:
+        raise RuntimeError(
+            "anthropic package not installed. Install with: pip install mathtutor-ai[anthropic]"
+        ) from e
 
     from mathtutor.llm.adapters.anthropic_adapter import AnthropicAdapter
 
@@ -44,11 +49,13 @@ def _create_anthropic(**kwargs) -> LLMProtocol:
     )
 
 
-def _create_openai(**kwargs) -> LLMProtocol:
+def _create_openai(**kwargs: Any) -> LLMProtocol:
     try:
-        import openai
-    except ImportError:
-        raise RuntimeError("openai package not installed. Install with: pip install mathtutor-ai[openai]")
+        import openai  # noqa: F401
+    except ImportError as e:
+        raise RuntimeError(
+            "openai package not installed. Install with: pip install mathtutor-ai[openai]"
+        ) from e
 
     from mathtutor.llm.adapters.openai_adapter import OpenAIAdapter
 
@@ -58,11 +65,13 @@ def _create_openai(**kwargs) -> LLMProtocol:
     )
 
 
-def _create_ollama(**kwargs) -> LLMProtocol:
+def _create_ollama(**kwargs: Any) -> LLMProtocol:
     try:
-        import ollama
-    except ImportError:
-        raise RuntimeError("ollama package not installed. Install with: pip install mathtutor-ai[ollama]")
+        import ollama  # noqa: F401
+    except ImportError as e:
+        raise RuntimeError(
+            "ollama package not installed. Install with: pip install mathtutor-ai[ollama]"
+        ) from e
 
     from mathtutor.llm.adapters.ollama_adapter import OllamaAdapter
 

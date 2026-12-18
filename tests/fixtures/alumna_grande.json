@@ -1,0 +1,585 @@
+{
+ "bloque_actual": "DER",
+ "conceptos": [
+  {
+   "codigo": "LIM-01",
+   "nombre": "Concepto de límite",
+   "nivel": 0.9,
+   "prerrequisitos": []
+  },
+  {
+   "codigo": "LIM-02",
+   "nombre": "Límites laterales",
+   "nivel": 0.85,
+   "prerrequisitos": [
+    "LIM-01"
+   ]
+  },
+  {
+   "codigo": "LIM-03",
+   "nombre": "Indeterminaciones",
+   "nivel": 0.55,
+   "prerrequisitos": [
+    "LIM-02"
+   ]
+  },
+  {
+   "codigo": "LIM-04",
+   "nombre": "Asíntotas",
+   "nivel": 0.6,
+   "prerrequisitos": [
+    "LIM-03"
+   ]
+  },
+  {
+   "codigo": "CON-01",
+   "nombre": "Continuidad en un punto",
+   "nivel": 0.75,
+   "prerrequisitos": [
+    "LIM-02"
+   ]
+  },
+  {
+   "codigo": "CON-02",
+   "nombre": "Teorema de Bolzano",
+   "nivel": 0.4,
+   "prerrequisitos": [
+    "CON-01"
+   ]
+  },
+  {
+   "codigo": "DER-01",
+   "nombre": "Definición de derivada",
+   "nivel": 0.7,
+   "prerrequisitos": [
+    "LIM-01"
+   ]
+  },
+  {
+   "codigo": "DER-02",
+   "nombre": "Reglas de derivación",
+   "nivel": 0.8,
+   "prerrequisitos": [
+    "DER-01"
+   ]
+  },
+  {
+   "codigo": "DER-03",
+   "nombre": "Regla de la cadena",
+   "nivel": 0.45,
+   "prerrequisitos": [
+    "DER-02"
+   ]
+  },
+  {
+   "codigo": "DER-04",
+   "nombre": "Derivación implícita",
+   "nivel": null,
+   "prerrequisitos": [
+    "DER-03"
+   ]
+  },
+  {
+   "codigo": "DER-05",
+   "nombre": "Recta tangente",
+   "nivel": 0.65,
+   "prerrequisitos": [
+    "DER-02"
+   ]
+  },
+  {
+   "codigo": "DER-06",
+   "nombre": "Teorema de Rolle y del valor medio",
+   "nivel": 0.3,
+   "prerrequisitos": [
+    "DER-02",
+    "CON-02"
+   ]
+  },
+  {
+   "codigo": "DER-07",
+   "nombre": "Regla de L'Hôpital",
+   "nivel": 0.5,
+   "prerrequisitos": [
+    "DER-02",
+    "LIM-03"
+   ]
+  },
+  {
+   "codigo": "DER-08",
+   "nombre": "Monotonía y extremos",
+   "nivel": 0.6,
+   "prerrequisitos": [
+    "DER-02"
+   ]
+  },
+  {
+   "codigo": "DER-09",
+   "nombre": "Curvatura e inflexión",
+   "nivel": 0.35,
+   "prerrequisitos": [
+    "DER-08"
+   ]
+  },
+  {
+   "codigo": "DER-10",
+   "nombre": "Optimización",
+   "nivel": 0.25,
+   "prerrequisitos": [
+    "DER-08"
+   ]
+  },
+  {
+   "codigo": "INT-01",
+   "nombre": "Primitivas inmediatas",
+   "nivel": 0.8,
+   "prerrequisitos": [
+    "DER-02"
+   ]
+  },
+  {
+   "codigo": "INT-02",
+   "nombre": "Integración por partes",
+   "nivel": 0.4,
+   "prerrequisitos": [
+    "INT-01"
+   ]
+  },
+  {
+   "codigo": "INT-03",
+   "nombre": "Cambio de variable",
+   "nivel": 0.45,
+   "prerrequisitos": [
+    "INT-01",
+    "DER-03"
+   ]
+  },
+  {
+   "codigo": "INT-04",
+   "nombre": "Fracciones simples",
+   "nivel": 0.2,
+   "prerrequisitos": [
+    "INT-01"
+   ]
+  },
+  {
+   "codigo": "INT-05",
+   "nombre": "Integral definida",
+   "nivel": 0.7,
+   "prerrequisitos": [
+    "INT-01"
+   ]
+  },
+  {
+   "codigo": "INT-06",
+   "nombre": "Área entre curvas",
+   "nivel": 0.5,
+   "prerrequisitos": [
+    "INT-05"
+   ]
+  },
+  {
+   "codigo": "FUN-01",
+   "nombre": "Dominio y recorrido",
+   "nivel": 0.9,
+   "prerrequisitos": []
+  },
+  {
+   "codigo": "FUN-02",
+   "nombre": "Representación de funciones",
+   "nivel": 0.55,
+   "prerrequisitos": [
+    "DER-09",
+    "LIM-04"
+   ]
+  }
+ ],
+ "patrones": [
+  {
+   "codigo": "ERR-CADENA-OLVIDADA",
+   "concepto_codigo": "DER-03",
+   "severidad": 2
+  },
+  {
+   "codigo": "ERR-SIGNO-PARTES",
+   "concepto_codigo": "INT-02",
+   "severidad": 2
+  },
+  {
+   "codigo": "ERR-LIM-INDET",
+   "concepto_codigo": "LIM-03",
+   "severidad": 3
+  },
+  {
+   "codigo": "ERR-CONST-INT",
+   "concepto_codigo": "INT-01",
+   "severidad": 1
+  },
+  {
+   "codigo": "ERR-DOMINIO",
+   "concepto_codigo": "FUN-01",
+   "severidad": 2
+  },
+  {
+   "codigo": "ERR-EXTREMO-DERIV",
+   "concepto_codigo": "DER-08",
+   "severidad": 2
+  }
+ ],
+ "observaciones": [
+  {
+   "id": "obs-00",
+   "dias_atras": 30,
+   "resumen": "Al derivar sen(x^2) escribió cos(x^2) sin multiplicar por 2x; repitió el olvido de la derivada interior en tres ejercicios seguidos.",
+   "direccion": "dificultad",
+   "intensidad": "fuerte",
+   "conceptos": [
+    "DER-03"
+   ],
+   "patrones": [
+    "ERR-CADENA-OLVIDADA"
+   ]
+  },
+  {
+   "id": "obs-01",
+   "dias_atras": 29,
+   "resumen": "Deriva productos y cocientes con soltura; ya no confunde el signo del numerador en el cociente.",
+   "direccion": "progreso",
+   "intensidad": "leve",
+   "conceptos": [
+    "DER-02"
+   ],
+   "patrones": []
+  },
+  {
+   "id": "obs-02",
+   "dias_atras": 28,
+   "resumen": "En integración por partes elige bien u y dv pero pierde el signo menos al restar la segunda integral.",
+   "direccion": "dificultad",
+   "intensidad": "moderada",
+   "conceptos": [
+    "INT-02"
+   ],
+   "patrones": [
+    "ERR-SIGNO-PARTES"
+   ]
+  },
+  {
+   "id": "obs-03",
+   "dias_atras": 27,
+   "resumen": "Ante 0/0 sustituye y concluye que no existe el límite; no factoriza ni multiplica por el conjugado.",
+   "direccion": "dificultad",
+   "intensidad": "fuerte",
+   "conceptos": [
+    "LIM-03"
+   ],
+   "patrones": [
+    "ERR-LIM-INDET"
+   ]
+  },
+  {
+   "id": "obs-04",
+   "dias_atras": 26,
+   "resumen": "Olvida la constante de integración en primitivas inmediatas cuando va con prisa.",
+   "direccion": "dificultad",
+   "intensidad": "leve",
+   "conceptos": [
+    "INT-01"
+   ],
+   "patrones": [
+    "ERR-CONST-INT"
+   ]
+  },
+  {
+   "id": "obs-05",
+   "dias_atras": 25,
+   "resumen": "Iguala f' a cero pero no estudia el signo de la derivada para clasificar máximos y mínimos.",
+   "direccion": "dificultad",
+   "intensidad": "moderada",
+   "conceptos": [
+    "DER-08"
+   ],
+   "patrones": [
+    "ERR-EXTREMO-DERIV"
+   ]
+  },
+  {
+   "id": "obs-06",
+   "dias_atras": 24,
+   "resumen": "Plantea la función a optimizar con dos variables y no sabe usar la restricción para dejar solo una.",
+   "direccion": "dificultad",
+   "intensidad": "moderada",
+   "conceptos": [
+    "DER-10"
+   ],
+   "patrones": []
+  },
+  {
+   "id": "obs-07",
+   "dias_atras": 23,
+   "resumen": "Olvida excluir los valores que anulan el denominador al calcular el dominio de una función racional.",
+   "direccion": "dificultad",
+   "intensidad": "leve",
+   "conceptos": [
+    "FUN-01"
+   ],
+   "patrones": [
+    "ERR-DOMINIO"
+   ]
+  },
+  {
+   "id": "obs-08",
+   "dias_atras": 22,
+   "resumen": "Calcula bien la segunda derivada y localiza los puntos de inflexión; falta justificar el cambio de signo.",
+   "direccion": "progreso",
+   "intensidad": "moderada",
+   "conceptos": [
+    "DER-09"
+   ],
+   "patrones": []
+  },
+  {
+   "id": "obs-09",
+   "dias_atras": 21,
+   "resumen": "Enuncia Bolzano pero no comprueba la continuidad en el intervalo cerrado antes de aplicarlo.",
+   "direccion": "dificultad",
+   "intensidad": "moderada",
+   "conceptos": [
+    "CON-02"
+   ],
+   "patrones": []
+  },
+  {
+   "id": "obs-10",
+   "dias_atras": 20,
+   "resumen": "Identifica asíntotas verticales y horizontales; aún tiene dudas con las oblicuas.",
+   "direccion": "progreso",
+   "intensidad": "leve",
+   "conceptos": [
+    "LIM-04"
+   ],
+   "patrones": []
+  },
+  {
+   "id": "obs-11",
+   "dias_atras": 19,
+   "resumen": "No descompone en fracciones simples cuando el denominador tiene una raíz doble.",
+   "direccion": "dificultad",
+   "intensidad": "fuerte",
+   "conceptos": [
+    "INT-04"
+   ],
+   "patrones": []
+  },
+  {
+   "id": "obs-12",
+   "dias_atras": 18,
+   "resumen": "Confunde las hipótesis de Rolle con las del valor medio y olvida comprobar f(a)=f(b).",
+   "direccion": "dificultad",
+   "intensidad": "fuerte",
+   "conceptos": [
+    "DER-06"
+   ],
+   "patrones": []
+  },
+  {
+   "id": "obs-13",
+   "dias_atras": 17,
+   "resumen": "En el cambio de variable no transforma el diferencial dx correctamente.",
+   "direccion": "dificultad",
+   "intensidad": "moderada",
+   "conceptos": [
+    "INT-03"
+   ],
+   "patrones": [
+    "ERR-CADENA-OLVIDADA"
+   ]
+  },
+  {
+   "id": "obs-14",
+   "dias_atras": 16,
+   "resumen": "Aplica la regla de Barrow sin errores y evalúa bien los límites de integración.",
+   "direccion": "progreso",
+   "intensidad": "moderada",
+   "conceptos": [
+    "INT-05"
+   ],
+   "patrones": []
+  },
+  {
+   "id": "obs-15",
+   "dias_atras": 15,
+   "resumen": "Usa L'Hôpital en 0/0 correctamente, pero lo aplica también cuando no hay indeterminación.",
+   "direccion": "neutra",
+   "intensidad": "leve",
+   "conceptos": [
+    "DER-07"
+   ],
+   "patrones": []
+  },
+  {
+   "id": "obs-16",
+   "dias_atras": 14,
+   "resumen": "Calcula límites laterales en funciones a trozos de forma fiable.",
+   "direccion": "progreso",
+   "intensidad": "leve",
+   "conceptos": [
+    "LIM-02"
+   ],
+   "patrones": []
+  },
+  {
+   "id": "obs-17",
+   "dias_atras": 13,
+   "resumen": "Dibuja el recinto pero se equivoca al decidir qué función queda por encima.",
+   "direccion": "dificultad",
+   "intensidad": "leve",
+   "conceptos": [
+    "INT-06"
+   ],
+   "patrones": []
+  },
+  {
+   "id": "obs-18",
+   "dias_atras": 12,
+   "resumen": "Representa polinomios bien; con funciones racionales omite las asíntotas en el esbozo.",
+   "direccion": "neutra",
+   "intensidad": "leve",
+   "conceptos": [
+    "FUN-02"
+   ],
+   "patrones": []
+  },
+  {
+   "id": "obs-19",
+   "dias_atras": 11,
+   "resumen": "Obtiene la recta tangente en un punto y comprueba la pendiente con SymPy sin ayuda.",
+   "direccion": "progreso",
+   "intensidad": "moderada",
+   "conceptos": [
+    "DER-05"
+   ],
+   "patrones": []
+  },
+  {
+   "id": "obs-20",
+   "dias_atras": 10,
+   "resumen": "Esta vez deriva e^(3x) y ln(x^2+1) aplicando la regla de la cadena correctamente.",
+   "direccion": "progreso",
+   "intensidad": "leve",
+   "conceptos": [
+    "DER-03"
+   ],
+   "patrones": [
+    "ERR-CADENA-OLVIDADA"
+   ]
+  },
+  {
+   "id": "obs-21",
+   "dias_atras": 9,
+   "resumen": "Explica la derivada como límite del cociente incremental con sus propias palabras.",
+   "direccion": "progreso",
+   "intensidad": "leve",
+   "conceptos": [
+    "DER-01"
+   ],
+   "patrones": []
+  },
+  {
+   "id": "obs-22",
+   "dias_atras": 8,
+   "resumen": "Comprueba las tres condiciones de continuidad pero las escribe de forma desordenada.",
+   "direccion": "neutra",
+   "intensidad": "leve",
+   "conceptos": [
+    "CON-01"
+   ],
+   "patrones": []
+  },
+  {
+   "id": "obs-23",
+   "dias_atras": 7,
+   "resumen": "Resuelve una indeterminación infinito/infinito dividiendo por la potencia mayor.",
+   "direccion": "progreso",
+   "intensidad": "leve",
+   "conceptos": [
+    "LIM-03"
+   ],
+   "patrones": [
+    "ERR-LIM-INDET"
+   ]
+  },
+  {
+   "id": "obs-24",
+   "dias_atras": 6,
+   "resumen": "Vuelve a fallar el signo en la integración por partes cíclica de e^x sen(x).",
+   "direccion": "dificultad",
+   "intensidad": "leve",
+   "conceptos": [
+    "INT-02"
+   ],
+   "patrones": [
+    "ERR-SIGNO-PARTES"
+   ]
+  },
+  {
+   "id": "obs-25",
+   "dias_atras": 5,
+   "resumen": "Ya construye la tabla de signos de f' para clasificar los extremos.",
+   "direccion": "progreso",
+   "intensidad": "leve",
+   "conceptos": [
+    "DER-08"
+   ],
+   "patrones": [
+    "ERR-EXTREMO-DERIV"
+   ]
+  },
+  {
+   "id": "obs-26",
+   "dias_atras": 4,
+   "resumen": "Plantea bien el problema de la caja de volumen máximo pero no verifica que sea un máximo.",
+   "direccion": "dificultad",
+   "intensidad": "leve",
+   "conceptos": [
+    "DER-10"
+   ],
+   "patrones": []
+  },
+  {
+   "id": "obs-27",
+   "dias_atras": 3,
+   "resumen": "Incluye la constante de integración en todas las primitivas del ejercicio.",
+   "direccion": "progreso",
+   "intensidad": "leve",
+   "conceptos": [
+    "INT-01"
+   ],
+   "patrones": [
+    "ERR-CONST-INT"
+   ]
+  },
+  {
+   "id": "obs-28",
+   "dias_atras": 2,
+   "resumen": "Deriva correctamente un cociente de funciones trigonométricas aunque no simplifica el resultado.",
+   "direccion": "neutra",
+   "intensidad": "leve",
+   "conceptos": [
+    "DER-02"
+   ],
+   "patrones": []
+  },
+  {
+   "id": "obs-29",
+   "dias_atras": 1,
+   "resumen": "Interpreta gráficamente el límite de una función en un punto con soltura.",
+   "direccion": "progreso",
+   "intensidad": "leve",
+   "conceptos": [
+    "LIM-01"
+   ],
+   "patrones": []
+  }
+ ]
+}

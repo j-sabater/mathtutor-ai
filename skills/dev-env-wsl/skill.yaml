@@ -1,0 +1,21 @@
+name: dev-env-wsl
+version: 1.0.0
+description: >
+  Cómo ejecutar las herramientas de desarrollo de mathtutor-ai (ruff, mypy, pytest,
+  make) desde Windows: el .venv vive en WSL. Incluye el script de verificación
+  completa (Definition of Done de AGENTS.md §2.3) y las particularidades de worktrees.
+triggers:
+  - ejecutar tests
+  - run tests
+  - pytest
+  - mypy
+  - ruff
+  - verificar
+  - make check
+  - make test
+  - worktree
+  - .venv
+files:
+  instructions: instructions.md
+  scripts:
+    - scripts/verify.sh

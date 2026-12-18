@@ -1,0 +1,210 @@
+"""Modelos de memoria v2: conversaciones, propuestas y read models (spec 01 §2.1.7-2.1.10)."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from enum import StrEnum
+from typing import Annotated, Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+ALUMNA_ID = "alumna_principal"
+
+Nivel = Annotated[float, Field(ge=0.0, le=1.0)]
+
+
+class _Frozen(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class TipoPropuesta(StrEnum):
+    OBSERVACION = "observacion"
+    ESTADO_CURRICULAR = "estado_curricular"
+    PATRON = "patron"
+
+
+class EstadoPropuesta(StrEnum):
+    PENDIENTE = "pendiente"
+    APROBADA = "aprobada"
+    DESCARTADA = "descartada"
+    REVERTIDA = "revertida"
+
+
+class Direccion(StrEnum):
+    DIFICULTAD = "dificultad"
+    PROGRESO = "progreso"
+    NEUTRA = "neutra"
+
+
+class Intensidad(StrEnum):
+    LEVE = "leve"
+    MODERADA = "moderada"
+    FUERTE = "fuerte"
+
+
+class CambioPropuesto(_Frozen):
+    concepto_codigo: str
+    nivel_anterior: float | None = None
+    estimacion_inicial: float | None = None
+    nivel_propuesto: float
+
+
+class PatronNuevo(_Frozen):
+    """Patrón de error propuesto por el tutor IA (spec 03 §A7)."""
+
+    codigo: Annotated[str, Field(pattern=r"^ERR-[A-Z0-9-]{3,40}$")]
+    nombre: str
+    descripcion: str
+    concepto_codigo: str
+    severidad: Annotated[int, Field(ge=1, le=3)]
+    ejemplo_latex: str = ""
+    correccion_latex: str = ""
+
+
+class Propuesta(_Frozen):
+    id: str
+    conversacion_id: str
+    tipo: TipoPropuesta
+    estado: EstadoPropuesta
+    texto_origen: str
+    resumen: str
+    direccion: Direccion | None = None
+    intensidad: Intensidad | None = None
+    cambios: list[CambioPropuesto] = Field(default_factory=list)
+    patrones: list[str] = Field(default_factory=list)
+    patrones_nuevos: list[PatronNuevo] = Field(default_factory=list)
+    bloque_actual: str | None = None
+    editada: bool = False
+    created_at: datetime
+    resuelta_at: datetime | None = None
+
+
+class Conversacion(_Frozen):
+    id: str
+    titulo: str
+    estado: Literal["activa", "archivada"]
+    created_at: datetime
+    updated_at: datetime
+
+
+class NivelEditado(_Frozen):
+    concepto_codigo: str
+    nivel: float
+
+
+class EdicionPropuesta(_Frozen):
+    niveles: list[NivelEditado] = Field(default_factory=list)
+    resumen: str | None = None
+    patrones: list[str] | None = None
+
+
+class CambioAAplicar(_Frozen):
+    """Cambio de dominio a aplicar al aprobar (spec 01 §4.8).
+
+    ``nivel_nuevo`` se calculó sobre ``nivel_previsto``. Si hay paso RV-07 (``direccion``) y el
+    nivel real al aprobar difiere de ``nivel_previsto``, el paso se recalcula sobre el nivel real
+    (``nivel_a_aplicar``). Sin ``direccion`` (nivel editado por el tutor) se aplica tal cual.
+    """
+
+    cambio_id: str
+    concepto_codigo: str
+    nivel_nuevo: float
+    nivel_previsto: float | None = None
+    direccion: Direccion | None = None
+    intensidad: Intensidad | None = None
+
+
+class CambioAplicado(_Frozen):
+    """Cambio efectivamente aplicado: niveles reales anterior y nuevo."""
+
+    cambio_id: str
+    concepto_codigo: str
+    nivel_anterior: float | None
+    nivel_nuevo: float
+
+
+class Reversion(_Frozen):
+    cambio_id: str
+    concepto_codigo: str
+    nivel_restaurado: float | None  # None = borrar la arista :MASTERY_LEVEL
+
+
+class ContextoReversion(_Frozen):
+    concepto_codigo: str
+    nivel_anterior: float | None
+    nivel_nuevo: float
+    nivel_actual: float | None
+    hubo_cambios_posteriores: bool
+    estimacion_inicial: float | None
+
+
+# ── Read models (también salidas de herramientas, spec 03 §A8) ───────────
+
+
+class NivelConcepto(_Frozen):
+    codigo: str
+    nombre: str
+    nivel: float | None = None
+
+
+class ObservacionResumen(_Frozen):
+    id: str
+    fecha: datetime
+    resumen: str
+    direccion: str
+    intensidad: str | None = None
+    conceptos: list[str] = Field(default_factory=list)
+    patrones: list[str] = Field(default_factory=list)
+
+
+class EstadoAlumna(_Frozen):
+    bloque_actual: str | None = None
+    conceptos: list[NivelConcepto] = Field(default_factory=list)
+    pendientes: int = 0
+    ultimas_observaciones: list[ObservacionResumen] = Field(default_factory=list)
+
+
+class PrerrequisitoNivel(_Frozen):
+    codigo: str
+    nombre: str
+    nivel: float | None = None
+
+
+class DocumentoResumen(_Frozen):
+    id: str
+    titulo: str
+    tipo: str
+    fecha: datetime
+    valoraciones: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class VecindarioConcepto(_Frozen):
+    codigo: str
+    nombre: str
+    bloque: str
+    nivel: float | None = None
+    prerrequisitos: list[PrerrequisitoNivel] = Field(default_factory=list)
+    observaciones: list[ObservacionResumen] = Field(default_factory=list)
+    documentos: list[DocumentoResumen] = Field(default_factory=list)
+    frecuencia_evau: int = 0
+
+
+class ConceptoCoincidencia(_Frozen):
+    codigo: str
+    nombre: str
+    puntuacion: float
+
+
+class PatronResumen(_Frozen):
+    codigo: str
+    nombre: str
+    descripcion: str
+    concepto_codigo: str
+    severidad: int
+
+
+class EstadoLinea(_Frozen):
+    bloque_actual: str | None = None
+    pendientes: int = 0
+    ultima_observacion: datetime | None = None
+    ultimo_cambio: NivelConcepto | None = None

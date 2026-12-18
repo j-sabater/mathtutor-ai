@@ -3,18 +3,23 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, TypeAlias
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from pydantic.types import UUID4
-import sympy as sp
+
+# SymPy (1.14) no publica stubs ni marcador ``py.typed``: con ``disallow_any_unimported``
+# cada anotación ``sp.Expr`` se degrada a un ``Any`` implícito y mypy la rechaza.
+# Este alias hace explícito ese ``Any`` en un único punto del dominio; el resto del
+# código anota expresiones simbólicas con ``SymPyExpr``. Si SymPy llega a publicar
+# tipos, basta con cambiar el alias a ``sympy.Expr``.
+SymPyExpr: TypeAlias = Any
 
 
 class LatexString(str):
     """LaTeX string que valida parseabilidad con SymPy."""
 
     @classmethod
-    def __get_pydantic_json_schema__(cls, core_schema: Any, handler: Any) -> dict:
+    def __get_pydantic_json_schema__(cls, core_schema: Any, handler: Any) -> Any:
         return handler(core_schema)
 
     @classmethod
@@ -30,9 +35,11 @@ class LatexString(str):
     def _validate(cls, value: str, _info: Any) -> str:
         """Valida que el LaTeX sea parseable por SymPy."""
         try:
-            sp.parse_latex(value)
+            import latex2sympy2 as l2s
+
+            l2s.latex2sympy(value)
         except Exception as e:
-            raise ValueError(f"LaTeX no parseable por SymPy: {e}")
+            raise ValueError(f"LaTeX no parseable por SymPy: {e}") from e
         return value
 
 
@@ -44,12 +51,12 @@ class PasoMatematico(BaseModel):
     numero: Annotated[int, Field(ge=1)]
     latex: LatexString
     descripcion: str = ""
-    expresion_sympy: sp.Expr | None = Field(default=None, exclude=True, repr=False)
+    expresion_sympy: SymPyExpr | None = Field(default=None, exclude=True, repr=False)
 
     @field_validator("latex", mode="before")
     @classmethod
-    def _validate_latex(cls, v: str) -> str:
-        return LatexString._validate(v, None)
+    def _validate_latex(cls, v: str) -> LatexString:
+        return LatexString(LatexString._validate(v, None))
 
 
 class PatronErrorRef(BaseModel):
@@ -124,4 +131,3 @@ class GraphUpdateResult(BaseModel):
 
 # Type aliases para uso interno
 LatexExpr = str  # Serialized sympy expression (srepr)
-SymPyExpr = sp.Expr  # Tipo real de SymPy (excluido de serialización)

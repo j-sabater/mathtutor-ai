@@ -171,10 +171,17 @@ make eval-quick        # python -m evals.runners.quick_smoke
 # ── Desarrollo ─────────────────────────────────────────────────────────
 make dev               # uvicorn mathtutor.api.main:app --reload --port 8000
 make cli               # python -m mathtutor.cli --help
+mathtutor chat [--conversacion ID]   # chat interactivo con el tutor IA (/aprobar, /descartar, /revertir, /pendientes, /salir)
+mathtutor llm models   # lista modelos del proveedor LLM_PROVIDER (GET /models)
+mathtutor llm probe [--provider P] [--model M]   # sondea tools, json_schema, visión, contexto
+mathtutor migrate [VERSION]   # aplica migraciones Cypher versionadas
 make seed              # python scripts/seed_graph.py (datos curriculares base)
 
 # ── CI Local (simula GitHub Actions) ───────────────────────────────────
 make ci                # check + test + eval-quick + build-docker
+
+# ── Verificación desde Windows (el .venv vive en WSL) ─────────────────
+# wsl.exe -e bash -lc '"$(wslpath "<ruta del repo>")"/skills/dev-env-wsl/scripts/verify.sh [--fast]'
 ```
 
 ---
@@ -237,21 +244,24 @@ NEO4J_USER=neo4j
 NEO4J_PASSWORD=mathtutor-dev
 NEO4J_DATABASE=neo4j
 
-# ── LLM Providers (al menos uno configurado) ───────────────────────────
-# Anthropic
+# ── LLM v2 (conversación del tutor) ────────────────────────────────────
+# Proveedor activo: "nvidia" | "lmstudio"
+LLM_PROVIDER=nvidia
+NVIDIA_API_KEY=
+LLM_MODEL_CHAT=
+LLM_MODEL_VISION=
+# MATHTUTOR_LLM=fake:<ruta.json>   # SOLO tests (exige APP_ENV=test): LLM guionizado
+
+# ── LLM v1 (pipeline de corrección, congelado) ─────────────────────────
+# Proveedor v1: "anthropic" | "openai" | "ollama". Antes se llamaba LLM_PROVIDER: los .env
+# antiguos deben renombrarlo a V1_LLM_PROVIDER.
+V1_LLM_PROVIDER=anthropic
 ANTHROPIC_API_KEY=
 ANTHROPIC_MODEL=claude-3-5-sonnet-20241022
-
-# OpenAI
 OPENAI_API_KEY=
 OPENAI_MODEL=gpt-4o-2024-08-06
-
-# Ollama (Local)
 OLLAMA_BASE_URL=http://localhost:11434
 OLLAMA_MODEL=llama3.1:70b
-
-# Active provider: "anthropic" | "openai" | "ollama"
-LLM_PROVIDER=anthropic
 
 # ── OCR Strategies ─────────────────────────────────────────────────────
 # Local (requiere GPU + modelos descargados)
@@ -339,7 +349,8 @@ SECRET_KEY=dev-secret-change-in-prod
       └── scripts/          # Opcional: helpers
   ```
 - Para usar una skill: `skill <skill-id>` o se auto-carga si match en `triggers`.
-- Skills instaladas: **ninguna por defecto** (carpeta vacía). Se añadirán bajo demanda.
+- Skills instaladas:
+  - `dev-env-wsl`: cómo ejecutar ruff/mypy/pytest/make desde Windows (el `.venv` vive en WSL), worktrees y trampas conocidas. Verificación completa: `skills/dev-env-wsl/scripts/verify.sh` (dentro de WSL).
 
 ---
 

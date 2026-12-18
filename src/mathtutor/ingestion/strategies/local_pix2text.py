@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import tempfile
 from pathlib import Path
-from returns.result import Result, Success, Failure
+from typing import Any
 
-from mathtutor.ingestion.strategies.protocol import OCRStrategy, OCRRequest, OCRResponse, OCRError
+from returns.result import Failure, Result, Success
+
+from mathtutor.ingestion.strategies.protocol import OCRError, OCRRequest, OCRResponse, OCRStrategy
 
 
 class Pix2TextStrategy(OCRStrategy):
@@ -20,14 +22,17 @@ class Pix2TextStrategy(OCRStrategy):
         self.device = device
         self._model = None
 
-    def _get_model(self):
+    def _get_model(self) -> Any:
         """Lazy loading del modelo."""
         if self._model is None:
             try:
                 from pix2text import Pix2Text
+
                 self._model = Pix2Text(model_path=self.model_path, device=self.device)
-            except ImportError:
-                raise RuntimeError("pix2text no instalado. Instala con: pip install mathtutor-ai[ocr-local]")
+            except ImportError as e:
+                raise RuntimeError(
+                    "pix2text no instalado. Instala con: pip install mathtutor-ai[ocr-local]"
+                ) from e
         return self._model
 
     async def process(self, request: OCRRequest) -> Result[OCRResponse, OCRError]:
@@ -46,16 +51,20 @@ class Pix2TextStrategy(OCRStrategy):
                 latex = "\n".join(r.get("text", "") for r in results)
                 confidence = sum(r.get("confidence", 0.9) for r in results) / max(len(results), 1)
 
-            return Success(OCRResponse(
-                latex_raw=latex,
-                confidence=confidence,
-                strategy_name=self.name,
-                metadata={"pages": len(request.images)}
-            ))
+            return Success(
+                OCRResponse(
+                    latex_raw=latex,
+                    confidence=confidence,
+                    strategy_name=self.name,
+                    metadata={"pages": len(request.images)},
+                )
+            )
         except Exception as e:
-            return Failure(OCRError(
-                code="LOCAL_OCR_FAILED",
-                message=str(e),
-                strategy=self.name,
-                recoverable=True  # Trigger fallback
-            ))
+            return Failure(
+                OCRError(
+                    code="LOCAL_OCR_FAILED",
+                    message=str(e),
+                    strategy=self.name,
+                    recoverable=True,  # Trigger fallback
+                )
+            )
