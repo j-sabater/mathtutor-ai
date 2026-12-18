@@ -30,8 +30,8 @@ flowchart TD
 ```
 - `reason` usa `AgentLLM` (spec 03 §A1.4) con el prompt `conversation/system.j2` (P7), en español.
 - Límite por turno: 8 llamadas a herramientas; al superarlo, el agente responde con lo que tiene.
-- Las herramientas de generación (A5) e importación (A6) son **subgrafos** invocados como herramienta;
-  devuelven un resumen y la referencia al `Documento`/`Importacion` creado.
+- La generación (A5) es un **subgrafo** invocado como herramienta; devuelve un resumen y la referencia
+  al `Documento` creado. La importación (A6) es un grafo aparte que lanza la UI.
 - Aprobar/descartar/revertir propuestas **no pasa por el LLM**: son endpoints que llaman al servicio de
   dominio (spec 05 §14.1); después se emite `memory.updated`.
 
@@ -55,8 +55,9 @@ class ConversationState(TypedDict):
 | `buscar_referencias(codigo, n)` | lectura | Ejercicios `evau_madrid`/`material_propio` del concepto (UC-15). |
 | `proponer_observacion(...)` | acción | Crea `Propuesta` tipo `observacion` (dirección, intensidad, conceptos, patrones, estimación inicial si falta dominio). |
 | `proponer_estado_curricular(...)` | acción | Crea `Propuesta` tipo `estado_curricular`. |
+| `proponer_patron(...)` | acción | Crea `Propuesta` tipo `patron` (patrón nuevo pedido por el tutor). |
+| `buscar_patrones(texto?, concepto?)` | lectura | Catálogo de patrones, para reutilizar antes de crear. |
 | `generar_documento(encargo)` | acción | Ejecuta A5. |
-| `importar_referencia(ruta, metadatos)` | acción | Ejecuta A6 (normalmente iniciado desde la UI). |
 Contratos Pydantic de cada herramienta: spec 03 §A8.
 
 ## A4. Briefing
@@ -78,7 +79,8 @@ plan (LLM: estructura JSON del documento, usando briefing + 1–3 referencias)
 - Compensación: si `store` falla tras escribir archivos, se borran los archivos escritos (saga local).
 
 ## A6. Subflujo `ReferenceImport`
-`extract` (texto directo o OCR; fórmulas re-transcritas a LaTeX por LLM con visión u OCR matemático)
+Se inicia desde la UI, no es herramienta del agente. `extract` (PDF completo como bloque `document` a
+Claude con salida estructurada `ExtraccionPdf`, spec 03 §A10; sin OCR)
 → `split` (preguntas/apartados, separar solución oficial) → `tag` (área, conceptos, puntuación;
 `fuera_de_alcance_v1` si no es Análisis) → `review` (**interrupt**: el tutor aprueba/edita en la UI)
 → `store`. Soporta los formatos EvAU 2017–2024 y PAU 2025+ (spec 05 §12.1).

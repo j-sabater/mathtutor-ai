@@ -90,7 +90,7 @@
     id:              String,        // UUID v7
     enunciado_latex: String,        // Enunciado completo en LaTeX
     enunciado_texto: String,        // Versión legible (Markdown/texto plano)
-    tipo:            String,        // "calculo_limite" | "derivar_funcion" | "calcular_integral" | "optimizacion" | "estudio_funcion"
+    tipo:            String,        // "calculo_limite" | "derivar_funcion" | "calcular_integral" | "integral_definida" | "optimizacion" | "estudio_funcion"
     dificultad:      Integer,       // 1..5 (EvAU: 1-2 básico, 3-4 medio, 5 difícil)
     tiempo_estimado: Integer,       // Minutos esperados
     fuente:          String,        // "banco_ejercicios" (seed) | "generado" | "evau_madrid" | "material_propio" | legado: "manual" | "generado_ia"
@@ -98,6 +98,7 @@
     // ── v2 ──
     area:            String,        // ver Concepto.area
     solucion_canonica_latex: String?,
+    expresion_principal_latex: String?, // expresión que define el ejercicio (límite, función, integrando…); base de la anti-copia (spec 03 §A9)
     pasos_solucion:  [String],      // lista nativa de LaTeX (no JSON)
     verificado:      Boolean,       // true si SymPy verificó enunciado + solución + pasos (RN-10)
     anio:            Integer?,      // referencias EvAU: año del examen
@@ -197,7 +198,7 @@ El grafo guarda lo que es memoria (observaciones, cambios, documentos), enlazado
 ```cypher
 (:Propuesta {
     id:              String,        // UUID v7
-    tipo:            String,        // "observacion" | "estado_curricular"
+    tipo:            String,        // "observacion" | "estado_curricular" | "patron"
     estado:          String,        // "pendiente" | "aprobada" | "descartada" | "revertida" (RN-08)
     texto_origen:    String,        // Mensaje del tutor que la originó (literal)
     resumen:         String,        // Resumen del tutor IA, en español
@@ -518,6 +519,11 @@ UNWIND $patrones AS codigo
 MATCH (p:PatronDeError {codigo: codigo})
 CREATE (o)-[:EVIDENCIA_DE]->(p)
 ```
+Propuestas de tipo `patron` (spec 03 §A7, herramienta `proponer_patron`): al aprobar solo se crean
+los `PatronDeError` de `patrones_nuevos_json`; no hay `Observacion` ni cambios de dominio. Revertirla
+elimina los patrones creados si ninguna `Observacion` ni `Documento` los referencia; si no, la
+reversión se rechaza con `CONFLICT`.
+
 `nivel_nuevo` se calcula en el dominio (RV-07) antes de llamar al repositorio, nunca en Cypher.
 Como `UNWIND` de una lista vacía elimina las filas, el repositorio divide la operación en sentencias
 dentro de la misma transacción (crear observación y marcar `aprobada` → aplicar cambios → enlazar

@@ -70,8 +70,9 @@ class AgentLLM(Protocol):
                                   schema: type[BaseModel], effort: Effort
                                   ) -> Result[BaseModel, LLMError]: ...
 ```
-`AnthropicAgentLLM` implementa `AgentLLM` con el SDK oficial `anthropic` (async). OpenAI implementa
-el mismo protocolo; Ollama es *best effort* (spec 05 §19). Las respuestas con `stop_reason="refusal"`
+`AnthropicAgentLLM` implementa `AgentLLM` con el SDK oficial `anthropic` (async). **v1 solo implementa
+Anthropic** **[Decisión del arquitecto]**; el protocolo sigue siendo agnóstico (P3) para añadir OpenAI u
+Ollama después. Los adapters v1 actuales (`LLMProtocol`) se conservan para el código congelado. Las respuestas con `stop_reason="refusal"`
 devuelven `LLMError(code="REFUSAL")`; `max_tokens` → `LLMError(code="TRUNCATED", recoverable=True)`.
 
 ## A2. Notación española **[Decisión del arquitecto: como en los exámenes EvAU]**
@@ -116,11 +117,18 @@ class EjercicioGenerado(BaseModel):
     enunciado: str                    # texto con LaTeX inline en $…$
     objetivo_latex: str               # lo que SymPy verifica (límite, función a derivar, integral…)
     planteamiento_latex: list[str] = []  # optimización: función objetivo y restricciones
+    afirmaciones: list[Afirmacion] = []  # estudio_funcion: cada resultado como afirmación verificable
     solucion_latex: str
     pasos: list[PasoSolucion]
     conceptos: list[str]              # códigos de Concepto
     patrones_objetivo: list[str] = [] # códigos de PatronDeError que ataca a propósito
     referencia_id: str | None = None  # Ejercicio de referencia usado como modelo
+
+class Afirmacion(BaseModel):
+    tipo: Literal["dominio", "corte_eje_x", "corte_eje_y", "asintota_vertical",
+                  "asintota_horizontal", "asintota_oblicua", "crecimiento", "decrecimiento",
+                  "maximo", "minimo", "concavidad", "convexidad", "punto_inflexion"]
+    latex: str                        # p. ej. "x = 2", "(-\infty, 1)", "(3, -4)"
 
 class SerieEjercicios(BaseModel):
     titulo: str
@@ -177,11 +185,14 @@ async def verificar_ejercicio(ej: EjercicioGenerado, sympy: SymPyToolProtocol,
 | `calculo_limite` | el límite existe (finito o ±∞) y no es trivialmente sustituible si se pide resolver indeterminación | `limit(objetivo) == solucion` | cada paso tiene el mismo límite que el anterior, o es igual a él como expresión |
 | `derivar_funcion` | función diferenciable en su dominio | `diff(objetivo) ≡ solucion` | cada paso ≡ derivada |
 | `calcular_integral` | primitiva elemental (sin `erf`, `Si`, `Li`… en el resultado) | `diff(solucion) ≡ integrando` | cada paso ≡ primitiva salvo constante |
-| `integral_definida` | integrando continuo en el intervalo (o impropia convergente si se pide) | valor exacto igual | — |
+| `integral_definida` | integrando continuo en el intervalo (o impropia convergente si se pide) | valor exacto igual | primitiva verificada como en `calcular_integral`; evaluación de Barrow `F(b) − F(a)` ≡ valor |
 | `optimizacion` | `planteamiento_latex` resoluble: puntos críticos reales en el dominio | extremo y valor coinciden con `solve(diff=0)` + criterio de 2.ª derivada o de extremos | cada paso algebraico ≡ |
-| `estudio_funcion` | dominio, asíntotas, monotonía calculables | cada afirmación numérica comprobada | — |
+| `estudio_funcion` | dominio, asíntotas, monotonía calculables | cada `Afirmacion` comprobada con SymPy (dominio continuo, límites para asíntotas, signo de f′ y f″ en intervalos, extremos) | los pasos de cálculo (derivadas, límites) ≡ como en su tipo |
 - `≡` = `simplify(a − b) == 0` o `equals` de la herramienta, con timeout `sympy_timeout_seconds`
   aplicado de verdad (`asyncio.wait_for` + ejecución en proceso aparte).
+- **Errores típicos de los apuntes**: SymPy comprueba que `ejemplo_error_latex` es realmente
+  **incorrecto** (no equivalente a lo correcto) y que `correccion_latex` es correcta. Si el "error" resulta
+  ser correcto, se regenera. En el PDF el ejemplo erróneo va marcado como tal (tachado o con ✗).
 - Prosa (`explicacion`, `idea_clave`, texto de `errores_tipicos`) no se verifica y se marca en el PDF
   (spec 05 §9.5). Las expresiones LaTeX dentro de la prosa sí se parsean (RV-04).
 
@@ -259,10 +270,12 @@ Cada herramienta: `input` y `output` Pydantic; el JSON Schema del `input` (con
 | `historial_observaciones` | `{codigo?: str, desde?: date, limite: int = 20}` | `[ObservacionResumen]` |
 | `buscar_referencias` | `{codigo: str, n: int = 3, fuente?: "evau_madrid"|"material_propio"}` | `[ReferenciaResumen{id, anio, convocatoria, numero_pregunta, enunciado_latex}]` |
 | `buscar_patrones` | `{texto?: str, concepto?: str}` | `[PatronResumen]` |
-| `proponer_observacion` | `{resumen, direccion, intensidad, conceptos: [str], estimaciones_iniciales: {codigo: float}, patrones: [str], patrones_nuevos: [PatronNuevo]}` | `{propuesta_id}` — el servidor calcula `nivel_propuesto` con RV-07 |
-| `proponer_estado_curricular` | `{resumen, bloque_actual, conceptos_introducidos: [str], estimaciones_iniciales: {codigo: float}}` | `{propuesta_id}` |
+| `proponer_observacion` | `{resumen, direccion, intensidad, conceptos: [str], estimaciones_iniciales: [{codigo, valor}], patrones: [str], patrones_nuevos: [PatronNuevo]}` | `{propuesta_id}` — el servidor calcula `nivel_propuesto` con RV-07 |
+| `proponer_estado_curricular` | `{resumen, bloque_actual, conceptos_introducidos: [str], estimaciones_iniciales: [{codigo, valor}]}` | `{propuesta_id}` |
 | `proponer_patron` | `{patron: PatronNuevo, motivo}` | `{propuesta_id}` (cuando el tutor lo pide sin observación) |
 | `generar_documento` | `{tipo, encargo: str, conceptos: [str], patrones: [str], n_ejercicios?: int}` | `{documento_id, resumen, verificados, descartados}` |
+Ningún input usa mapas de claves libres (incompatibles con `strict: true`): se usan listas de objetos.
+`proponer_patron` crea una `Propuesta` de tipo `patron` (spec 01 §4.8).
 `texto_origen` de las propuestas lo rellena el servidor con el mensaje del tutor (el LLM no lo escribe).
 
 ## A9. Anti-copia
@@ -272,7 +285,9 @@ async def es_copia(generado: EjercicioGenerado, referencia: Ejercicio,
                    sympy: SymPyToolProtocol) -> CheckResult: ...
 ```
 Es copia si se cumple **cualquiera**:
-1. `objetivo_latex` es simbólicamente equivalente a la expresión principal de la referencia.
+1. `objetivo_latex` es simbólicamente equivalente a `expresion_principal_latex` de la referencia
+   (campo de spec 01 `Ejercicio`; lo extrae la importación y lo revisa el tutor; para el seed es
+   `enunciado_latex`). Si la referencia no lo tiene, se omite esta regla y se aplican 2 y 3.
 2. Misma estructura salvo constantes: árbol de expresión con todos los números sustituidos por un
    comodín (`srepr` normalizado) idéntico.
 3. Similitud de enunciado > 0.8: ratio de `difflib.SequenceMatcher` sobre texto normalizado
@@ -288,6 +303,7 @@ class EjercicioExtraido(BaseModel):
     tipo: TipoEjercicio | None
     puntuacion: float | None
     enunciado_latex: str              # re-transcrito con notación de A2
+    expresion_principal_latex: str | None  # límite / función / integrando que define el ejercicio
     solucion_oficial_latex: str | None
     pagina: int
 
@@ -296,9 +312,11 @@ class ExtraccionPdf(BaseModel):
     ejercicios: list[EjercicioExtraido]
 ```
 - El PDF completo se envía como bloque `document` a `generate_structured(schema=ExtraccionPdf,
-  effort="high")`; el modelo lee texto e imagen de cada página, así que no hace falta OCR para los
-  exámenes oficiales (vectoriales). Los escaneados usan el mismo camino; el OCR local queda como
-  alternativa sin conexión.
+  effort="high")`; el modelo lee texto e imagen de cada página, así que **no se usa OCR ni extracción
+  de texto local**, tampoco para escaneados. El pipeline OCR de `ingestion/` queda congelado (no se usa en v2).
+- La importación **no es una herramienta del agente**: se inicia desde la UI (Archivo → Importar
+  referencia). El subflujo (spec 02 §A6) se detiene en un *interrupt* de LangGraph para la revisión
+  del tutor y continúa con `POST /api/v2/references/imports/{id}/approve`.
 - Cada `enunciado_latex` debe pasar RV-04 tras `from_spanish_latex`; los que no, se marcan para
   revisión con el error.
 - Deduplicación por `sha256` del PDF (spec 01 `Importacion`).

@@ -66,7 +66,7 @@ Un único usuario (el tutor), sin login. Una única alumna (`alumna_principal`).
 | **UC-15** | Consultar exámenes reales | "Dame los ejercicios de EvAU sobre la regla de la cadena" → originales etiquetados (año, convocatoria). |
 
 UC-01..UC-06 (foto → OCR → corrección del intento) quedan **congelados** (§15): el código se conserva
-pero no forma parte de esta interfaz. El OCR se reutiliza solo para importar referencias escaneadas.
+pero no forma parte de esta interfaz. El OCR tampoco se usa para importar referencias (spec 03 §A10).
 
 ---
 
@@ -441,8 +441,8 @@ Datos de la recopilación (2026-12-18):
 ### 12.2 Importación **[Propuesta]**
 1. **Archivo → Importar referencia** → elegir PDF(s) + metadatos (tipo: examen EvAU / material propio;
    año, convocatoria si aplica — prellenados desde el nombre de archivo si sigue la convención del índice).
-2. Extracción: PDF con texto → extracción directa + LLM para estructurar en ejercicios LaTeX;
-   PDF escaneado → pipeline OCR existente (`ingestion/`).
+2. Extracción: el PDF completo se envía a Claude, que lee texto e imagen de cada página y devuelve
+   los ejercicios en LaTeX (spec 03 §A10). Sin OCR local.
 3. Etiquetado automático de cada ejercicio: bloque, conceptos (`TESTS`), apartado, puntuación y
    solución oficial (separada del enunciado, aunque vengan en el mismo PDF). Los de bloques fuera de
    Análisis se marcan `fuera_de_alcance_v1` (§3.1.1).
@@ -606,8 +606,8 @@ Eventos tipados (extensión de `StreamChunk`, spec 02 §7):
   El `AgentState` del pipeline congelado no necesita ser compatible con el del agente conversacional.
 - **Build de Windows**: en v1, un script de build manual (`scripts/build_windows.ps1`) ejecutado en la
   máquina del arquitecto; CI en `windows-latest` es una mejora posterior.
-- **Proveedores LLM**: soporte completo (tool calling + streaming) para Anthropic y OpenAI; Ollama es
-  *best effort* en v1 (puede degradar a generación sin herramientas o no estar soportado para el agente).
+- **Proveedor LLM**: v1 solo Anthropic (Claude vía API, cuenta del arquitecto) **[Decisión del
+  arquitecto]**; el protocolo queda agnóstico para añadir otros después.
 
 ## 20. Dejado al constructor
 - Estructura exacta de fragmentos HTMX, nombres de componentes Alpine, CSS concreto (respetando tokens §7).
