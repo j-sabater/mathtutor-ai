@@ -1,0 +1,374 @@
+"""Doble en memoria de ``MemoryRepository`` con las mismas reglas de CONFLICT/NOT_FOUND."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any
+
+from returns.result import Failure, Result, Success
+
+from mathtutor.domain.memory import (
+    CambioAAplicar,
+    ConceptoCoincidencia,
+    ContextoReversion,
+    Conversacion,
+    EstadoAlumna,
+    EstadoLinea,
+    EstadoPropuesta,
+    NivelConcepto,
+    ObservacionResumen,
+    PatronResumen,
+    Propuesta,
+    TipoPropuesta,
+    VecindarioConcepto,
+)
+from mathtutor.domain.proposals import compute_reversion, rank_conceptos
+from mathtutor.graph.repositories import GraphError
+
+
+def _err(code: str, message: str, operation: str, **context: Any) -> GraphError:
+    return GraphError(code=code, message=message, operation=operation, context=context)
+
+
+@dataclass
+class _Cambio:
+    seq: int
+    propuesta_id: str
+    concepto_codigo: str
+    nivel_anterior: float | None
+    nivel_nuevo: float | None
+    motivo: str
+
+
+@dataclass
+class _Observacion:
+    propuesta_id: str
+    resumen: ObservacionResumen
+
+
+@dataclass
+class InMemoryMemoryRepository:
+    """Repositorio dict-backed; ``add_concepto``/``add_patron`` siembran el currículo."""
+
+    nombres: dict[str, str] = field(default_factory=dict)
+    niveles: dict[str, float] = field(default_factory=dict)
+    patrones: dict[str, PatronResumen] = field(default_factory=dict)
+    conversaciones: dict[str, Conversacion] = field(default_factory=dict)
+    propuestas: dict[str, Propuesta] = field(default_factory=dict)
+    observaciones: dict[str, _Observacion] = field(default_factory=dict)
+    cambios: list[_Cambio] = field(default_factory=list)
+    bloque_actual: str | None = None
+
+    # ── Siembra ─────────────────────────────────────────────────────────────
+    def add_concepto(self, codigo: str, nombre: str = "", nivel: float | None = None) -> None:
+        self.nombres[codigo] = nombre or codigo
+        if nivel is not None:
+            self.niveles[codigo] = nivel
+
+    def add_patron(self, codigo: str, concepto_codigo: str = "", severidad: int = 1) -> None:
+        self.patrones[codigo] = PatronResumen(
+            codigo=codigo,
+            nombre=codigo,
+            descripcion=codigo,
+            concepto_codigo=concepto_codigo,
+            severidad=severidad,
+        )
+
+    # ── Conversaciones ──────────────────────────────────────────────────────
+    async def create_conversacion(self, c: Conversacion) -> Result[Conversacion, GraphError]:
+        self.conversaciones[c.id] = c
+        return Success(c)
+
+    async def get_conversacion(self, id: str) -> Result[Conversacion, GraphError]:
+        c = self.conversaciones.get(id)
+        if c is None:
+            return Failure(_err("NOT_FOUND", f"Conversación {id} no existe", "get_conversacion"))
+        return Success(c)
+
+    async def list_conversaciones(
+        self, incluir_archivadas: bool
+    ) -> Result[list[Conversacion], GraphError]:
+        lista = [
+            c for c in self.conversaciones.values() if incluir_archivadas or c.estado == "activa"
+        ]
+        return Success(sorted(lista, key=lambda c: c.updated_at, reverse=True))
+
+    async def update_conversacion(
+        self, id: str, titulo: str | None, estado: str | None, ahora: datetime
+    ) -> Result[Conversacion, GraphError]:
+        actual = self.conversaciones.get(id)
+        if actual is None:
+            return Failure(_err("NOT_FOUND", f"Conversación {id} no existe", "update_conversacion"))
+        update: dict[str, Any] = {"updated_at": ahora}
+        if titulo is not None:
+            update["titulo"] = titulo
+        if estado is not None:
+            update["estado"] = estado
+        nueva = actual.model_copy(update=update)
+        self.conversaciones[id] = nueva
+        return Success(nueva)
+
+    async def touch_conversacion(self, id: str, ahora: datetime) -> Result[None, GraphError]:
+        actual = self.conversaciones.get(id)
+        if actual is None:
+            return Failure(_err("NOT_FOUND", f"Conversación {id} no existe", "touch_conversacion"))
+        self.conversaciones[id] = actual.model_copy(update={"updated_at": ahora})
+        return Success(None)
+
+    # ── Propuestas ──────────────────────────────────────────────────────────
+    async def create_propuesta(self, p: Propuesta) -> Result[Propuesta, GraphError]:
+        if p.conversacion_id not in self.conversaciones:
+            return Failure(
+                _err("NOT_FOUND", f"Conversación {p.conversacion_id} no existe", "create_propuesta")
+            )
+        self.propuestas[p.id] = p
+        return Success(p)
+
+    async def get_propuesta(self, id: str) -> Result[Propuesta, GraphError]:
+        p = self.propuestas.get(id)
+        if p is None:
+            return Failure(_err("NOT_FOUND", f"Propuesta {id} no existe", "get_propuesta"))
+        return Success(p)
+
+    async def list_propuestas(
+        self, estado: EstadoPropuesta | None, conversacion_id: str | None
+    ) -> Result[list[Propuesta], GraphError]:
+        lista = [
+            p
+            for p in self.propuestas.values()
+            if (estado is None or p.estado == estado)
+            and (conversacion_id is None or p.conversacion_id == conversacion_id)
+        ]
+        return Success(sorted(lista, key=lambda p: p.created_at, reverse=True))
+
+    async def get_niveles(
+        self, alumna_id: str, codigos: list[str]
+    ) -> Result[dict[str, float | None], GraphError]:
+        desconocidos = [c for c in codigos if c not in self.nombres]
+        if desconocidos:
+            return Failure(
+                _err(
+                    "NOT_FOUND",
+                    "Conceptos inexistentes: " + ", ".join(desconocidos),
+                    "get_niveles",
+                    codigos=desconocidos,
+                )
+            )
+        return Success({c: self.niveles.get(c) for c in codigos})
+
+    async def existing_patrones(self, codigos: list[str]) -> Result[set[str], GraphError]:
+        return Success({c for c in codigos if c in self.patrones})
+
+    def _registrar(self, propuesta_id: str, codigo: str, nuevo: float | None, motivo: str) -> None:
+        self.cambios.append(
+            _Cambio(
+                len(self.cambios), propuesta_id, codigo, self.niveles.get(codigo), nuevo, motivo
+            )
+        )
+        if nuevo is None:
+            self.niveles.pop(codigo, None)
+        else:
+            self.niveles[codigo] = nuevo
+
+    async def approve_propuesta(
+        self,
+        p: Propuesta,
+        alumna_id: str,
+        observacion_id: str | None,
+        cambios: list[CambioAAplicar],
+        ahora: datetime,
+    ) -> Result[None, GraphError]:
+        op = "approve_propuesta"
+        es_patron = p.tipo == TipoPropuesta.PATRON
+        if not es_patron and observacion_id is None:
+            return Failure(_err("INVALID", "Falta observacion_id", op))
+        actual = self.propuestas.get(p.id)
+        if actual is None:
+            return Failure(_err("NOT_FOUND", f"Propuesta {p.id} no existe", op))
+        if actual.estado != EstadoPropuesta.PENDIENTE:
+            return Failure(_err("CONFLICT", f"Propuesta {p.id} no está pendiente", op))
+        desconocidos = [c.concepto_codigo for c in cambios if c.concepto_codigo not in self.nombres]
+        if desconocidos:
+            return Failure(_err("NOT_FOUND", "Conceptos inexistentes", op, codigos=desconocidos))
+        for n in p.patrones_nuevos:
+            self.add_patron(n.codigo, n.concepto_codigo, n.severidad)
+        if not es_patron and observacion_id is not None:
+            faltan = [c for c in p.patrones if c not in self.patrones]
+            if faltan:
+                return Failure(_err("NOT_FOUND", "Patrón no existe", op, codigos=faltan))
+            for c in cambios:
+                self._registrar(p.id, c.concepto_codigo, c.nivel_nuevo, "propuesta")
+            self.observaciones[observacion_id] = _Observacion(
+                p.id,
+                ObservacionResumen(
+                    id=observacion_id,
+                    fecha=ahora,
+                    resumen=p.resumen,
+                    direccion=p.direccion.value if p.direccion else "neutra",
+                    intensidad=p.intensidad.value if p.intensidad else None,
+                    conceptos=[c.concepto_codigo for c in cambios],
+                    patrones=list(p.patrones),
+                ),
+            )
+            if p.bloque_actual is not None:
+                self.bloque_actual = p.bloque_actual
+        self.propuestas[p.id] = p.model_copy(
+            update={"estado": EstadoPropuesta.APROBADA, "resuelta_at": ahora}
+        )
+        return Success(None)
+
+    async def discard_propuesta(self, id: str, ahora: datetime) -> Result[None, GraphError]:
+        op = "discard_propuesta"
+        p = self.propuestas.get(id)
+        if p is None:
+            return Failure(_err("NOT_FOUND", f"Propuesta {id} no existe", op))
+        if p.estado != EstadoPropuesta.PENDIENTE:
+            return Failure(_err("CONFLICT", f"Propuesta {id} no está pendiente", op))
+        self.propuestas[id] = p.model_copy(
+            update={"estado": EstadoPropuesta.DESCARTADA, "resuelta_at": ahora}
+        )
+        return Success(None)
+
+    def _contexto(self, p: Propuesta) -> list[ContextoReversion]:
+        estimaciones = {c.concepto_codigo: c.estimacion_inicial for c in p.cambios}
+        contexto: list[ContextoReversion] = []
+        for cd in sorted(
+            (c for c in self.cambios if c.propuesta_id == p.id and c.motivo == "propuesta"),
+            key=lambda c: c.concepto_codigo,
+        ):
+            assert cd.nivel_nuevo is not None
+            posteriores = any(
+                o.concepto_codigo == cd.concepto_codigo and o.seq > cd.seq for o in self.cambios
+            )
+            contexto.append(
+                ContextoReversion(
+                    concepto_codigo=cd.concepto_codigo,
+                    nivel_anterior=cd.nivel_anterior,
+                    nivel_nuevo=cd.nivel_nuevo,
+                    nivel_actual=self.niveles.get(cd.concepto_codigo),
+                    hubo_cambios_posteriores=posteriores,
+                    estimacion_inicial=estimaciones.get(cd.concepto_codigo),
+                )
+            )
+        return contexto
+
+    async def get_reversion_context(
+        self, propuesta_id: str, alumna_id: str
+    ) -> Result[list[ContextoReversion], GraphError]:
+        p = self.propuestas.get(propuesta_id)
+        if p is None:
+            return Failure(_err("NOT_FOUND", f"Propuesta {propuesta_id} no existe", "ctx"))
+        return Success(self._contexto(p))
+
+    async def revert_propuesta(
+        self, propuesta_id: str, alumna_id: str, ahora: datetime
+    ) -> Result[None, GraphError]:
+        op = "revert_propuesta"
+        p = self.propuestas.get(propuesta_id)
+        if p is None:
+            return Failure(_err("NOT_FOUND", f"Propuesta {propuesta_id} no existe", op))
+        codigos_patron = [n.codigo for n in p.patrones_nuevos]
+        if p.tipo == TipoPropuesta.PATRON and codigos_patron:
+            en_uso = [
+                c
+                for c in codigos_patron
+                if any(c in o.resumen.patrones for o in self.observaciones.values())
+            ]
+            if en_uso:
+                return Failure(
+                    _err("CONFLICT", "Patrones en uso: " + ", ".join(en_uso), op, codigos=en_uso)
+                )
+        if p.estado != EstadoPropuesta.APROBADA:
+            return Failure(_err("CONFLICT", f"Propuesta {propuesta_id} no está aprobada", op))
+        for ctx in self._contexto(p):
+            self._registrar(p.id, ctx.concepto_codigo, compute_reversion(ctx), "reversion")
+        for codigo in codigos_patron:
+            self.patrones.pop(codigo, None)
+        self.propuestas[propuesta_id] = p.model_copy(
+            update={"estado": EstadoPropuesta.REVERTIDA, "resuelta_at": ahora}
+        )
+        return Success(None)
+
+    # ── Lecturas ────────────────────────────────────────────────────────────
+    def _ultimas(self, limite: int, codigo: str | None = None) -> list[ObservacionResumen]:
+        obs = [
+            o.resumen
+            for o in self.observaciones.values()
+            if codigo is None or codigo in o.resumen.conceptos
+        ]
+        return sorted(obs, key=lambda o: o.fecha, reverse=True)[:limite]
+
+    async def get_estado_alumna(
+        self, alumna_id: str, max_observaciones: int
+    ) -> Result[EstadoAlumna, GraphError]:
+        return Success(
+            EstadoAlumna(
+                bloque_actual=self.bloque_actual,
+                conceptos=[
+                    NivelConcepto(codigo=c, nombre=self.nombres[c], nivel=n)
+                    for c, n in sorted(self.niveles.items())
+                ],
+                pendientes=sum(
+                    1 for p in self.propuestas.values() if p.estado == EstadoPropuesta.PENDIENTE
+                ),
+                ultimas_observaciones=self._ultimas(max_observaciones),
+            )
+        )
+
+    async def get_vecindario(
+        self, codigo: str, alumna_id: str, max_observaciones: int, max_documentos: int
+    ) -> Result[VecindarioConcepto, GraphError]:
+        if codigo not in self.nombres:
+            return Failure(
+                _err(
+                    "NOT_FOUND", f"Concepto {codigo} no existe", "get_vecindario", codigos=[codigo]
+                )
+            )
+        return Success(
+            VecindarioConcepto(
+                codigo=codigo,
+                nombre=self.nombres[codigo],
+                bloque=codigo.split("-")[0],
+                nivel=self.niveles.get(codigo),
+                observaciones=self._ultimas(max_observaciones, codigo),
+            )
+        )
+
+    async def get_historial(
+        self, codigo: str | None, desde: datetime | None, limite: int
+    ) -> Result[list[ObservacionResumen], GraphError]:
+        obs = [
+            o
+            for o in self._ultimas(len(self.observaciones), codigo)
+            if desde is None or o.fecha >= desde
+        ]
+        return Success(obs[:limite])
+
+    async def buscar_conceptos(
+        self, texto: str, limite: int
+    ) -> Result[list[ConceptoCoincidencia], GraphError]:
+        return Success(rank_conceptos(texto, [(c, n, "") for c, n in self.nombres.items()], limite))
+
+    async def buscar_patrones(
+        self, texto: str | None, concepto: str | None, limite: int
+    ) -> Result[list[PatronResumen], GraphError]:
+        res = [
+            p
+            for p in self.patrones.values()
+            if (concepto is None or p.concepto_codigo == concepto)
+            and (not texto or texto.lower() in (p.nombre + " " + p.descripcion).lower())
+        ]
+        return Success(sorted(res, key=lambda p: p.codigo)[:limite])
+
+    async def get_estado_linea(self, alumna_id: str) -> Result[EstadoLinea, GraphError]:
+        ultimas = self._ultimas(1)
+        return Success(
+            EstadoLinea(
+                bloque_actual=self.bloque_actual,
+                pendientes=sum(
+                    1 for p in self.propuestas.values() if p.estado == EstadoPropuesta.PENDIENTE
+                ),
+                ultima_observacion=ultimas[0].fecha if ultimas else None,
+            )
+        )
