@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-from returns.result import Failure, Success
+from returns.result import Success
 from tests.fakes.alumna import AHORA, cargar_alumna_grande
 from tests.fakes.memory import InMemoryMemoryRepository
 
@@ -158,11 +158,30 @@ async def test_grafo_documents_are_listed_and_dropped_under_pressure() -> None:
 
 
 @pytest.mark.asyncio
-async def test_unknown_pending_concept_is_a_failure() -> None:
+async def test_unknown_pending_concept_is_skipped_as_focus() -> None:
     repo = cargar_alumna_grande()
     res = await _builder(repo, "grafo").build([_propuesta("p", "XXX-99")])
-    assert isinstance(res, Failure)
-    assert res.failure().code == "NOT_FOUND"
+    assert isinstance(res, Success)
+    texto = res.unwrap()
+    assert "### XXX-99" not in texto
+    assert TEXTO_PENDIENTE in texto
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("variant", ["grafo", "log_plano"])
+async def test_many_pending_are_capped_to_fit_budget(variant: str) -> None:
+    repo = cargar_alumna_grande()
+    largo = "detalle " * 30
+    pend = [
+        _propuesta(f"p{i}").model_copy(
+            update={"resumen": f"{largo}{i}", "created_at": AHORA + timedelta(minutes=i)}
+        )
+        for i in range(60)
+    ]
+    texto = (await _builder(repo, variant).build(pend)).unwrap()
+    assert count_tokens(texto) <= 1500
+    assert "propuestas pendientes más" in texto
+    assert f"{largo}59" in texto  # las más recientes se conservan
 
 
 @pytest.mark.asyncio

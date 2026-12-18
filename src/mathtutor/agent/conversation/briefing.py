@@ -36,6 +36,7 @@ _OBS_RECIENTES_FOCO = 3
 _PASOS_OBS = (_MAX_OBS, 6, 3, 1, 0)
 _PASOS_DOCS = (2, 1, 0)
 _PASOS_FOCOS = (2, 1, 0)
+_PASOS_PENDIENTES = (5, 3, 1, 0)  # último recurso: solo las N más recientes
 
 
 def count_tokens(text: str, encoder: tiktoken.Encoding | None = None) -> int:
@@ -49,15 +50,17 @@ class _Presupuesto:
     observaciones: int
     documentos: int
     focos: int
+    pendientes: int | None = None  # None = todas
 
 
 def _pasos(variant: Variante) -> list[_Presupuesto]:
     if variant == "log_plano":
-        return [_Presupuesto(o, 0, 0) for o in _PASOS_OBS]
+        pasos = [_Presupuesto(o, 0, 0) for o in _PASOS_OBS]
+        return pasos + [_Presupuesto(0, 0, 0, n) for n in _PASOS_PENDIENTES]
     pasos = [_Presupuesto(o, _MAX_DOCS, _MAX_FOCOS) for o in _PASOS_OBS]
     pasos += [_Presupuesto(0, d, _MAX_FOCOS) for d in _PASOS_DOCS]
     pasos += [_Presupuesto(0, 0, f) for f in _PASOS_FOCOS]
-    return pasos
+    return pasos + [_Presupuesto(0, 0, 0, n) for n in _PASOS_PENDIENTES]
 
 
 class BriefingBuilder:
@@ -81,8 +84,9 @@ class BriefingBuilder:
     async def build(self, pendientes: list[Propuesta]) -> Result[str, GraphError]:
         """Renderiza el briefing; ``Failure`` si falla alguna lectura del grafo.
 
-        Si ni siquiera el paso más reducido cabe en el presupuesto (la lista de niveles por sí
-        sola lo excede), se devuelve ese último render y se registra un aviso.
+        Último recurso: se recorta el bloque de pendientes a las N más recientes más una línea
+        "y K propuestas pendientes más". Si ni así cabe (la lista de niveles por sí sola excede
+        el presupuesto), se devuelve ese último render y se registra un aviso.
         """
         estado_res = await self._memory.get_estado_alumna(self._alumna_id, _MAX_OBS)
         if isinstance(estado_res, Failure):
@@ -124,7 +128,11 @@ class BriefingBuilder:
         for codigo in codigos[:_MAX_FOCOS]:
             res = await self._memory.get_vecindario(codigo, self._alumna_id, _MAX_OBS, _MAX_DOCS)
             if isinstance(res, Failure):
-                return Failure(res.failure())
+                err = res.failure()
+                if err.code == "NOT_FOUND":
+                    logger.warning("briefing_focus_skipped", codigo=codigo, error=err.message)
+                    continue
+                return Failure(err)
             focos.append(res.unwrap())
         return Success(focos)
 
@@ -137,11 +145,14 @@ class BriefingBuilder:
         paso: _Presupuesto,
     ) -> str:
         obs = observaciones[: paso.observaciones]
+        ordenadas = sorted(pendientes, key=lambda p: p.created_at, reverse=True)
+        mostradas = ordenadas if paso.pendientes is None else ordenadas[: paso.pendientes]
         ctx: dict[str, Any] = {
             "bloque_actual": estado.bloque_actual,
             "conceptos": estado.conceptos,
             "observaciones": obs,
-            "pendientes": pendientes,
+            "pendientes": mostradas,
+            "pendientes_omitidas": len(pendientes) - len(mostradas),
         }
         if self._variant == "grafo":
             vistas = {o.id for o in obs}

@@ -39,7 +39,7 @@ Documentos generados:
 {% endfor %}
 {% endif %}
 {% endfor %}
-{% if pendientes %}
+{% if pendientes or pendientes_omitidas %}
 
-{{ pendientes_block(pendientes) }}
+{{ pendientes_block(pendientes, pendientes_omitidas) }}
 {% endif %}
