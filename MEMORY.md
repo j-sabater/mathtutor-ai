@@ -14,24 +14,31 @@
 - [x] `build_v2_services(settings)` en `agent/wiring.py`: lo comparten el lifespan de FastAPI y la CLI (no importa FastAPI). Abre su propio driver Neo4j, migra, abre el runtime y cierra en orden turnos → runtime → driver.
 - [x] `mathtutor chat [--conversacion ID]` (`cli/chat.py`): streaming por el `EventBus`, `/aprobar`, `/descartar`, `/revertir`, `/pendientes`, `/salir`.
 - [x] Integración conversación → propuesta → aprobar/revertir contra Neo4j testcontainer (`tests/integration/test_conversation_flow_neo4j.py`; spec 04 §A4 escenarios 1, 2 y 7).
+- [x] Revisión final de la rama y oleada de correcciones; `verify.sh`: 498 passed, 4 skipped, ruff/format/mypy limpios.
+- [x] Prueba manual con proveedor real (NVIDIA, 2026-12-18): `llm probe`, `migrate` (V2.0.0 aplicada) y `chat` contra Neo4j de `make up`. Ante "mi alumna confunde la regla de la cadena en DER-02" el agente consultó la memoria y el currículo, señaló que la cadena es DER-03, y propuso una observación, unas estimaciones y un patrón nuevo, preguntando antes de lanzarlos. Los esquemas estrictos de herramientas los aceptó el proveedor.
 
 ### Decisiones
 - `build_v2_services` acepta `llm_factory` opcional para que los tests inspeccionen las llamadas del `FakeAgentLLM`.
 - El lifespan ya no usa `init_neo4j` (singleton de `graph/session.py`): lo usan los comandos CLI `check-db` y `seed`/`migrate`, y las dependencias v1 lo abren a demanda; con `include_v1` el lifespan llama a `close_neo4j` al cerrar, tras los servicios v2.
 - El briefing se construye una vez al inicio de cada turno: una propuesta creada durante el turno aparece en el briefing del siguiente.
 - Aprobar reaplica el paso RV-07 sobre el nivel real si otra aprobación lo cambió desde que se creó la propuesta (`nivel_a_aplicar`, bloqueo del `User`); los niveles editados se respetan (spec 01 §4.8).
+- Modelo de chat por defecto para NVIDIA: `LLM_MODEL_CHAT=qwen/qwen4-35b-a3b` (`llm probe`: tools sí, json_schema no, 32k). Plan B: `nvidia/nemotron-3.5-lightning-30b-a3b` (tools sí). `moonshotai/kimi-k3.1-pro` no sirve para el chat (tools no). `z-ai/glm-5.3-flash` dio 504 (servidor saturado), sin probar. La comparación seria queda para el experimento de spec 04 §A5.
 - Revertir una propuesta de patrón da `CONFLICT` mientras exista una `Observacion` que lo referencie, también revertida (regla explícita en spec 01 §4.9; test `test_pattern_revert_conflicts_even_after_observation_reverted`).
 
 ### Deuda técnica / pendiente
 1. Spec 03 §A1.4 (registro de uso del LLM en SQLite) aplazado a la fase 3.
 2. Los `.env` existentes con `LLM_PROVIDER=anthropic` deben renombrarlo a `V1_LLM_PROVIDER`.
 3. El cierre del WebSocket con 4404 antes de `accept` lo ven los clientes reales como HTTP 403 (a resolver en la UI de la fase 3).
-4. La prueba manual con LM Studio (`mathtutor chat`) no se ha ejecutado.
+4. La prueba manual con LM Studio (`mathtutor chat`) no se ha ejecutado (con NVIDIA sí, ver Completado).
 5. Las propuestas de un turno fallido se asocian a la siguiente respuesta del asistente.
+6. `mathtutor chat` muestra logs de depuración en la consola (`Using selector: EpollSelector`, peticiones httpx, `executing functools.partial(... sqlite3 cursor ...)` de aiosqlite) mezclados con la respuesta: subir esos loggers a WARNING en la CLI.
+7. Ejecutar la CLI desde el worktree exige `PYTHONPATH=src python -m mathtutor.cli.commands ...` (el `.venv` compartido apunta al checkout principal; no hay `mathtutor/cli/__main__.py`, y `-m` da un `RuntimeWarning` inofensivo).
+8. `make up` necesita Docker Desktop abierto en Windows (integración WSL); `docker/docker-compose.yml` lleva el atributo `version` obsoleto (aviso).
 
 ### Próximos pasos
 1. Fase 3: UI web (spec 05), generación de documentos (A5/A6) y registro de uso del LLM.
-2. Ejecutar la prueba manual con LM Studio y NVIDIA.
+2. Ejecutar la prueba manual con LM Studio; completar el flujo `/aprobar` con NVIDIA.
+3. Decidir la integración de la rama (merge en `docs/spec05-web-ui`, PR o mantener).
 
 ---
 
