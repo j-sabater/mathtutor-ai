@@ -20,4 +20,8 @@ Escribe las matemáticas con la notación española de EvAU: sen, cos, tg, arctg
 {% endfor %}
 
 ## Briefing
+{% if briefing %}
 {{ briefing }}
+{% else %}
+(No se ha podido cargar la memoria de la alumna. Usa las herramientas de lectura si necesitas datos y no inventes nada.)
+{% endif %}

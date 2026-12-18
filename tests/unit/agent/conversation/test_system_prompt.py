@@ -32,6 +32,13 @@ def test_system_prompt_renders_with_briefing_and_rules() -> None:
         assert h in texto
 
 
+def test_system_prompt_renders_fallback_without_briefing() -> None:
+    for vacio in (None, ""):
+        texto = _render(briefing=vacio)
+        assert "No se ha podido cargar la memoria de la alumna" in texto
+    assert "No se ha podido cargar" not in _render()
+
+
 def test_system_prompt_requires_all_variables() -> None:
     with pytest.raises(UndefinedError):
         PromptTemplatesV2().render("conversation/system.j2", briefing="x")

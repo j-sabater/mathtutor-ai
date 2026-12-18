@@ -12,7 +12,7 @@ import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph.state import CompiledStateGraph
-from returns.result import Result
+from returns.result import Failure, Result
 from tests.fakes.llm import FakeAgentLLM, ScriptedTurn
 from tests.fakes.memory import InMemoryMemoryRepository
 
@@ -29,6 +29,7 @@ from mathtutor.agent.services.proposals import ProposalService
 from mathtutor.core.clock import FixedClock
 from mathtutor.core.config import Settings
 from mathtutor.domain.memory import Conversacion
+from mathtutor.graph.repositories import GraphError
 from mathtutor.llm.agent_factory import AgentLLMFactory
 from mathtutor.llm.protocol import LLMError, ModelCapabilities, ToolCall
 
@@ -215,6 +216,26 @@ async def test_llm_error_sets_error_and_keeps_human_message() -> None:
     assert state["error_code"] == "UNAVAILABLE"
     assert [type(m) for m in state["messages"]] == [HumanMessage]
     assert state["messages"][0].content == "Hola"
+
+
+class _BrokenBriefing:
+    async def build(self, pendientes: list[Any]) -> Result[str, GraphError]:
+        return Failure(GraphError(code="UNAVAILABLE", message="Neo4j caído", operation="x"))
+
+
+@pytest.mark.asyncio
+async def test_briefing_failure_renders_template_fallback() -> None:
+    env = _env()
+    env.deps["briefing"] = _BrokenBriefing()
+    env.fake.script_turns(ScriptedTurn(text="Vale."))
+    graph = _compile(env)
+
+    await _run(graph, "Hola")
+
+    system = env.fake.calls[0].system
+    assert "No se ha podido cargar la memoria de la alumna" in system
+    state = (await graph.aget_state(_config())).values
+    assert state["briefing"] is None and state["error"] is None
 
 
 @pytest.mark.asyncio

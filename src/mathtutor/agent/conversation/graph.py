@@ -50,10 +50,6 @@ logger = structlog.get_logger(__name__)
 MAX_TOOL_CALLS_PER_TURN = 8
 
 _SYSTEM_TEMPLATE = "conversation/system"
-_BRIEFING_FALLBACK = (
-    "(No se ha podido cargar la memoria de la alumna. Usa las herramientas de lectura si "
-    "necesitas datos y no inventes nada.)"
-)
 _TOOL_INTERNAL_ERROR = "Error interno al ejecutar la herramienta {nombre}; inténtalo de otra forma."
 _TOOL_LIMIT = (
     "Límite de {n} llamadas a herramientas por turno alcanzado; responde con lo que tienes."
@@ -120,9 +116,10 @@ def build_conversation_graph(
         else:
             pendientes = res.unwrap()
         brief = await briefing.build(pendientes)
+        texto: str | None = None
         if isinstance(brief, Failure):
+            # Sin briefing: ``conversation/system.j2`` muestra su texto de respaldo (P7).
             logger.warning("briefing_unavailable", conversacion_id=cid, error=str(brief))
-            texto = _BRIEFING_FALLBACK
         else:
             texto = brief.unwrap()
         return {
@@ -145,7 +142,7 @@ def build_conversation_graph(
         ofrecidas = specs if con_herramientas else []
         system = templates.render(
             _SYSTEM_TEMPLATE,
-            briefing=state.get("briefing") or _BRIEFING_FALLBACK,
+            briefing=state.get("briefing"),
             fecha=clock.now().date().isoformat(),
             herramientas_disponibles=[s.name for s in ofrecidas],
         )
