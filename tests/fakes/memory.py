@@ -18,7 +18,9 @@ from mathtutor.domain.memory import (
     EstadoAlumna,
     EstadoLinea,
     EstadoPropuesta,
+    GrafoConocimiento,
     NivelConcepto,
+    NodoGrafo,
     ObservacionResumen,
     PatronResumen,
     PrerrequisitoNivel,
@@ -29,6 +31,7 @@ from mathtutor.domain.memory import (
 from mathtutor.domain.proposals import (
     compute_reversion,
     con_niveles_aplicados,
+    conceptos_con_pendientes,
     nivel_a_aplicar,
     rank_conceptos,
 )
@@ -418,3 +421,26 @@ class InMemoryMemoryRepository:
                 ultima_observacion=ultimas[0].fecha if ultimas else None,
             )
         )
+
+    async def get_grafo(self, alumna_id: str) -> Result[GrafoConocimiento, GraphError]:
+        pendientes = conceptos_con_pendientes(list(self.propuestas.values()))
+        dependientes: dict[str, list[str]] = {}
+        for codigo, pres in self.prerrequisitos.items():
+            for pre in pres:
+                dependientes.setdefault(pre, []).append(codigo)
+        nodos = []
+        for codigo in sorted(self.nombres):
+            obs = self._ultimas(len(self.observaciones), codigo)
+            nodos.append(
+                NodoGrafo(
+                    codigo=codigo,
+                    nombre=self.nombres[codigo],
+                    bloque=codigo.split("-")[0],
+                    nivel=self.niveles.get(codigo),
+                    observaciones=len(obs),
+                    ultima_observacion=obs[0].fecha if obs else None,
+                    pendiente=codigo in pendientes,
+                    dependientes=sorted(dependientes.get(codigo, [])),
+                )
+            )
+        return Success(GrafoConocimiento(nodos=nodos))

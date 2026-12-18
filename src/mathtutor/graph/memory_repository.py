@@ -28,6 +28,7 @@ from mathtutor.domain.memory import (
     EstadoAlumna,
     EstadoLinea,
     EstadoPropuesta,
+    GrafoConocimiento,
     ObservacionResumen,
     PatronResumen,
     Propuesta,
@@ -37,6 +38,7 @@ from mathtutor.domain.memory import (
 from mathtutor.domain.proposals import (
     compute_reversion,
     con_niveles_aplicados,
+    conceptos_con_pendientes,
     nivel_a_aplicar,
     rank_conceptos,
 )
@@ -45,6 +47,7 @@ from mathtutor.graph.mappers import (
     map_record_to_conversacion,
     map_record_to_estado_alumna,
     map_record_to_estado_linea,
+    map_record_to_nodo_grafo,
     map_record_to_propuesta,
     map_record_to_vecindario,
     map_to_observacion_resumen,
@@ -652,3 +655,19 @@ class Neo4jMemoryRepository:
             return Success(map_record_to_estado_linea(rows[0]))
 
         return await self._guard("get_estado_linea", _go)
+
+    async def get_grafo(self, alumna_id: str) -> Result[GrafoConocimiento, GraphError]:
+        pendientes = await self.list_propuestas(EstadoPropuesta.PENDIENTE, None)
+        if isinstance(pendientes, Failure):
+            return Failure(pendientes.failure())
+        con_pendiente = conceptos_con_pendientes(pendientes.unwrap())
+
+        async def _go() -> Result[GrafoConocimiento, GraphError]:
+            rows = await self._read("memoria", "grafo_panel", {"alumna_id": alumna_id})
+            return Success(
+                GrafoConocimiento(
+                    nodos=[map_record_to_nodo_grafo(r, r["codigo"] in con_pendiente) for r in rows]
+                )
+            )
+
+        return await self._guard("get_grafo", _go)
