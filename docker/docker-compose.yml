@@ -54,7 +54,7 @@ services:
       - NEO4J_DATABASE=neo4j
       - APP_ENV=development
       - LOG_LEVEL=DEBUG
-      - LLM_PROVIDER=anthropic
+      - V1_LLM_PROVIDER=anthropic
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
     depends_on:
       neo4j:

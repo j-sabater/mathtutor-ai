@@ -15,7 +15,7 @@ class LLMFactory:
 
     @staticmethod
     def create(provider: str | None = None, **kwargs: Any) -> Result[LLMProtocol, LLMError]:
-        provider = provider or settings.llm_provider
+        provider = provider or settings.v1_llm_provider
 
         if provider == "anthropic":
             return Success(_create_anthropic(**kwargs))

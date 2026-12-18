@@ -78,19 +78,21 @@ def build_llm(config: Settings) -> LLMProtocol | None:
     Sin LLM el flujo de corrección funciona igual (el LLM no corrige: P1); solo la
     recomendación pasa a elegir ejercicios existentes en lugar de generarlos.
     """
-    missing_key = (config.llm_provider == "anthropic" and not config.anthropic_api_key) or (
-        config.llm_provider == "openai" and not config.openai_api_key
+    missing_key = (config.v1_llm_provider == "anthropic" and not config.anthropic_api_key) or (
+        config.v1_llm_provider == "openai" and not config.openai_api_key
     )
     if missing_key:
-        logger.warning("llm_disabled", provider=config.llm_provider, reason="missing_api_key")
+        logger.warning("llm_disabled", provider=config.v1_llm_provider, reason="missing_api_key")
         return None
     try:
-        result = LLMFactory.create(config.llm_provider)
+        result = LLMFactory.create(config.v1_llm_provider)
     except RuntimeError as e:  # paquete opcional del proveedor no instalado
-        logger.warning("llm_disabled", provider=config.llm_provider, reason=str(e))
+        logger.warning("llm_disabled", provider=config.v1_llm_provider, reason=str(e))
         return None
     if isinstance(result, Failure):
-        logger.warning("llm_disabled", provider=config.llm_provider, reason=str(result.failure()))
+        logger.warning(
+            "llm_disabled", provider=config.v1_llm_provider, reason=str(result.failure())
+        )
         return None
     return result.unwrap()
 

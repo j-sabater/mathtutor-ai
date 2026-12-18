@@ -6,6 +6,7 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 from openai import AsyncOpenAI
+from openai.types.chat import ChatCompletionMessageParam
 from returns.result import Failure, Result, Success
 
 from mathtutor.llm.protocol import (
@@ -33,7 +34,7 @@ class OpenAIAdapter(ToolCallingLLM):
 
     async def generate(self, request: LLMRequest) -> Result[LLMResponse, LLMError]:
         try:
-            messages = []
+            messages: list[ChatCompletionMessageParam] = []
             if request.system_prompt:
                 messages.append({"role": "system", "content": request.system_prompt})
             messages.append({"role": "user", "content": request.prompt})
@@ -50,8 +51,8 @@ class OpenAIAdapter(ToolCallingLLM):
                 LLMResponse(
                     text=resp.choices[0].message.content or "",
                     usage={
-                        "input_tokens": resp.usage.prompt_tokens,
-                        "output_tokens": resp.usage.completion_tokens,
+                        "input_tokens": resp.usage.prompt_tokens if resp.usage else 0,
+                        "output_tokens": resp.usage.completion_tokens if resp.usage else 0,
                     },
                     model=self.model_name,
                     provider=self.provider_name,
@@ -71,7 +72,7 @@ class OpenAIAdapter(ToolCallingLLM):
             )
 
     async def stream(self, request: LLMRequest) -> AsyncIterator[str]:
-        messages = []
+        messages: list[ChatCompletionMessageParam] = []
         if request.system_prompt:
             messages.append({"role": "system", "content": request.system_prompt})
         messages.append({"role": "user", "content": request.prompt})
@@ -108,7 +109,9 @@ class OpenAIAdapter(ToolCallingLLM):
                 for tool in tools
             ]
 
-            resp = await self.client.chat.completions.create(
+            # Los payloads de tools/response_format son dicts dinámicos del protocolo v1.
+            create: Any = self.client.chat.completions.create
+            resp = await create(
                 model=self.model_name,
                 messages=messages,
                 tools=openai_tools,
@@ -120,8 +123,8 @@ class OpenAIAdapter(ToolCallingLLM):
                 LLMResponse(
                     text=resp.choices[0].message.content or "",
                     usage={
-                        "input_tokens": resp.usage.prompt_tokens,
-                        "output_tokens": resp.usage.completion_tokens,
+                        "input_tokens": resp.usage.prompt_tokens if resp.usage else 0,
+                        "output_tokens": resp.usage.completion_tokens if resp.usage else 0,
                     },
                     model=self.model_name,
                     provider=self.provider_name,

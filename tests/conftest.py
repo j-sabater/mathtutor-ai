@@ -19,7 +19,7 @@ def test_settings() -> Settings:
         app_env="test",
         neo4j_uri="bolt://localhost:7688",
         neo4j_password="test-password",
-        llm_provider="ollama",
+        v1_llm_provider="ollama",
         ollama_base_url="http://localhost:11434",
     )
 
