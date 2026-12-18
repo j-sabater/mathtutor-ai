@@ -65,8 +65,8 @@ Un único usuario (el tutor), sin login. Una única alumna (`alumna_principal`).
 | **UC-14** | Valorar material | 👍/👎 + motivo en cada documento; alimenta generaciones futuras. |
 | **UC-15** | Consultar exámenes reales | "Dame los ejercicios de EvAU sobre la regla de la cadena" → originales etiquetados (año, convocatoria). |
 
-UC-01..UC-06 (foto → OCR → corrección del intento) quedan **congelados** (§15): el código se conserva
-pero no forma parte de esta interfaz. El OCR tampoco se usa para importar referencias (spec 03 §A10).
+UC-01..UC-06 (foto → OCR → corrección del intento) se **retiraron** en la versión 2.1.0 de las
+specs 01–04 (2026-12-18): el código ya no está en el repositorio (queda en el historial de git). El OCR tampoco se usa para importar referencias (spec 03 §A10).
 
 ---
 
@@ -91,7 +91,7 @@ pero no forma parte de esta interfaz. El OCR tampoco se usa para importar refere
 ### 3.2 No-objetivos (esta versión)
 - Varios alumnos, varios usuarios, login, sincronización en la nube, móvil.
 - Que la alumna use la app.
-- Subir fotos de intentos de la alumna para corregirlos (UC-01..06 congelados).
+- Subir fotos de intentos de la alumna para corregirlos (UC-01..06 retirados).
 - macOS/Linux como plataforma de distribución (el desarrollo sigue en WSL).
 
 ### 3.3 Anti-objetivos (fracaso aunque "funcione")
@@ -308,7 +308,7 @@ Estados: `pendiente` → `aprobada` | `editada+aprobada` | `descartada`. **[Prop
   tutor IA (a partir de la observación y del dominio de sus prerrequisitos), que el tutor confirma; el
   paso de la observación se aplica sobre esa estimación.
 - **Editar** permite escribir el valor exacto final (sustituye al paso).
-- La EWMA basada en intentos (spec 01) queda congelada con UC-01..06.
+- La EWMA basada en intentos (spec 01) se retiró con UC-01..06.
 - **Aprobar** escribe en el grafo (observación + cambios de dominio + patrones), de forma atómica.
 - **Editar**: cambiar concepto(s), patrón(es) y magnitud del cambio antes de aprobar.
 - **Descartar**: el grafo no cambia; el mensaje queda en la conversación.
@@ -538,7 +538,8 @@ Eventos tipados (extensión de `StreamChunk`, spec 02 §7):
 - Herramientas de lectura (briefing, vecindario de concepto, historial, referencias) y de acción
   (crear propuesta, generar documento, buscar exámenes EvAU).
 - Subflujo de generación verificada (§9.5) y de importación (§12.2).
-- El pipeline de corrección de intentos queda congelado, no eliminado.
+- El pipeline de corrección de intentos queda congelado, no eliminado. *(Superado el 2026-12-18:
+  se retiró en la 2.1.0.)*
 
 ### 15.3 Spec 03 — Herramientas y contratos
 - Contratos de las herramientas del agente (entrada/salida Pydantic).
@@ -616,9 +617,9 @@ Eventos tipados (extensión de `StreamChunk`, spec 02 §7):
 - **Quién cambia las specs 01–04**: el agente de código redacta los cambios de §15 y el arquitecto los
   aprueba (AGENTS.md §10). Las **[Propuesta]** de esta spec se consideran aceptadas cuando el
   arquitecto aprueba el documento.
-- **Código congelado (UC-01..06, API v1)**: se queda en el repositorio, sigue pasando `ruff`, `mypy
-  --strict` y sus tests en CI; la app de escritorio **no monta** las rutas v1 ni expone la ingesta por foto.
-  El `AgentState` del pipeline congelado no necesita ser compatible con el del agente conversacional.
+- **Código v1 (UC-01..06, API v1)**: retirado del repositorio el 2026-12-18 (decisión del
+  arquitecto). Se conservan las piezas que la v2 reutiliza: `SymPyTool`, el seed del currículo, las
+  entidades `Concepto`/`Ejercicio`/`User` y las migraciones.
 - **Build de Windows**: en v1, un script de build manual (`scripts/build_windows.ps1`) ejecutado en la
   máquina del arquitecto; CI en `windows-latest` es una mejora posterior.
 - **Proveedor LLM**: v1 sin coste: NVIDIA API (principal) + LM Studio (respaldo offline) con un único
