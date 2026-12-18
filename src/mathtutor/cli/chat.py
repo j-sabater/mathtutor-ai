@@ -7,11 +7,13 @@ propuestas. No importa FastAPI y nunca imprime configuración ni claves.
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+import asyncio
+from collections.abc import AsyncIterator, Awaitable, Callable
 
 import typer
 from returns.result import Failure
 
+from mathtutor.agent.conversation.events import WsEvent
 from mathtutor.agent.services.proposals import ServiceError
 from mathtutor.agent.wiring import V2Services
 from mathtutor.domain.memory import EstadoPropuesta, Propuesta
@@ -19,6 +21,9 @@ from mathtutor.domain.memory import EstadoPropuesta, Propuesta
 ReadLine = Callable[[], Awaitable[str | None]]
 
 AYUDA = "Comandos: /aprobar <id>  /descartar <id>  /revertir <id>  /pendientes  /salir"
+# Tras terminar el turno sus eventos finales ya están encolados: el plazo solo acota la espera
+# del último ``anext`` cuando la cola está vacía.
+_PLAZO_DRENAJE_S = 0.05
 
 
 def _error(e: ServiceError) -> None:
@@ -63,6 +68,15 @@ async def _resolver(services: V2Services, comando: str, propuesta_id: str) -> No
     typer.echo(f"Propuesta {propuesta_id} {hecho}.")
 
 
+async def _encolados(eventos: AsyncIterator[WsEvent]) -> AsyncIterator[WsEvent]:
+    """Eventos ya encolados en la suscripción, sin esperar a otros nuevos."""
+    while True:
+        try:
+            yield await asyncio.wait_for(anext(eventos), _PLAZO_DRENAJE_S)
+        except (TimeoutError, StopAsyncIteration):
+            return
+
+
 async def _turno(services: V2Services, conversacion_id: str, texto: str) -> None:
     creadas: list[str] = []
     async with services.bus.subscribe(conversacion_id) as eventos:
@@ -79,6 +93,12 @@ async def _turno(services: V2Services, conversacion_id: str, texto: str) -> None
                 break
             elif ev.type == "turn.failed":
                 typer.echo(f"\n[{ev.data.get('codigo', 'ERROR')}] {ev.data.get('mensaje', '')}")
+                # ``llm.unavailable`` se publica justo después de ``turn.failed``, al final del
+                # mismo turno: se espera a que el turno acabe y se leen los eventos ya encolados.
+                await services.conversations.esperar(conversacion_id)
+                async for extra in _encolados(eventos):
+                    if extra.type == "llm.unavailable":
+                        typer.echo(str(extra.data.get("mensaje", "")))
                 break
     typer.echo("")
     for pid in creadas:
