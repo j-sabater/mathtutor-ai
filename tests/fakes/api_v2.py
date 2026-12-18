@@ -7,7 +7,9 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
+from anyio.from_thread import BlockingPortal
 from fastapi import FastAPI
+from fastapi.testclient import TestClient
 from langgraph.checkpoint.memory import InMemorySaver
 
 from mathtutor.agent.conversation.briefing import BriefingBuilder
@@ -27,6 +29,12 @@ from tests.fakes.memory import InMemoryMemoryRepository
 
 AHORA = datetime(2026, 12, 18, 10, 0, tzinfo=UTC)
 OVERRIDE = "fake:test"
+
+
+def portal(client: TestClient) -> BlockingPortal:
+    """Portal del ``TestClient`` (solo existe dentro de ``with client``)."""
+    assert client.portal is not None, "usa el TestClient dentro de 'with client:'"
+    return client.portal
 
 
 @dataclass

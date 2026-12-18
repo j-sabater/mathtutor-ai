@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 from returns.result import Failure
-from tests.fakes.api_v2 import V2Env, build_v2_env
+from tests.fakes.api_v2 import V2Env, build_v2_env, portal
 
 from mathtutor.agent.services.proposals import ProponerObservacionInput
 from mathtutor.domain.memory import Direccion, Intensidad
@@ -22,7 +22,7 @@ def _proponer(env: V2Env, client: TestClient) -> tuple[str, str]:
         intensidad=Intensidad.LEVE,
         conceptos=["DER-01"],
     )
-    res = client.portal.call(env.proposals.proponer_observacion, cid, "texto", entrada)  # type: ignore[union-attr]
+    res = portal(client).call(env.proposals.proponer_observacion, cid, "texto", entrada)
     assert not isinstance(res, Failure), res
     return cid, res.unwrap().id
 

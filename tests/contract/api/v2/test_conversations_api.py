@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from tests.fakes.api_v2 import build_v2_env
+from tests.fakes.api_v2 import build_v2_env, portal
 
 from mathtutor.api.main import create_app
 from mathtutor.llm.fake import FakeAgentLLM, ScriptedTurn
@@ -80,7 +80,7 @@ def test_enviar_mensaje_202_e_historial() -> None:
         assert resp.status_code == 202
         assert resp.json()["turn_id"]
         # Espera a que el turno acabe dentro del bucle del cliente.
-        client.portal.call(env.service.esperar, cid)  # type: ignore[union-attr]
+        portal(client).call(env.service.esperar, cid)
         msgs = client.get(f"/api/v2/conversations/{cid}/messages").json()
         assert [(m["rol"], m["texto"]) for m in msgs] == [
             ("tutor", "Hola"),
@@ -122,8 +122,8 @@ def test_segundo_mensaje_con_turno_en_curso_da_409() -> None:
         assert client.post(url, json={"texto": "a"}).status_code == 202
         segundo = client.post(url, json={"texto": "b"})
         assert (segundo.status_code, segundo.json()["code"]) == (409, "CONFLICT")
-        client.portal.call(llm.gate.set)  # type: ignore[union-attr]
-        client.portal.call(env.service.esperar, cid)  # type: ignore[union-attr]
+        portal(client).call(llm.gate.set)
+        portal(client).call(env.service.esperar, cid)
 
 
 def test_student_status() -> None:
