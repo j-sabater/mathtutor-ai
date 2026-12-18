@@ -77,8 +77,8 @@ devuelven `LLMError(code="REFUSAL")`; `max_tokens` → `LLMError(code="TRUNCATED
 
 ## A2. Notación española **[Decisión del arquitecto: como en los exámenes EvAU]**
 
-Tabla inicial (**se verifica contra `reference/evau-madrid/` en la primera tarea de implementación y se
-corrige aquí**):
+Tabla confirmada por el arquitecto y contrastada con los 45 PDFs de `reference/evau-madrid/`
+(2026-12-18: `sen` 54 apariciones, `tg`/`arctg`/`ln` en uso, intervalos abiertos siempre con paréntesis, nunca `]a,b[`):
 
 | Concepto | En PDFs y chat | SymPy / interno |
 |---|---|---|
@@ -87,7 +87,10 @@ corrige aquí**):
 | Inversas | `\operatorname{arcsen}`, `\operatorname{arccos}`, `\operatorname{arctg}` | `asin`, `acos`, `atan` |
 | Logaritmo neperiano | `\ln` | `log` |
 | Decimales | coma: `2{,}5` | punto: `2.5` |
-| Intervalos | según el corpus (abierto `(a,b)` o `]a,b[`) | `Interval` |
+| Intervalo abierto (extremo excluido) | `(a, b)`, `(-\infty, 3)` | `Interval.open` |
+| Intervalo cerrado (extremo incluido) | `[a, b]`; mixtos `[a, b)`, `(a, b]` | `Interval`, `Interval.Lopen/Ropen` |
+| Conjunto finito de valores | `\{1, 5\}` = solo 1 y 5 (nunca un intervalo) | `FiniteSet` |
+| Unión | `(-\infty, 1) \cup (3, +\infty)` | `Union` |
 | Derivada | `f'(x)` | `diff` |
 
 ```python
@@ -98,7 +101,9 @@ def from_spanish_latex(latex: str) -> str: ...           # LaTeX español → La
 - `from_spanish_latex` se aplica antes de `Latex2SymPyTool.parse_latex` (las normalizaciones de LaTeX
   de esa herramienta siguen siendo LaTeX → LaTeX).
 - La coma decimal solo se convierte entre dígitos (`2{,}5`, `2,5`); una coma entre expresiones
-  (`f(x, y)`, intervalos) no se toca.
+  (`f(x, y)`, intervalos, conjuntos) no se toca. Ambigüedad: dentro de `( )`, `[ ]` o `\{ \}` con dos
+  números, la coma es separador si va seguida de espacio (`(1, 5)`) y decimal si no (`(1{,}5)`); la
+  plantilla siempre escribe `{,}` para decimales y `, ` para separar, así que la salida nunca es ambigua.
 - Test de ida y vuelta: para todo el corpus de pasos del seed y de las referencias importadas,
   `parse(from_spanish_latex(to_spanish_latex(e))) == e`.
 
