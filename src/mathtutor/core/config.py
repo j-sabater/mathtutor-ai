@@ -54,7 +54,7 @@ class Settings(BaseSettings):
     llm_temperature_chat: float = 0.3
     llm_temperature_generation: float = 0.7
     llm_context_tokens: int = 32000
-    briefing_variant: str = "grafo"
+    briefing_variant: Literal["grafo", "log_plano"] = "grafo"
     llm_override: str | None = Field(default=None, validation_alias="MATHTUTOR_LLM")
 
     # ── OCR Strategies ──────────────────────────────────────────────────

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -27,4 +27,4 @@ def test_fixed_clock_advance() -> None:
 @pytest.mark.unit
 def test_system_clock_is_utc_aware() -> None:
     now = SystemClock().now()
-    assert now.tzinfo is not None and now.utcoffset().total_seconds() == 0  # type: ignore[union-attr]
+    assert now.utcoffset() == timedelta(0)
