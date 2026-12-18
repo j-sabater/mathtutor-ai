@@ -325,12 +325,12 @@ Estados: `pendiente` → `aprobada` | `editada+aprobada` | `descartada`. **[Prop
 ### 9.4 Tipos de documento **[Propuesta]**
 | Tipo | PDFs | Contenido |
 |---|---|---|
-| Serie de ejercicios | `enunciados` + `soluciones` | N ejercicios; soluciones con pasos clave verificados. |
-| Apuntes | 1 | Teoría breve, errores típicos de la alumna con contraejemplos, práctica guiada. |
+| Serie de ejercicios | `enunciados` + `soluciones` | 5 por defecto (1 fácil, 1 medio, 3 difíciles), de fácil a difícil; soluciones con todos los pasos verificados (spec 03 §A3.1). |
+| Apuntes | 1 | Idea clave, procedimiento, errores típicos de la alumna con ejemplo y corrección, 2 ejemplos resueltos, ≥ 3 ejercicios de práctica con soluciones al final (spec 03 §A3.1). |
 | Ejemplo resuelto | 1 | Un ejercicio con desarrollo paso a paso, cada paso verificado. |
 
 Plantillas LaTeX en `src/mathtutor/documents/templates/` (Jinja2 con delimitadores compatibles con
-LaTeX), versionadas como los prompts (P7). Formato A4, tipografía grande legible al proyectar.
+LaTeX), versionadas como los prompts (P7). Formato **siempre A4 vertical** **[Decisión del arquitecto]**; notación española como en los exámenes EvAU (spec 03 §A2).
 
 ### 9.5 Pipeline de generación (verificado)
 ```

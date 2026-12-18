@@ -53,7 +53,7 @@
 | **RN-08** | Ciclo de vida de `Propuesta`: `pendiente → aprobada | descartada`; `aprobada → revertida`. `descartada` y `revertida` son finales. Una propuesta se resuelve una sola vez. |
 | **RN-09** | La generación de material lee **solo memoria aprobada**. Las propuestas pendientes son contexto únicamente dentro de su propia `Conversacion`. |
 | **RN-10** | Ningún resultado matemático entra en un `Documento` sin verificación SymPy (ver spec 05 §9.5). Todo `Ejercicio` con `fuente="generado"` tiene `verificado = true`. |
-| **RN-11** | Un `Ejercicio` generado con `:INSPIRADO_EN` hacia una referencia debe superar la comprobación anti-copia (spec 03 §9). |
+| **RN-11** | Un `Ejercicio` generado con `:INSPIRADO_EN` hacia una referencia debe superar la comprobación anti-copia (spec 03 §A9). |
 | **RN-12** | Los `Ejercicio` con `fuera_de_alcance_v1 = true` no se usan como modelo de generación ni se verifican en v1. |
 | **RN-13** | Las rutas de archivos de un `Documento` se guardan **relativas** a la carpeta de documentos elegida, con su hash SHA-256. |
 
@@ -205,6 +205,7 @@ El grafo guarda lo que es memoria (observaciones, cambios, documentos), enlazado
     intensidad:      String?,       // "leve" | "moderada" | "fuerte"
     cambios_json:    String,        // JSON: [{concepto_codigo, nivel_anterior|null, estimacion_inicial|null, nivel_propuesto}]
     patrones:        [String],      // Códigos de PatronDeError propuestos
+    patrones_nuevos_json: String,   // JSON: [PatronNuevo] (spec 03 §A7); se crean solo al aprobar
     bloque_actual:   String?,       // tipo estado_curricular
     editada:         Boolean,       // true si el tutor modificó la propuesta antes de aprobar
     created_at:      DateTime,

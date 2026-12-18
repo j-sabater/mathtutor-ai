@@ -1,9 +1,352 @@
 # specs/03-tools-and-data-contracts.md — Contratos de Datos, Herramientas y Capa Agnóstica LLM
 
 > **Single Source of Truth** para todos los contratos de entrada/salida (Pydantic v2), firmas de herramientas deterministas, interfaces de proveedores y parsers.
-> **Versión**: 1.0.0 — Baseline MVP (Matemáticas II: Cálculo)
+> **Versión**: 2.0.0 — Contratos del copiloto del tutor (Parte A). Parte B = contratos v1.
 
 ---
+
+# Parte A — Contratos v2 (copiloto del tutor)
+
+> Gobierna lo nuevo de spec 05 y de spec 02 Parte A. Todo modelo es Pydantic v2 con
+> `ConfigDict(extra="forbid", frozen=True)` salvo que se indique. Los esquemas de API van en
+> `src/mathtutor/api/schemas/v2/`. **[Decisión del arquitecto]** marca lo decidido por el usuario.
+
+## A1. Proveedor LLM **[Decisión del arquitecto: Anthropic vía API, cuenta del usuario]**
+
+### A1.1 Configuración por defecto
+| Ajuste | Valor |
+|---|---|
+| Modelo | `claude-opus-5-5` (configurable en Ajustes) |
+| Pensamiento | adaptativo (se omite `thinking`; en Opus 5.5 no se puede desactivar) |
+| Esfuerzo (`output_config.effort`) | conversación `medium`; generación de documentos e importación `high` |
+| Streaming | siempre en la conversación; `max_tokens` 64 000 en streaming, 16 000 sin streaming |
+| Herramientas | `tool_choice: auto` (Opus 5.5 rechaza `any`/`tool`), `strict: true` en cada herramienta, `eager_input_streaming: true` con validación del input contra su esquema antes de ejecutar |
+| Salida estructurada | `output_config.format` (JSON Schema de A3) para el plan de documento y la extracción de referencias |
+| Rechazos | comprobar siempre `stop_reason == "refusal"`; *fallback* del servidor activado por defecto (`betas=["server-side-fallback-2026-07-01"]`, `fallbacks="default"`), desactivable en Ajustes |
+| Caché | `cache_control` en system prompt + definiciones de herramientas (prefijo estable: nada variable antes del último breakpoint) |
+| PDFs/imágenes | bloques `document` (PDF base64, ≤ 32 MB) e `image` para la importación (A10) |
+
+El bucle del agente lo ejecuta la app (LangGraph, spec 02 A2), no Managed Agents: las herramientas
+son locales (Neo4j, SymPy, sistema de archivos, Tectonic) y hay aprobación humana.
+
+### A1.2 Credenciales
+- Desarrollo: `ant auth login` (perfil del Claude Console) o `ANTHROPIC_API_KEY`; el cliente
+  `AsyncAnthropic()` sin argumentos resuelve ambos.
+- App instalada: API key introducida en Ajustes y guardada con `keyring`
+  (servicio `MathTutor`, usuario `anthropic_api_key`). Si no hay key pero existe un perfil `ant`, se usa.
+- La facturación es la de la organización del Claude Console (independiente de claude.ai).
+
+### A1.3 Consumo y tope mensual **[Propuesta]**
+- Cada llamada registra `usage` (input, output, cache read/creation) con fecha, modelo y operación
+  (`conversacion` | `generacion` | `importacion` | `eval`) en SQLite (`%LOCALAPPDATA%\MathTutor\usage.sqlite`).
+- Coste estimado con la tabla de precios del modelo configurado (editable en Ajustes).
+- **Tope mensual** en euros/dólares definido por el usuario: aviso al 80 %; al 100 % se bloquean
+  generación e importación (la conversación de solo lectura sigue) hasta que el usuario lo suba.
+
+### A1.4 Protocolo (amplía §4)
+```python
+# src/mathtutor/llm/protocol.py
+class LLMContentBlock(BaseModel):  # texto | imagen | documento PDF
+    type: Literal["text", "image", "document"]
+    text: str | None = None
+    media_type: str | None = None
+    data_base64: str | None = None
+
+class ToolSpec(BaseModel):
+    name: str
+    description: str
+    input_schema: dict[str, Any]          # JSON Schema con additionalProperties: false
+
+class ConversationStreamEvent(BaseModel):
+    type: Literal["text_delta", "tool_call", "message_end", "refusal", "error"]
+    text: str | None = None
+    tool_call: ToolCall | None = None     # id, name, input (validado)
+    usage: LLMUsage | None = None
+
+class AgentLLM(Protocol):
+    def stream_turn(self, *, system: str, messages: list[LLMMessage], tools: list[ToolSpec],
+                    effort: Effort) -> AsyncIterator[ConversationStreamEvent]: ...
+    async def generate_structured(self, *, system: str, content: list[LLMContentBlock],
+                                  schema: type[BaseModel], effort: Effort
+                                  ) -> Result[BaseModel, LLMError]: ...
+```
+`AnthropicAgentLLM` implementa `AgentLLM` con el SDK oficial `anthropic` (async). OpenAI implementa
+el mismo protocolo; Ollama es *best effort* (spec 05 §19). Las respuestas con `stop_reason="refusal"`
+devuelven `LLMError(code="REFUSAL")`; `max_tokens` → `LLMError(code="TRUNCATED", recoverable=True)`.
+
+## A2. Notación española **[Decisión del arquitecto: como en los exámenes EvAU]**
+
+Tabla inicial (**se verifica contra `reference/evau-madrid/` en la primera tarea de implementación y se
+corrige aquí**):
+
+| Concepto | En PDFs y chat | SymPy / interno |
+|---|---|---|
+| Seno, tangente | `\operatorname{sen}`, `\operatorname{tg}` | `sin`, `tan` |
+| Cotangente, secante, cosecante | `\operatorname{cotg}`, `\sec`, `\operatorname{cosec}` | `cot`, `sec`, `csc` |
+| Inversas | `\operatorname{arcsen}`, `\operatorname{arccos}`, `\operatorname{arctg}` | `asin`, `acos`, `atan` |
+| Logaritmo neperiano | `\ln` | `log` |
+| Decimales | coma: `2{,}5` | punto: `2.5` |
+| Intervalos | según el corpus (abierto `(a,b)` o `]a,b[`) | `Interval` |
+| Derivada | `f'(x)` | `diff` |
+
+```python
+# src/mathtutor/agent/tools/notation.py
+def to_spanish_latex(expr: sp.Expr) -> str: ...          # SymPy → LaTeX con convenciones españolas
+def from_spanish_latex(latex: str) -> str: ...           # LaTeX español → LaTeX que acepta latex2sympy2
+```
+- `from_spanish_latex` se aplica antes de `Latex2SymPyTool.parse_latex` (las normalizaciones de LaTeX
+  de esa herramienta siguen siendo LaTeX → LaTeX).
+- La coma decimal solo se convierte entre dígitos (`2{,}5`, `2,5`); una coma entre expresiones
+  (`f(x, y)`, intervalos) no se toca.
+- Test de ida y vuelta: para todo el corpus de pasos del seed y de las referencias importadas,
+  `parse(from_spanish_latex(to_spanish_latex(e))) == e`.
+
+## A3. Contrato del documento intermedio (salida estructurada del LLM)
+
+```python
+# src/mathtutor/documents/models.py
+class PasoSolucion(BaseModel):
+    latex: str                        # expresión verificable (sin "=" encadenados)
+    explicacion: str = ""             # prosa (no verificada)
+
+class EjercicioGenerado(BaseModel):
+    tipo: TipoEjercicio               # calculo_limite | derivar_funcion | calcular_integral |
+                                      # integral_definida | optimizacion | estudio_funcion
+    dificultad: Annotated[int, Field(ge=1, le=5)]
+    enunciado: str                    # texto con LaTeX inline en $…$
+    objetivo_latex: str               # lo que SymPy verifica (límite, función a derivar, integral…)
+    planteamiento_latex: list[str] = []  # optimización: función objetivo y restricciones
+    solucion_latex: str
+    pasos: list[PasoSolucion]
+    conceptos: list[str]              # códigos de Concepto
+    patrones_objetivo: list[str] = [] # códigos de PatronDeError que ataca a propósito
+    referencia_id: str | None = None  # Ejercicio de referencia usado como modelo
+
+class SerieEjercicios(BaseModel):
+    titulo: str
+    ejercicios: list[EjercicioGenerado]
+    por_que: str                      # línea "por qué" (spec 05 §9.5)
+
+class Apuntes(BaseModel):
+    titulo: str
+    idea_clave: str
+    procedimiento: list[PasoSolucion]
+    errores_tipicos: list[ErrorTipico]        # ≥ 1; {patron_codigo, descripcion, ejemplo_error_latex, correccion_latex}
+    ejemplos_resueltos: Annotated[list[EjercicioGenerado], Field(min_length=2, max_length=2)]
+    practica: Annotated[list[EjercicioGenerado], Field(min_length=3)]
+    por_que: str
+
+class EjemploResuelto(BaseModel):
+    titulo: str
+    ejercicio: EjercicioGenerado
+    por_que: str
+```
+
+### A3.1 Reglas de contenido **[Decisión del arquitecto]**
+- **Serie de ejercicios**: 5 ejercicios salvo que el mensaje pida otro número. Orden de fácil a
+  difícil con reparto **1 fácil, 1 medio, 3 difíciles** (fácil = dificultad 1–2, medio = 3,
+  difícil = 4–5). Para N ≠ 5 **[Propuesta]**: `fácil = max(1, round(0.2·N))`, `medio = max(1, round(0.2·N))`,
+  `difícil = N − fácil − medio`; para N ≤ 2, el reparto lo decide el encargo.
+- **PDF de enunciados**: solo enunciados; sin dificultad, sin "por qué", sin soluciones.
+- **PDF de soluciones**: enunciado + todos los pasos verificados + dificultad (1–5) + línea "por qué".
+- **Apuntes**: tantas páginas como hagan falta; idea clave, procedimiento, errores típicos de la alumna
+  (cada uno con ejemplo del error y su corrección), 2 ejemplos resueltos, ≥ 3 ejercicios de práctica con
+  soluciones al final.
+- El generador valida el reparto y los mínimos **antes** de verificar; si no cumple, pide al LLM una
+  corrección (cuenta como un reintento).
+
+## A4. Verificación (SymPy como oráculo)
+
+```python
+# src/mathtutor/documents/verification.py
+class CheckResult(BaseModel):
+    nombre: Literal["bien_planteado", "solucion", "paso", "metodo_bachillerato", "anticopia"]
+    ok: bool
+    detalle: str = ""
+    paso_indice: int | None = None
+
+class VerificacionEjercicio(BaseModel):
+    verificado: bool                  # todos los checks ok
+    checks: list[CheckResult]
+
+async def verificar_ejercicio(ej: EjercicioGenerado, sympy: SymPyToolProtocol,
+                              referencias: list[Ejercicio]) -> VerificacionEjercicio: ...
+```
+| Tipo | Bien planteado | Solución | Pasos |
+|---|---|---|---|
+| `calculo_limite` | el límite existe (finito o ±∞) y no es trivialmente sustituible si se pide resolver indeterminación | `limit(objetivo) == solucion` | cada paso tiene el mismo límite que el anterior, o es igual a él como expresión |
+| `derivar_funcion` | función diferenciable en su dominio | `diff(objetivo) ≡ solucion` | cada paso ≡ derivada |
+| `calcular_integral` | primitiva elemental (sin `erf`, `Si`, `Li`… en el resultado) | `diff(solucion) ≡ integrando` | cada paso ≡ primitiva salvo constante |
+| `integral_definida` | integrando continuo en el intervalo (o impropia convergente si se pide) | valor exacto igual | — |
+| `optimizacion` | `planteamiento_latex` resoluble: puntos críticos reales en el dominio | extremo y valor coinciden con `solve(diff=0)` + criterio de 2.ª derivada o de extremos | cada paso algebraico ≡ |
+| `estudio_funcion` | dominio, asíntotas, monotonía calculables | cada afirmación numérica comprobada | — |
+- `≡` = `simplify(a − b) == 0` o `equals` de la herramienta, con timeout `sympy_timeout_seconds`
+  aplicado de verdad (`asyncio.wait_for` + ejecución en proceso aparte).
+- Prosa (`explicacion`, `idea_clave`, texto de `errores_tipicos`) no se verifica y se marca en el PDF
+  (spec 05 §9.5). Las expresiones LaTeX dentro de la prosa sí se parsean (RV-04).
+
+## A5. Plantillas LaTeX y compilación
+
+```python
+# src/mathtutor/documents/compiler.py
+class CompiledPdf(BaseModel):
+    pdf_bytes: bytes
+    paginas: int
+    log: str
+
+class LatexCompilerProtocol(Protocol):
+    async def compile(self, tex: str, *, timeout_s: float = 60.0) -> Result[CompiledPdf, CompileError]: ...
+
+class TectonicCompiler:  # binario tectonic incluido; caché de paquetes offline
+    def __init__(self, binary: Path, cache_dir: Path) -> None: ...
+```
+- Plantillas Jinja2 con delimitadores compatibles con LaTeX (`\VAR{}`, `\BLOCK{}`) en
+  `src/mathtutor/documents/templates/v1/`: `serie_enunciados.tex.j2`, `serie_soluciones.tex.j2`,
+  `apuntes.tex.j2`, `ejemplo.tex.j2`, `_base.tex.j2`. Versionadas como los prompts (P7).
+- **Formato: siempre A4 vertical. [Decisión del arquitecto]** Tipografía 12 pt, márgenes 2,5 cm.
+- Cabecera **[Propuesta]**: título y fecha; sin nombres de personas.
+- Preámbulo: `babel` español, `amsmath`, `amssymb`, `icomma` (coma decimal), macros de A2.
+- Todo texto que venga del LLM se escapa para LaTeX salvo los fragmentos `$…$`, que se validan con
+  RV-04 antes de insertarse.
+
+## A6. Almacén de documentos
+```python
+# src/mathtutor/documents/store.py
+class StoredFile(BaseModel):
+    variante: Literal["enunciados", "soluciones", "unico"]
+    ruta_relativa: str
+    sha256: str
+    paginas: int
+
+class DocumentStore(Protocol):
+    def root(self) -> Path | None: ...                                    # None = sin carpeta elegida
+    async def save(self, tipo: TipoDocumento, titulo: str, fecha: date,
+                   pdfs: dict[str, CompiledPdf]) -> Result[list[StoredFile], StoreError]: ...
+    def resolve(self, f: StoredFile, raiz: str) -> Path: ...
+    async def check(self, f: StoredFile, raiz: str) -> Literal["ok", "no_encontrado", "modificado"]: ...
+    async def move_root(self, nueva: Path, mover_existentes: bool) -> Result[int, StoreError]: ...
+```
+Subcarpetas `Ejercicios\`, `Apuntes\`, `Ejemplos\`; nombres con RV-09 (spec 01); el `.tex` se guarda en
+`%LOCALAPPDATA%\MathTutor\tex\{documento_id}\`.
+
+## A7. Patrones de error nuevos **[Decisión del arquitecto]**
+- El tutor IA puede proponer un **patrón nuevo** cuando detecta en un mensaje un error que no encaja
+  en el catálogo, o cuando el tutor lo pide explícitamente ("crea un patrón para…").
+- Siempre dentro de una `Propuesta` (spec 01 §2.1.8, campo `patrones_nuevos_json`); se crea el nodo
+  `PatronDeError` solo al aprobar.
+```python
+class PatronNuevo(BaseModel):
+    codigo: Annotated[str, Field(pattern=r"^ERR-[A-Z0-9-]{3,40}$")]   # único; se rechaza si existe
+    nombre: str
+    descripcion: str
+    concepto_codigo: str
+    severidad: Annotated[int, Field(ge=1, le=3)]
+    ejemplo_latex: str = ""
+    correccion_latex: str = ""
+```
+- Antes de proponer uno nuevo, el agente busca similares en el catálogo (nombre/descripción) y, si hay
+  uno parecido, propone reutilizarlo y ofrece el nuevo como alternativa en la misma tarjeta.
+
+## A8. Herramientas del agente (contratos)
+Cada herramienta: `input` y `output` Pydantic; el JSON Schema del `input` (con
+`additionalProperties: false`) se envía con `strict: true`. Errores como `ToolFailure{code, message}`.
+
+| Herramienta | Input | Output |
+|---|---|---|
+| `estado_alumna` | `{}` | `EstadoAlumna{bloque_actual, conceptos: [{codigo, nombre, nivel|None}], pendientes: int, ultimas_observaciones: [ObservacionResumen]}` |
+| `buscar_concepto` | `{texto: str}` | `[{codigo, nombre, puntuacion}]` (máx. 5) |
+| `vecindario_concepto` | `{codigo: str}` | `VecindarioConcepto` (spec 01 §4.7) |
+| `historial_observaciones` | `{codigo?: str, desde?: date, limite: int = 20}` | `[ObservacionResumen]` |
+| `buscar_referencias` | `{codigo: str, n: int = 3, fuente?: "evau_madrid"|"material_propio"}` | `[ReferenciaResumen{id, anio, convocatoria, numero_pregunta, enunciado_latex}]` |
+| `buscar_patrones` | `{texto?: str, concepto?: str}` | `[PatronResumen]` |
+| `proponer_observacion` | `{resumen, direccion, intensidad, conceptos: [str], estimaciones_iniciales: {codigo: float}, patrones: [str], patrones_nuevos: [PatronNuevo]}` | `{propuesta_id}` — el servidor calcula `nivel_propuesto` con RV-07 |
+| `proponer_estado_curricular` | `{resumen, bloque_actual, conceptos_introducidos: [str], estimaciones_iniciales: {codigo: float}}` | `{propuesta_id}` |
+| `proponer_patron` | `{patron: PatronNuevo, motivo}` | `{propuesta_id}` (cuando el tutor lo pide sin observación) |
+| `generar_documento` | `{tipo, encargo: str, conceptos: [str], patrones: [str], n_ejercicios?: int}` | `{documento_id, resumen, verificados, descartados}` |
+`texto_origen` de las propuestas lo rellena el servidor con el mensaje del tutor (el LLM no lo escribe).
+
+## A9. Anti-copia
+```python
+# src/mathtutor/documents/anticopy.py
+async def es_copia(generado: EjercicioGenerado, referencia: Ejercicio,
+                   sympy: SymPyToolProtocol) -> CheckResult: ...
+```
+Es copia si se cumple **cualquiera**:
+1. `objetivo_latex` es simbólicamente equivalente a la expresión principal de la referencia.
+2. Misma estructura salvo constantes: árbol de expresión con todos los números sustituidos por un
+   comodín (`srepr` normalizado) idéntico.
+3. Similitud de enunciado > 0.8: ratio de `difflib.SequenceMatcher` sobre texto normalizado
+   (minúsculas, sin LaTeX, sin números, espacios colapsados).
+
+## A10. Importación de referencias
+```python
+class EjercicioExtraido(BaseModel):
+    numero_pregunta: str
+    apartado: str | None
+    area: Literal["analisis", "algebra", "geometria", "probabilidad"]
+    conceptos: list[str]              # vacío si fuera de Análisis
+    tipo: TipoEjercicio | None
+    puntuacion: float | None
+    enunciado_latex: str              # re-transcrito con notación de A2
+    solucion_oficial_latex: str | None
+    pagina: int
+
+class ExtraccionPdf(BaseModel):
+    formato: Literal["evau_lomce", "pau_lomloe", "material_propio"]
+    ejercicios: list[EjercicioExtraido]
+```
+- El PDF completo se envía como bloque `document` a `generate_structured(schema=ExtraccionPdf,
+  effort="high")`; el modelo lee texto e imagen de cada página, así que no hace falta OCR para los
+  exámenes oficiales (vectoriales). Los escaneados usan el mismo camino; el OCR local queda como
+  alternativa sin conexión.
+- Cada `enunciado_latex` debe pasar RV-04 tras `from_spanish_latex`; los que no, se marcan para
+  revisión con el error.
+- Deduplicación por `sha256` del PDF (spec 01 `Importacion`).
+
+## A11. Esquemas API v2 y eventos WS
+Un módulo por recurso en `api/schemas/v2/`: `conversations.py`, `messages.py`, `proposals.py`,
+`documents.py`, `graph.py`, `references.py`, `settings.py`, `student.py`, con los modelos de
+petición/respuesta de spec 05 §14.1. Eventos WS (spec 05 §14.2):
+```python
+class WsEvent(BaseModel):
+    type: Literal["turn.started", "message.delta", "tool.started", "tool.progress", "tool.finished",
+                  "proposal.created", "document.created", "turn.finished", "turn.failed",
+                  "memory.updated"]
+    conversacion_id: str
+    turn_id: str
+    data: dict[str, Any] = {}
+    timestamp: datetime
+```
+`tool.*` llevan `{nombre, etiqueta}` con la etiqueta legible en español ("Verificando con SymPy (3/5)…").
+
+## A12. Configuración v2 (amplía §8)
+```python
+class Settings(BaseSettings):
+    # … campos v1 …
+    anthropic_model: str = "claude-opus-5-5"
+    llm_effort_chat: Effort = "medium"
+    llm_effort_generation: Effort = "high"
+    llm_refusal_fallback: bool = True
+    usage_monthly_cap: float | None = None
+    documents_root: Path | None = None            # carpeta elegida (spec 05 §9.6)
+    app_data_dir: Path                            # %LOCALAPPDATA%\MathTutor en Windows
+    tectonic_binary: Path | None = None
+    briefing_variant: Literal["grafo", "log_plano"] = "grafo"   # experimento spec 04
+```
+En la app de escritorio los ajustes editables viven en `config.json` (spec 05 §6) y los secretos en `keyring`.
+
+## A13. Checklist v2
+- [ ] `AgentLLM` + `AnthropicAgentLLM` (streaming, herramientas strict, salida estructurada, PDF, fallback, consumo).
+- [ ] Notación española verificada contra el corpus + tests de ida y vuelta.
+- [ ] Modelos A3 con reglas de contenido y tests.
+- [ ] Verificación A4 por tipo, con timeout real.
+- [ ] Plantillas + `TectonicCompiler` + `DocumentStore`.
+- [ ] Herramientas A8, anti-copia A9, importación A10, esquemas A11.
+
+---
+
+# Parte B — Contratos v1 **[Congelado v1 salvo §4 y §8, ampliados por A1 y A12]**
+
 
 ## 1. Principios de Contratos
 

@@ -28,7 +28,7 @@ flowchart TD
     T --> R
     R -- respuesta final --> E[END: turno terminado]
 ```
-- `reason` usa `ToolCallingLLM` (spec 03) con el prompt `conversation/system.j2` (P7), en español.
+- `reason` usa `AgentLLM` (spec 03 §A1.4) con el prompt `conversation/system.j2` (P7), en español.
 - Límite por turno: 8 llamadas a herramientas; al superarlo, el agente responde con lo que tiene.
 - Las herramientas de generación (A5) e importación (A6) son **subgrafos** invocados como herramienta;
   devuelven un resumen y la referencia al `Documento`/`Importacion` creado.
@@ -57,7 +57,7 @@ class ConversationState(TypedDict):
 | `proponer_estado_curricular(...)` | acción | Crea `Propuesta` tipo `estado_curricular`. |
 | `generar_documento(encargo)` | acción | Ejecuta A5. |
 | `importar_referencia(ruta, metadatos)` | acción | Ejecuta A6 (normalmente iniciado desde la UI). |
-Contratos Pydantic de cada herramienta: spec 03 §8.
+Contratos Pydantic de cada herramienta: spec 03 §A8.
 
 ## A4. Briefing
 Plantilla `briefing/v1.j2` renderizada desde las lecturas A3 (spec 05 §11): ≤ 1 500 tokens, solo
@@ -69,7 +69,7 @@ memoria aprobada; las pendientes de la conversación se añaden en un bloque sep
 ```
 plan (LLM: estructura JSON del documento, usando briefing + 1–3 referencias)
  → por ejercicio: verify (SymPy: enunciado bien planteado, solución, pasos)
-                  → anticopy (spec 03 §9) → fallo: regenerar ese ejercicio (máx. 3) / descartar
+                  → anticopy (spec 03 §A9) → fallo: regenerar ese ejercicio (máx. 3) / descartar
  → render (plantilla LaTeX) → compile (Tectonic; fallo: reintento con el log, máx. 2)
  → store (archivos en la carpeta de documentos + nodo Documento + relaciones)
 ```
@@ -90,7 +90,7 @@ plan (LLM: estructura JSON del documento, usando briefing + 1–3 referencias)
 
 ## A8. Checklist v2
 - [ ] `ConversationGraph` + checkpointer por conversación.
-- [ ] Herramientas A3 con contratos (spec 03 §8) y tests unitarios con repositorios falsos.
+- [ ] Herramientas A3 con contratos (spec 03 §A8) y tests unitarios con repositorios falsos.
 - [ ] Briefing (dos variantes) con tests de tamaño y de "solo memoria aprobada".
 - [ ] Subflujos A5 y A6 con tests de contrato; integración con Neo4j y Tectonic.
 
