@@ -1,0 +1,15 @@
+{# Fragmentos compartidos por las dos variantes del briefing (spec 02 A4). #}
+{% macro nivel(n) %}{% if n is none %}sin nivel{% else %}{{ n | round(2) }}{% endif %}{% endmacro %}
+{% macro observacion(o) %}
+- {{ o.fecha.strftime('%Y-%m-%d') }} [{{ o.direccion }}{% if o.intensidad %}/{{ o.intensidad }}{% endif %}] {{ o.conceptos | join(',') }}{% if o.patrones %} {{ o.patrones | join(',') }}{% endif %}: {{ o.resumen }}
+{%- endmacro %}
+{% macro pendientes_block(pendientes) %}
+{% if pendientes %}
+## Pendiente de aprobación
+Propuestas de esta conversación que el tutor aún no ha aprobado. No son hechos: no las trates como memoria.
+{% for p in pendientes %}
+- [{{ p.tipo.value }}] {{ p.resumen }}{% for c in p.cambios %} ({{ c.concepto_codigo }} -> {{ c.nivel_propuesto | round(2) }}){% endfor %}
+
+{% endfor %}
+{% endif %}
+{% endmacro %}

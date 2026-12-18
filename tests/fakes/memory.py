@@ -13,12 +13,14 @@ from mathtutor.domain.memory import (
     ConceptoCoincidencia,
     ContextoReversion,
     Conversacion,
+    DocumentoResumen,
     EstadoAlumna,
     EstadoLinea,
     EstadoPropuesta,
     NivelConcepto,
     ObservacionResumen,
     PatronResumen,
+    PrerrequisitoNivel,
     Propuesta,
     TipoPropuesta,
     VecindarioConcepto,
@@ -59,6 +61,8 @@ class InMemoryMemoryRepository:
     observaciones: dict[str, _Observacion] = field(default_factory=dict)
     cambios: list[_Cambio] = field(default_factory=list)
     bloque_actual: str | None = None
+    prerrequisitos: dict[str, list[str]] = field(default_factory=dict)
+    documentos: dict[str, list[DocumentoResumen]] = field(default_factory=dict)
 
     # ── Siembra ─────────────────────────────────────────────────────────────
     def add_concepto(self, codigo: str, nombre: str = "", nivel: float | None = None) -> None:
@@ -74,6 +78,17 @@ class InMemoryMemoryRepository:
             concepto_codigo=concepto_codigo,
             severidad=severidad,
         )
+
+    def add_prerrequisito(self, codigo: str, prerrequisito: str) -> None:
+        """``prerrequisito`` -[:PREREQUISITE_OF]-> ``codigo`` (solo para lecturas de vecindario)."""
+        self.prerrequisitos.setdefault(codigo, []).append(prerrequisito)
+
+    def add_documento(self, codigo: str, documento: DocumentoResumen) -> None:
+        self.documentos.setdefault(codigo, []).append(documento)
+
+    def add_observacion(self, resumen: ObservacionResumen, propuesta_id: str = "") -> None:
+        """Siembra una observación aprobada (no revertida) sin pasar por la propuesta."""
+        self.observaciones[resumen.id] = _Observacion(propuesta_id, resumen)
 
     # ── Conversaciones ──────────────────────────────────────────────────────
     async def create_conversacion(self, c: Conversacion) -> Result[Conversacion, GraphError]:
@@ -287,6 +302,9 @@ class InMemoryMemoryRepository:
             self._registrar(p.id, ctx.concepto_codigo, compute_reversion(ctx), "reversion")
         for codigo in codigos_patron if p.tipo == TipoPropuesta.PATRON else []:
             self.patrones.pop(codigo, None)
+        # Las lecturas de Neo4j excluyen las observaciones revertidas (``revertida = false``).
+        for oid in [o for o, ob in self.observaciones.items() if ob.propuesta_id == p.id]:
+            del self.observaciones[oid]
         self.propuestas[propuesta_id] = p.model_copy(
             update={"estado": EstadoPropuesta.REVERTIDA, "resuelta_at": ahora}
         )
@@ -333,7 +351,16 @@ class InMemoryMemoryRepository:
                 nombre=self.nombres[codigo],
                 bloque=codigo.split("-")[0],
                 nivel=self.niveles.get(codigo),
+                prerrequisitos=[
+                    PrerrequisitoNivel(
+                        codigo=q, nombre=self.nombres.get(q, q), nivel=self.niveles.get(q)
+                    )
+                    for q in self.prerrequisitos.get(codigo, [])
+                ],
                 observaciones=self._ultimas(max_observaciones, codigo),
+                documentos=sorted(
+                    self.documentos.get(codigo, []), key=lambda d: d.fecha, reverse=True
+                )[:max_documentos],
             )
         )
 
