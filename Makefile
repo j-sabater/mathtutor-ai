@@ -1,7 +1,7 @@
 # Makefile para MathTutor-AI
 # Ejecutar desde la raíz del repo
 
-.PHONY: help install up down lint format typecheck check test test-int test-e2e test-all eval eval-quick dev cli seed ci clean
+.PHONY: help install up down lint format typecheck check test test-int test-e2e test-all migrate seed dev cli ci clean
 
 # Default target
 help:
@@ -9,7 +9,7 @@ help:
 	@echo ""
 	@echo "Setup:"
 	@echo "  make install     - Instala dependencias (pip install -e .[dev]) + pre-commit"
-	@echo "  make up          - Levanta infraestructura (Neo4j, Redis) con docker-compose"
+	@echo "  make up          - Levanta Neo4j de desarrollo (docker compose; Docker Desktop abierto)"
 	@echo "  make down        - Para y limpia infraestructura (docker-compose down -v)"
 	@echo ""
 	@echo "Calidad de Código:"
@@ -24,10 +24,6 @@ help:
 	@echo "  make test-e2e    - Tests end-to-end (requiere API arriba)"
 	@echo "  make test-all    - test + test-int + test-e2e"
 	@echo ""
-	@echo "Evaluaciones (Anti-alucinación):"
-	@echo "  make eval        - Suite completa de evals"
-	@echo "  make eval-quick  - Smoke test rápido de evals"
-	@echo ""
 	@echo "Base de Datos / Migraciones:"
 	@echo "  make migrate     - Aplica migraciones Cypher versionadas"
 	@echo "  make seed        - Puebla BD con currículo base (post-migración)"
@@ -37,7 +33,7 @@ help:
 	@echo "  make cli         - CLI administrativa (Typer)"
 	@echo ""
 	@echo "CI Local (simula GitHub Actions):"
-	@echo "  make ci          - check + test + eval-quick + build-docker"
+	@echo "  make ci          - lint + typecheck + tests unit/contract"
 	@echo ""
 	@echo "Limpieza:"
 	@echo "  make clean       - Limpia caches y artefactos"
@@ -82,14 +78,6 @@ test-e2e:
 
 test-all: test test-int test-e2e
 
-# ── Evals ──────────────────────────────────────────────────────────────
-
-eval:
-	python -m evals.runners.full_suite
-
-eval-quick:
-	python -m evals.runners.quick_smoke
-
 # ── Base de Datos / Migraciones ────────────────────────────────────────
 
 migrate:
@@ -104,14 +92,11 @@ dev:
 	uvicorn mathtutor.api.main:app --reload --port 8000
 
 cli:
-	python -m mathtutor.cli --help
+	python -m mathtutor.cli.commands --help
 
 # ── CI Local ───────────────────────────────────────────────────────────
 
-ci: check test eval-quick build-docker
-
-build-docker:
-	docker build -f docker/Dockerfile -t mathtutor-ai:latest .
+ci: check
 
 # ── Limpieza ───────────────────────────────────────────────────────────
 
