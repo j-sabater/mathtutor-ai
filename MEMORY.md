@@ -17,7 +17,7 @@
 
 ### Decisiones
 - `build_v2_services` acepta `llm_factory` opcional para que los tests inspeccionen las llamadas del `FakeAgentLLM`.
-- El lifespan ya no usa `init_neo4j`/`close_neo4j` (singleton de `graph/session.py`): solo lo usan los comandos CLI `check-db` y `seed`/`migrate`.
+- El lifespan ya no usa `init_neo4j` (singleton de `graph/session.py`): lo usan los comandos CLI `check-db` y `seed`/`migrate`, y las dependencias v1 lo abren a demanda; con `include_v1` el lifespan llama a `close_neo4j` al cerrar, tras los servicios v2.
 - El briefing se construye una vez al inicio de cada turno: una propuesta creada durante el turno aparece en el briefing del siguiente.
 - Aprobar reaplica el paso RV-07 sobre el nivel real si otra aprobación lo cambió desde que se creó la propuesta (`nivel_a_aplicar`, bloqueo del `User`); los niveles editados se respetan (spec 01 §4.8).
 - Revertir una propuesta de patrón da `CONFLICT` mientras exista una `Observacion` que lo referencie, también revertida (regla explícita en spec 01 §4.9; test `test_pattern_revert_conflicts_even_after_observation_reverted`).

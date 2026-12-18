@@ -30,6 +30,7 @@ from mathtutor.api.routes.v2.errors import register_error_handlers
 from mathtutor.core.config import settings
 from mathtutor.core.logging import get_logger, setup_logging
 from mathtutor.graph.repositories_impl import Neo4jRepositories
+from mathtutor.graph.session import close_neo4j
 
 logger = get_logger(__name__)
 
@@ -38,12 +39,17 @@ logger = get_logger(__name__)
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """Ciclo de vida: servicios v2 (``build_v2_services``) y, si se pidió, el runtime v1.
 
-    Cierre en orden inverso: turnos en curso, runtime/checkpointer y por último el driver.
+    Cierre en orden inverso: runtime v1, turnos en curso, runtime/checkpointer, el driver v2 y,
+    con ``include_v1``, el driver singleton de ``graph/session.py`` que abren a demanda las
+    dependencias de las rutas v1.
     """
     setup_logging()
     logger.info("app_starting", env=settings.app_env)
     try:
         async with AsyncExitStack() as stack:
+            if app.state.include_v1:
+                # LIFO: se registra primero para cerrarse después de los servicios v2.
+                stack.push_async_callback(close_neo4j)
             services = await stack.enter_async_context(build_v2_services(settings))
             app.state.clock = services.clock
             app.state.memory_repository = services.memory
