@@ -73,6 +73,9 @@ async def _build(
         if isinstance(migrated, Failure):
             raise RuntimeError(f"migrations failed: {migrated.failure().message}")
 
+        factory = llm_factory or AgentLLMFactory(settings)
+        # LIFO: el cliente HTTP de la factoría se cierra antes que el driver.
+        stack.push_async_callback(factory.aclose)
         clock = SystemClock()
         memory = Neo4jMemoryRepository(driver, settings.neo4j_database)
         templates = PromptTemplatesV2()
@@ -82,7 +85,7 @@ async def _build(
             open_conversation_runtime(
                 checkpoint_path=settings.conversation_checkpoint_path
                 or settings.app_data_dir / "conversations.sqlite",
-                llm_factory=llm_factory or AgentLLMFactory(settings),
+                llm_factory=factory,
                 tools=build_tools(memory, proposals),
                 briefing=BriefingBuilder(memory, templates, settings.briefing_variant),
                 memory=memory,

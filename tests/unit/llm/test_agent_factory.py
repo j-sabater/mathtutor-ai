@@ -93,6 +93,7 @@ async def test_not_configured_adapter_yields_error_on_every_call() -> None:
     assert events[0].error is not None
     assert events[0].error.code == "NOT_CONFIGURED"
     assert events[0].error.message.startswith("Elige un modelo en Ajustes")
+    assert "LLM_MODEL_CHAT" in events[0].error.message
     result = await llm.generate_structured(system="s", content=[], schema=_Out, temperature=0.0)
     assert isinstance(result, Failure)
     assert result.failure().code == "NOT_CONFIGURED"
@@ -160,3 +161,24 @@ async def test_probe_is_lazy_cached_and_applied_to_adapter() -> None:
     assert second == first
     assert calls == 3  # tres sondas, una sola vez
     assert f.for_role("chat").capabilities == first.unwrap()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_aclose_closes_only_an_owned_http_client() -> None:
+    propia = AgentLLMFactory(_settings())
+    propia.for_role("chat")  # crea su propio cliente HTTP
+    cliente_propio = propia._http  # acceso interno: el cliente no se expone
+    assert cliente_propio is not None
+    copia = propia.with_models(chat=ModelRef(provider="nvidia", model="otro"))
+    await copia.aclose()  # la copia comparte el cliente, no lo posee
+    assert not cliente_propio.is_closed
+    await propia.aclose()
+    assert cliente_propio.is_closed
+
+    inyectado = httpx.AsyncClient()
+    ajena = AgentLLMFactory(_settings(), http_client=inyectado)
+    ajena.for_role("chat")
+    await ajena.aclose()
+    assert not inyectado.is_closed
+    await inyectado.aclose()

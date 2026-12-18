@@ -237,7 +237,11 @@ def llm_probe(
     ref = ModelRef(provider=chosen, model=model_id)
 
     async def _probe() -> None:
-        result = await AgentLLMFactory(settings).with_models(chat=ref).probe("chat")
+        factory = AgentLLMFactory(settings)
+        try:
+            result = await factory.with_models(chat=ref).probe("chat")
+        finally:
+            await factory.aclose()
         if isinstance(result, Failure):
             console.print(f"[red]✗ {result.failure().code}:[/red] {result.failure().message}")
             raise typer.Exit(code=1)

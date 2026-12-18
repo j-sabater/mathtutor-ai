@@ -26,7 +26,11 @@ from mathtutor.llm.protocol import (
 )
 
 Role = Literal["chat", "vision"]
-_NOT_CONFIGURED_MESSAGE = "Elige un modelo en Ajustes para poder usar el asistente."
+# Aún no hay pantalla de Ajustes: el mensaje nombra también la variable de entorno del rol.
+_NOT_CONFIGURED_MESSAGE = (
+    "Elige un modelo en Ajustes (o define {var}) para poder usar el asistente."
+)
+_MODEL_ENV_VAR: dict[Role, str] = {"chat": "LLM_MODEL_CHAT", "vision": "LLM_MODEL_VISION"}
 
 
 class ModelRef(BaseModel):
@@ -37,10 +41,10 @@ class ModelRef(BaseModel):
     model: str
 
 
-def _not_configured(provider: str) -> LLMError:
+def _not_configured(provider: str, role: Role) -> LLMError:
     return LLMError(
         code="NOT_CONFIGURED",
-        message=_NOT_CONFIGURED_MESSAGE,
+        message=_NOT_CONFIGURED_MESSAGE.format(var=_MODEL_ENV_VAR[role]),
         provider=provider,
         recoverable=False,
     )
@@ -49,8 +53,9 @@ def _not_configured(provider: str) -> LLMError:
 class _NotConfiguredLLM:
     """Adaptador de un rol sin modelo: todas las llamadas devuelven ``NOT_CONFIGURED``."""
 
-    def __init__(self, provider: str, context_tokens: int) -> None:
+    def __init__(self, provider: str, role: Role, context_tokens: int) -> None:
         self._provider = provider
+        self._role: Role = role
         self._capabilities = ModelCapabilities(
             tools=False, json_schema=False, vision=False, context_tokens=context_tokens
         )
@@ -68,7 +73,9 @@ class _NotConfiguredLLM:
         temperature: float,
         max_tokens: int | None = None,
     ) -> AsyncIterator[ConversationStreamEvent]:
-        yield ConversationStreamEvent(type="error", error=_not_configured(self._provider))
+        yield ConversationStreamEvent(
+            type="error", error=_not_configured(self._provider, self._role)
+        )
 
     async def generate_structured(
         self,
@@ -79,7 +86,7 @@ class _NotConfiguredLLM:
         temperature: float,
         max_tokens: int | None = None,
     ) -> Result[BaseModel, LLMError]:
-        return Failure(_not_configured(self._provider))
+        return Failure(_not_configured(self._provider, self._role))
 
 
 class AgentLLMFactory:
@@ -97,6 +104,7 @@ class AgentLLMFactory:
     ) -> None:
         self._settings = settings
         self._http = http_client
+        self._owns_http = False  # solo se cierra en ``aclose`` el cliente creado aquí
         self._overrides: dict[Role, ModelRef] = dict(_overrides or {})
         self._adapters = _adapters if _adapters is not None else {}
         self._caps = _capabilities if _capabilities is not None else {}
@@ -115,7 +123,9 @@ class AgentLLMFactory:
             return fake
         ref = self._ref(role)
         if ref is None:
-            return _NotConfiguredLLM(self._settings.llm_provider, self._settings.llm_context_tokens)
+            return _NotConfiguredLLM(
+                self._settings.llm_provider, role, self._settings.llm_context_tokens
+            )
         return self._adapter(ref, role)
 
     def with_models(
@@ -146,7 +156,7 @@ class AgentLLMFactory:
             return Success(fake.capabilities)
         ref = self._ref(role)
         if ref is None:
-            return Failure(_not_configured(self._settings.llm_provider))
+            return Failure(_not_configured(self._settings.llm_provider, role))
         key = (ref.provider, ref.model)
         async with self._lock:
             cached = self._caps.get(key)
@@ -158,6 +168,16 @@ class AgentLLMFactory:
                 self._caps[key] = result.unwrap()
                 adapter.set_capabilities(result.unwrap())
             return result
+
+    async def aclose(self) -> None:
+        """Cierra el cliente HTTP si lo creó esta factoría; uno inyectado queda abierto.
+
+        Las copias de ``with_models`` comparten el cliente sin poseerlo.
+        """
+        if self._owns_http and self._http is not None:
+            await self._http.aclose()
+            self._http = None
+            self._owns_http = False
 
     # ── internos ───────────────────────────────────────────────────────────
     def _override_fake(self) -> FakeAgentLLM | None:
@@ -186,6 +206,7 @@ class AgentLLMFactory:
     def _client(self) -> httpx.AsyncClient:
         if self._http is None:
             self._http = httpx.AsyncClient()
+            self._owns_http = True
         return self._http
 
     def _adapter(self, ref: ModelRef, role: Role) -> OpenAICompatibleLLM:
