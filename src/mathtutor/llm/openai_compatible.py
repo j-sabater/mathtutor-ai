@@ -6,11 +6,12 @@ import asyncio
 import json
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
+from types import MappingProxyType
 from typing import Any, Literal, cast
 
 import httpx
 import structlog
-from openai import APIConnectionError, APIStatusError, AsyncOpenAI, RateLimitError
+from openai import APIConnectionError, APIError, APIStatusError, AsyncOpenAI, RateLimitError
 from pydantic import BaseModel, ValidationError
 from returns.result import Failure, Result, Success
 
@@ -30,7 +31,7 @@ _log = structlog.get_logger(__name__)
 
 _MAX_RATE_RETRIES = 3
 _MAX_VALIDATION_RETRIES = 2
-_PROVIDER_LABEL = {"nvidia": "NVIDIA", "lmstudio": "LM Studio"}
+_PROVIDER_LABEL = MappingProxyType({"nvidia": "NVIDIA", "lmstudio": "LM Studio"})
 
 
 class _CallFailed(Exception):
@@ -124,9 +125,20 @@ class OpenAICompatibleLLM:
                             False,
                         )
                     ) from None
+                if exc.status_code in (400, 404, 422):
+                    raise _CallFailed(
+                        self._err(
+                            "INVALID_REQUEST",
+                            f"{self._label} rechazó la petición: puede que el modelo no admita "
+                            "herramientas o que su identificador sea incorrecto.",
+                            False,
+                        )
+                    ) from None
                 if attempt == _MAX_RATE_RETRIES or exc.status_code < 500:
                     raise _CallFailed(self._unavailable()) from None
                 await self._sleep(float(2**attempt))
+            except APIError:
+                raise _CallFailed(self._unavailable()) from None
         raise _CallFailed(self._unavailable())  # pragma: no cover
 
     @staticmethod
@@ -183,6 +195,7 @@ class OpenAICompatibleLLM:
         messages: list[LLMMessage],
         tools: list[ToolSpec],
         temperature: float,
+        max_tokens: int | None = None,
     ) -> AsyncIterator[ConversationStreamEvent]:
         wire: list[dict[str, Any]] = [{"role": "system", "content": system}]
         wire.extend(self._wire_message(m) for m in messages)
@@ -192,6 +205,8 @@ class OpenAICompatibleLLM:
             "stream": True,
             "stream_options": {"include_usage": True},
         }
+        if max_tokens is not None:
+            kwargs["max_tokens"] = max_tokens
         if tools:
             kwargs["tools"] = self._wire_tools(tools)
             kwargs["tool_choice"] = "auto"
@@ -226,7 +241,7 @@ class OpenAICompatibleLLM:
                                 slot["args"] += tc.function.arguments
                     if choice.finish_reason:
                         finish = choice.finish_reason
-        except (APIConnectionError, httpx.HTTPError):
+        except (APIError, httpx.HTTPError):
             yield ConversationStreamEvent(type="error", error=self._unavailable())
             return
 
@@ -289,9 +304,12 @@ class OpenAICompatibleLLM:
         content: list[LLMContentBlock],
         schema: type[BaseModel],
         temperature: float,
+        max_tokens: int | None = None,
     ) -> Result[BaseModel, LLMError]:
         json_schema = schema.model_json_schema()
         kwargs: dict[str, Any] = {"temperature": temperature}
+        if max_tokens is not None:
+            kwargs["max_tokens"] = max_tokens
         sys_text = system
         if self._capabilities.json_schema:
             kwargs["response_format"] = {
@@ -313,6 +331,10 @@ class OpenAICompatibleLLM:
                 resp = await self._call(messages=wire, **kwargs)
             except _CallFailed as failed:
                 return Failure(failed.error)
+            if not resp.choices:
+                return Failure(
+                    self._err("INVALID_OUTPUT", "El modelo devolvió una respuesta vacía.", True)
+                )
             choice = resp.choices[0]
             if choice.finish_reason == "content_filter":
                 return Failure(self._err("REFUSED", "El modelo rechazó la petición.", False))

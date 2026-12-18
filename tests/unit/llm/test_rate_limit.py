@@ -40,3 +40,20 @@ async def test_rpm_none_never_sleeps() -> None:
     for _ in range(500):
         await bucket.acquire()
     assert clock.sleeps == []
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_concurrent_acquires_sleep_beyond_capacity() -> None:
+    import asyncio
+
+    clock = _Clock()
+
+    async def yielding_sleep(seconds: float) -> None:
+        await asyncio.sleep(0)
+        await clock.sleep(seconds)
+
+    bucket = TokenBucket(40, clock.monotonic, yielding_sleep)
+    await asyncio.gather(*(bucket.acquire() for _ in range(43)))
+    assert len(clock.sleeps) == 3
+    assert clock.now == pytest.approx(4.5)

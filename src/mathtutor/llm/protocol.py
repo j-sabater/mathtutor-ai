@@ -160,6 +160,7 @@ class AgentLLM(Protocol):
         messages: list[LLMMessage],
         tools: list[ToolSpec],
         temperature: float,
+        max_tokens: int | None = None,
     ) -> AsyncIterator[ConversationStreamEvent]: ...
 
     async def generate_structured(
@@ -169,4 +170,5 @@ class AgentLLM(Protocol):
         content: list[LLMContentBlock],
         schema: type[BaseModel],
         temperature: float,
+        max_tokens: int | None = None,
     ) -> Result[BaseModel, LLMError]: ...

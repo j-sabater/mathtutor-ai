@@ -314,3 +314,80 @@ async def test_structured_three_invalid_is_invalid_output() -> None:
             temperature=0.0,
         )
     assert result.failure().code == "INVALID_OUTPUT"
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [400, 404, 422])
+async def test_4xx_is_invalid_request(status: int) -> None:
+    with respx.mock:
+        route = respx.post(URL).mock(
+            return_value=httpx.Response(status, json={"error": {"message": "bad"}})
+        )
+        events = await _run(_llm([]))
+    assert route.call_count == 1
+    err = events[-1].error
+    assert err is not None and err.code == "INVALID_REQUEST" and not err.recoverable
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_sse_error_event_mid_stream_is_error_event() -> None:
+    body = (
+        f"data: {json.dumps(_chunk({'content': 'a'}))}\n\n"
+        'data: {"error": {"message": "overloaded"}}\n\n'
+    )
+    with respx.mock:
+        respx.post(URL).mock(
+            return_value=httpx.Response(
+                200, content=body.encode(), headers={"content-type": "text/event-stream"}
+            )
+        )
+        events = await _run(_llm([]))
+    assert events[0].type == "text_delta"
+    assert events[-1].type == "error"
+    assert events[-1].error is not None and events[-1].error.code == "UNAVAILABLE"
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_max_tokens_reaches_request_body() -> None:
+    with respx.mock:
+        route = respx.post(URL).mock(return_value=_sse([_chunk({"content": "x"}, "stop")]))
+        async for _ in _llm([]).stream_turn(
+            system="s",
+            messages=[LLMMessage(role="user", content="h")],
+            tools=[],
+            temperature=0.3,
+            max_tokens=77,
+        ):
+            pass
+        assert json.loads(route.calls[0].request.content)["max_tokens"] == 77
+    with respx.mock:
+        route2 = respx.post(URL).mock(return_value=_completion('{"value": 1}'))
+        await _llm([]).generate_structured(
+            system="s",
+            content=[LLMContentBlock(type="text", text="q")],
+            schema=_Out,
+            temperature=0.0,
+            max_tokens=55,
+        )
+        assert json.loads(route2.calls[0].request.content)["max_tokens"] == 55
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_structured_empty_choices_is_invalid_output() -> None:
+    empty = httpx.Response(
+        200,
+        json={"id": "x", "object": "chat.completion", "created": 0, "model": "m", "choices": []},
+    )
+    with respx.mock:
+        respx.post(URL).mock(return_value=empty)
+        result = await _llm([]).generate_structured(
+            system="s",
+            content=[LLMContentBlock(type="text", text="q")],
+            schema=_Out,
+            temperature=0.0,
+        )
+    assert result.failure().code == "INVALID_OUTPUT"

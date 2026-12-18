@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable
 
 
@@ -22,6 +23,7 @@ class TokenBucket:
         self._sleep = sleep
         self._tokens = float(rpm) if rpm is not None else 0.0
         self._last = monotonic()
+        self._lock = asyncio.Lock()
 
     def _refill(self) -> None:
         assert self._rpm is not None
@@ -34,8 +36,9 @@ class TokenBucket:
         """Espera (si hace falta) hasta disponer de una ficha y la consume."""
         if self._rpm is None:
             return
-        self._refill()
-        if self._tokens < 1.0:
-            await self._sleep((1.0 - self._tokens) * 60.0 / self._rpm)
+        async with self._lock:
             self._refill()
-        self._tokens = max(0.0, self._tokens - 1.0)
+            if self._tokens < 1.0:
+                await self._sleep((1.0 - self._tokens) * 60.0 / self._rpm)
+                self._refill()
+            self._tokens = max(0.0, self._tokens - 1.0)
