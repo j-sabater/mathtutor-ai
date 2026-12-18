@@ -18,3 +18,7 @@ DROP CONSTRAINT documento_id_unique    IF EXISTS;
 DROP CONSTRAINT valoracion_id_unique   IF EXISTS;
 DROP CONSTRAINT importacion_id_unique  IF EXISTS;
 DROP CONSTRAINT importacion_sha_unique IF EXISTS;
+
+// Olvida la migración para que apply_migrations la vuelva a aplicar (marcador actual y antiguo).
+MATCH (m:_Migration {version: "2.0.0"}) DELETE m;
+MATCH (m:Migration {version: "2.0.0"}) DELETE m;

@@ -106,7 +106,7 @@ MERGE (p:PatronDeError {codigo: $codigo})
                 p.frecuencia_global = 0, p.ejemplo_latex = $ejemplo_latex,
                 p.correccion_latex = $correccion_latex, p.creado_por_propuesta = prop.id,
                 p.created_at = datetime(), p.updated_at = datetime()
-RETURN p.codigo AS codigo, p.creado_por_propuesta = prop.id AS creado
+RETURN p.codigo AS codigo, coalesce(p.creado_por_propuesta = prop.id, false) AS creado
 
 // Última sentencia de la aprobación: fija el estado y los valores finales (tras edición).
 // 0 filas = la propuesta no está pendiente (CONFLICT).

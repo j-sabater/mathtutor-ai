@@ -10,7 +10,7 @@ from returns.result import Success
 from tests.integration.conftest import seed
 
 from mathtutor.graph.mappers import map_node_to_concepto
-from mathtutor.graph.migrations import apply_migrations
+from mathtutor.graph.migrations import apply_migrations, split_statements
 
 pytestmark = pytest.mark.integration
 
@@ -89,3 +89,15 @@ async def test_seed_after_migration_writes_v2_complete_nodes(migrated_driver: As
     )
     assert records[0]["total"] > 0
     assert records[0]["total"] == records[0]["ok"]
+
+
+@pytest.mark.asyncio
+async def test_down_then_apply_recreates_v2_schema(neo4j_driver: AsyncDriver) -> None:
+    assert isinstance(await apply_migrations(neo4j_driver, "neo4j", MIGRATIONS), Success)
+    down = (MIGRATIONS / "V2.0.0__copiloto_DOWN.cypher").read_text(encoding="utf-8")
+    for statement in split_statements(down):
+        await neo4j_driver.execute_query(statement, database_="neo4j")
+    assert not V2_CONSTRAINTS & await _names(neo4j_driver, "SHOW CONSTRAINTS YIELD name")
+
+    assert await apply_migrations(neo4j_driver, "neo4j", MIGRATIONS) == Success(["2.0.0"])
+    assert V2_CONSTRAINTS <= await _names(neo4j_driver, "SHOW CONSTRAINTS YIELD name")
