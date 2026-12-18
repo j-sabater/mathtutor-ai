@@ -4,6 +4,48 @@
 
 ---
 
+## Fase 3 — MVP de la interfaz web (2026-12-18, rama `feat/ui-mvp`)
+
+> Trabajo autónomo (el arquitecto no estaba). **Todas las decisiones no cubiertas por spec 05 están en "Decisiones tomadas sin consultar"**: revisarlas.
+
+### Completado
+- [x] `master` tras fusionar los PR #2 y #3 (`b0b41a5`), verificado en una copia limpia: `verify.sh` TODO OK (380 passed) e integración 31 passed.
+- [x] Alcance: spec 05 fase 3 (chat con streaming, tarjetas de propuesta y ajustes) + fase 5 (panel del grafo). Se sirve en `http://localhost:8000/` con `make dev`.
+- [x] Backend: `GET /api/v2/graph` (nodos con dominio, número de observaciones, última fecha, `pendiente`, y aristas prerrequisito → dependiente; query `memoria/grafo_panel`, spec 01 §4.10 sin APOC) y `GET /api/v2/graph/concepts/{codigo}` (detalle = `get_vecindario`). `GET /api/v2/settings` (sin secretos) y `POST /api/v2/settings/llm/test` (`factory.probe`). `GET /` (Jinja2) y `POST /ui/render` (Markdown → HTML seguro con las fórmulas protegidas). Estáticos en `/static`.
+- [x] `mathtutor/ui/`: `render.py` (markdown-it-py, `html=False`), `colors.py` (escala de dominio en OKLCH), `routes.py`, `templates/index.html`, `static/css/app.css`, `static/js/{app,graph,math}.js`.
+- [x] UI: tres columnas (Conversaciones|Archivo · chat · visor plegado), barra lateral redimensionable, crear/renombrar/archivar conversaciones, línea de estado, historial, streaming por WS con indicadores de herramientas, tarjetas Aprobar / Editar (nivel final exacto, resumen, patrones) / Descartar / Revertir que se refrescan con `memory.updated`, error con "Reintentar", aviso `llm.unavailable`, chat desactivado si no hay modelo, modal de Ajustes con "Probar".
+- [x] Panel del grafo: SVG propio con layout por capas; color por dominio, contorno discontinuo si hay propuesta pendiente, tooltip (nombre, dominio a 2 decimales, observaciones, última fecha), arrastrar/rueda/⌂, ⤢ maximizar, ✕ cerrar, clic → detalle (prerrequisitos, observaciones, documentos, frecuencia EvAU); se refresca en vivo.
+- [x] Probado en el navegador con un servidor de demo (alumna `alumna_grande.json` + LLM guionizado): enviar → streaming → propuesta → aprobar → grafo actualizado; editar con 0.55; historial al recargar; ajustes y probar; sin errores en consola.
+- [x] Tests nuevos: `tests/unit/ui/` (render, colores), `tests/contract/ui/test_ui_routes.py`, `tests/contract/api/v2/test_graph_api.py`, `test_settings_api.py`, `test_get_grafo_panel` (integración).
+
+### Decisiones tomadas sin consultar
+1. **Sin librerías de terceros en el navegador.** KaTeX, HTMX, Alpine y Cytoscape no están en la máquina y descargar exige permiso: JS sin build ni dependencias (spec 05 §20 deja los componentes al implementador).
+2. **KaTeX opcional.** `python scripts/vendor_ui_assets.py` lo baja del registro npm (versión fija 0.16.22, comprueba el SHA-512) a `static/vendor/katex/` (ignorado por git). La página lo detecta sola; sin él las fórmulas se ven como código LaTeX resaltado (el respaldo de spec 05 §9.1).
+3. **Grafo con SVG propio** en lugar de Cytoscape: layout por capas (Kahn + baricentro), sin animaciones.
+4. **Markdown en el servidor** (markdown-it-py sin HTML crudo) en lugar de nh3, que no está instalado. Durante el streaming se muestra texto plano y al terminar se sustituye por el render.
+5. **Ajustes de solo lectura** (`editable: false`) + "Probar": los valores se cambian en `.env` hasta que existan `config.json` y keyring (fase 7). La API key nunca se devuelve.
+6. **Token de sesión (§6.2) aplazado** a la fase de escritorio. Ojo: `app_host` por defecto es `0.0.0.0`; para usarla solo en local, `APP_HOST=127.0.0.1`.
+7. `pendiente` se calcula en Python a partir de las propuestas pendientes (sin APOC).
+8. Colores OKLCH calculados en Python y enviados al cliente como 20 paradas; el cliente interpola en RGB entre paradas contiguas.
+9. "Reintentar" reenvía el mismo texto: el mensaje del tutor puede quedar duplicado en el historial.
+10. `llm.unavailable` muestra un aviso que indica poner `LLM_PROVIDER=lmstudio` en `.env` (los ajustes aún no se editan desde la UI).
+11. Detalle del concepto: 10 observaciones y 10 documentos como máximo.
+12. Pestaña Archivo y visor: estado vacío; el visor queda plegado hasta la fase 4.
+13. Se abre la primera conversación activa al arrancar; si no hay, la primera frase enviada crea una.
+14. El tooltip del grafo dice "sin datos" para dominio nulo, y el nodo se pinta gris.
+
+### Deuda técnica / pendiente
+1. Fase 4 (documentos, PDF, visor, archivo), fase 6 (importar EvAU) y fase 7 (escritorio: pywebview, keyring, token, ajustes editables) sin empezar.
+2. Sin tests E2E del navegador (Playwright no instalado); la UI se ha probado a mano.
+3. El camino de error ("Reintentar", `turn.failed`) solo está cubierto por los tests del backend, no se ha visto en el navegador.
+4. KaTeX no está empaquetado: ejecutar `scripts/vendor_ui_assets.py` (necesita red).
+
+### Próximos pasos
+1. Revisar las decisiones de arriba; empaquetar KaTeX y probar con NVIDIA real.
+2. Fase 4: generación de documentos y visor PDF.
+
+---
+
 ## Fase 2.1 — Retirada del flujo v1 (2026-12-18, rama `chore/remove-v1-pipeline`)
 
 ### Completado

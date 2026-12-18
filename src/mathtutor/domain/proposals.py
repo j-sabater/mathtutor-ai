@@ -18,6 +18,7 @@ from mathtutor.domain.memory import (
     ContextoReversion,
     Direccion,
     EdicionPropuesta,
+    EstadoPropuesta,
     Intensidad,
     Propuesta,
 )
@@ -215,3 +216,13 @@ def rank_conceptos(
             )
     resultado.sort(key=lambda c: (-c.puntuacion, c.codigo))
     return resultado[:limite]
+
+
+def conceptos_con_pendientes(propuestas: Sequence[Propuesta]) -> set[str]:
+    """Códigos de concepto cuyo dominio cambiaría alguna propuesta pendiente (spec 05 §10)."""
+    return {
+        c.concepto_codigo
+        for p in propuestas
+        if p.estado == EstadoPropuesta.PENDIENTE
+        for c in p.cambios
+    }

@@ -103,6 +103,7 @@ EXPECTED_PARAMS: dict[str, dict[str, set[str]]] = {
         "patrones_existentes": {"codigos"},
         "contar_pendientes": set(),
         "estado_linea": {"alumna_id"},
+        "grafo_panel": {"alumna_id"},
     },
 }
 

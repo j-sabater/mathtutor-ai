@@ -48,6 +48,7 @@ class V2Env:
     clock: FixedClock
     proposals: ProposalService
     service: ConversationService
+    settings: Settings
 
 
 @asynccontextmanager
@@ -68,8 +69,9 @@ def build_v2_env(*, llm: FakeAgentLLM | None = None) -> V2Env:
     templates = PromptTemplatesV2()
     proposals = ProposalService(repo, clock)
     saver = InMemorySaver()
+    factory = AgentLLMFactory(settings, _fake={OVERRIDE: llm})
     graph = build_conversation_graph(
-        llm_factory=AgentLLMFactory(settings, _fake={OVERRIDE: llm}),
+        llm_factory=factory,
         tools=build_tools(repo, proposals),
         briefing=BriefingBuilder(repo, templates, "grafo"),
         memory=repo,
@@ -92,4 +94,6 @@ def build_v2_env(*, llm: FakeAgentLLM | None = None) -> V2Env:
     app.state.proposal_service = proposals
     app.state.event_bus = bus
     app.state.conversation_service = service
-    return V2Env(app, repo, llm, bus, clock, proposals, service)
+    app.state.settings = settings
+    app.state.llm_factory = factory
+    return V2Env(app, repo, llm, bus, clock, proposals, service, settings)

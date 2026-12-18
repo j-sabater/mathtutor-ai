@@ -20,6 +20,7 @@ from mathtutor.domain.memory import (
     EstadoPropuesta,
     Intensidad,
     NivelConcepto,
+    NodoGrafo,
     ObservacionResumen,
     PatronNuevo,
     PrerrequisitoNivel,
@@ -185,4 +186,20 @@ def map_record_to_estado_linea(row: dict[str, Any]) -> EstadoLinea:
         pendientes=int(row["pendientes"]),
         ultima_observacion=_opt_dt(row.get("ultima_observacion")),
         ultimo_cambio=ultimo,
+    )
+
+
+def map_record_to_nodo_grafo(row: dict[str, Any], pendiente: bool) -> NodoGrafo:
+    """Fila de ``grafo_panel`` → ``NodoGrafo`` (``pendiente`` se calcula fuera)."""
+    nivel = row.get("nivel")
+    return NodoGrafo(
+        codigo=row["codigo"],
+        nombre=row.get("nombre") or row["codigo"],
+        area=row.get("area"),
+        bloque=row.get("bloque") or "",
+        nivel=None if nivel is None else float(nivel),
+        observaciones=int(row.get("observaciones") or 0),
+        ultima_observacion=_opt_dt(row.get("ultima_observacion")),
+        pendiente=pendiente,
+        dependientes=sorted(str(d) for d in row.get("dependientes") or []),
     )
