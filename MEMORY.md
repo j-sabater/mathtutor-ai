@@ -4,6 +4,13 @@
 
 ---
 
+## Material de referencia EvAU/PAU Madrid (2026-12-18, rama `claude/adoring-tu-416eb0`)
+
+- [x] `reference/evau-madrid/`: 45 PDFs oficiales de Matemáticas II (2017 → modelo 2027), versionados en git. Fuentes (UCM, UPM y UC3M) y huecos en `reference/evau-madrid/index.md`. Es la entrada en bruto de la fase 6 (importar EvAU, spec 05); aquí no hay código de importación.
+- Cada PDF contiene el enunciado y las soluciones/criterios oficiales en el mismo fichero. Nombre: `AAAA-{modelo|ordinaria|extraordinaria}[-coincidencias].pdf` (AAAA = año del examen).
+- Hay un cambio de formato: 2017–2024 EvAU (LOMCE) y 2025+ PAU (LOMLOE). pypdf extrae el texto, pero estropea tildes y fórmulas, así que la importación necesitará OCR o retranscripción a LaTeX.
+- Hueco: 2010–2016 sin copia oficial (solo webs de terceros, no descargado).
+
 ## Fase 3.1 — Ajustes editables (2026-12-19, rama `feat/settings-editable`)
 
 ### Completado
