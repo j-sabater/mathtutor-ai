@@ -149,6 +149,7 @@
     frecuencia_global:  Integer,       // Contador global (actualizado por trigger)
     ejemplo_latex:      String,        // LaTeX de ejemplo canónico del error
     correccion_latex:   String,        // LaTeX de la corrección paso a paso
+    creado_por_propuesta: String?,     // v2: id de la Propuesta tipo "patron" que lo creó (null en el seed)
     created_at:         DateTime,
     updated_at:         DateTime
 })
@@ -211,7 +212,9 @@ El grafo guarda lo que es memoria (observaciones, cambios, documentos), enlazado
     bloque_actual:   String?,       // tipo estado_curricular
     editada:         Boolean,       // true si el tutor modificó la propuesta antes de aprobar
     created_at:      DateTime,
-    resuelta_at:     DateTime?
+    resuelta_at:     DateTime?,
+    _lock:           Boolean?       // propiedad técnica: se escribe al inicio de aprobar/revertir para
+                                    // bloquear el nodo en la transacción (no forma parte del dominio)
 })
 ```
 
@@ -234,7 +237,7 @@ El grafo guarda lo que es memoria (observaciones, cambios, documentos), enlazado
     id:              String,
     concepto_codigo: String,
     nivel_anterior:  Float?,        // null si el concepto no tenía dominio
-    nivel_nuevo:     Float,
+    nivel_nuevo:     Float?,        // null si la reversión elimina la relación :MASTERY_LEVEL
     motivo:          String,        // "propuesta" | "reversion" | "intento" (congelado)
     created_at:      DateTime
 })
@@ -495,7 +498,10 @@ RETURN c, m.nivel AS nivel, prerrequisitos, observaciones, documentos, frecuenci
 ```
 
 ### 4.8 Escritura: Aprobar propuesta de observación (UC-07)
-Se ejecuta en **una transacción** desde el repositorio. Por cada elemento de `$cambios`:
+Se ejecuta en **una transacción** desde el repositorio. Orden de las sentencias: **bloquear** la
+propuesta (`SET prop._lock = true`) → **comprobar `estado = "pendiente"`** (si no, `CONFLICT`) →
+crear patrones nuevos y `Observacion` → aplicar cambios de dominio → enlazar patrones → **marcar
+`aprobada` en último lugar**. Por cada elemento de `$cambios`:
 ```cypher
 MATCH (prop:Propuesta {id: $propuesta_id, estado: "pendiente"})
 MATCH (u:User {id: $alumna_id})
@@ -537,7 +543,10 @@ Por cada `CambioDominio` de la propuesta, restaurar `nivel_anterior` (si era `nu
 relación `:MASTERY_LEVEL`), crear un `CambioDominio` con `motivo="reversion"`, marcar la
 `Observacion` como `revertida = true` y la `Propuesta` como `revertida`. Si después de la propuesta
 hubo otros cambios sobre el mismo concepto, la reversión **aplica el delta inverso** en lugar de
-restaurar el valor absoluto (acotado a [0, 1]).
+restaurar el valor absoluto (acotado a [0, 1]). El delta inverso se calcula **dentro de la
+transacción bloqueada** (`_lock`, tras marcar la propuesta `revertida`), no antes, para no perder
+cambios concurrentes. Si la reversión elimina la relación `:MASTERY_LEVEL`, el `CambioDominio` de
+reversión lleva `nivel_nuevo = null`.
 
 ### 4.10 Lectura: Grafo para el panel (UC-12)
 ```cypher
@@ -698,13 +707,13 @@ class MasterySnapshot(BaseModel):
 - [x] Docker compose (Neo4j + Redis + API) + Makefile + seed script
 - [x] Tests unitarios: entidades, reglas, VOs, error classifier
 
-### 10.1 Checklist v2 (pendiente de implementar)
-- [ ] Nodos v2 (§2.1.7–2.1.13), relaciones y constraints/índices v2.
-- [ ] `Concepto.area` y campos v2 de `Ejercicio` (migración `V2.0.0__copiloto.cypher`; los existentes
+### 10.1 Checklist v2
+- [x] Nodos v2 (§2.1.7–2.1.13), relaciones y constraints/índices v2.
+- [x] `Concepto.area` y campos v2 de `Ejercicio` (migración `V2.0.0__copiloto.cypher`; los existentes
       quedan con `area="analisis"`, `verificado=true` para el seed, `fuera_de_alcance_v1=false`).
-- [ ] Reglas RV-07 a RV-10 con tests unitarios.
-- [ ] Queries §4.7–4.10 en `graph/queries/*.cypher` + métodos de repositorio + tests de integración.
-- [ ] Eventos v2.
+- [x] Reglas RV-07 a RV-10 con tests unitarios.
+- [x] Queries §4.7–4.10 en `graph/queries/*.cypher` + métodos de repositorio + tests de integración.
+- [x] Eventos v2.
 
 ---
 

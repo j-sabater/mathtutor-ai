@@ -4,6 +4,37 @@
 
 ---
 
+## Fase 2 — Núcleo conversacional (2026-12-18, rama `feat/v2-conversational-core`)
+
+### Completado
+- [x] Capa LLM v2 (`AgentLLM`, NVIDIA / LM Studio, `FakeAgentLLM`, `mathtutor llm models|probe`).
+- [x] Memoria v2 en Neo4j (migración V2.0.0, `Neo4jMemoryRepository`) y `ProposalService` (aprobar / descartar / revertir).
+- [x] `ConversationGraph` con checkpointer SQLite, herramientas, briefing (`grafo` / `log_plano`) y `ConversationService` + `EventBus`.
+- [x] API v2: conversaciones, propuestas, alumna y WebSocket de eventos.
+- [x] `build_v2_services(settings)` en `agent/wiring.py`: lo comparten el lifespan de FastAPI y la CLI (no importa FastAPI). Abre su propio driver Neo4j, migra, abre el runtime y cierra en orden turnos → runtime → driver.
+- [x] `mathtutor chat [--conversacion ID]` (`cli/chat.py`): streaming por el `EventBus`, `/aprobar`, `/descartar`, `/revertir`, `/pendientes`, `/salir`.
+- [x] Integración conversación → propuesta → aprobar/revertir contra Neo4j testcontainer (`tests/integration/test_conversation_flow_neo4j.py`; spec 04 §A4 escenarios 1, 2 y 7).
+
+### Decisiones
+- `build_v2_services` acepta `llm_factory` opcional para que los tests inspeccionen las llamadas del `FakeAgentLLM`.
+- El lifespan ya no usa `init_neo4j`/`close_neo4j` (singleton de `graph/session.py`): solo lo usan los comandos CLI `check-db` y `seed`/`migrate`.
+- El briefing se construye una vez al inicio de cada turno: una propuesta creada durante el turno aparece en el briefing del siguiente.
+- Revertir una propuesta de patrón sigue bloqueado por `CONFLICT` si una `Observacion` (aun revertida, queda como historia) referencia el patrón.
+
+### Deuda técnica / pendiente
+1. Carreras entre aprobaciones de dos propuestas distintas sobre el mismo concepto: `nivel_propuesto` se calcula al crear la propuesta. Aceptado para una sola usuaria.
+2. Spec 03 §A1.4 (registro de uso del LLM en SQLite) aplazado a la fase 3.
+3. Los `.env` existentes con `LLM_PROVIDER=anthropic` deben renombrarlo a `V1_LLM_PROVIDER`.
+4. El cierre del WebSocket con 4404 antes de `accept` lo ven los clientes reales como HTTP 403 (a resolver en la UI de la fase 3).
+5. La prueba manual con LM Studio (`mathtutor chat`) no se ha ejecutado.
+6. Las propuestas de un turno fallido se asocian a la siguiente respuesta del asistente.
+
+### Próximos pasos
+1. Fase 3: UI web (spec 05), generación de documentos (A5/A6) y registro de uso del LLM.
+2. Ejecutar la prueba manual con LM Studio y NVIDIA.
+
+---
+
 ## 🚀 Versión funcional mínima (2026-12-17, rama `feat/agent-api-wiring`)
 
 ### ✅ Completado

@@ -44,6 +44,9 @@ class ConversationState(TypedDict):
     briefing: str | None                                  # construido en build_context
     propuestas_pendientes: list[str]                      # ids de esta conversación
     tool_calls_turno: int
+    error: str | None                                     # mensaje legible si el turno falla
+    error_code: str | None                                # código estable (UNAVAILABLE, RATE_LIMITED, ...)
+    turn_id: str                                          # id del turno en curso (eventos del bus)
 ```
 
 ## A3. Herramientas del agente
@@ -92,10 +95,11 @@ renderizada al modelo de visión, salida estructurada por página fusionada en `
 - Ningún error deja el grafo a medias: las escrituras de dominio son transaccionales (spec 01 §4.8).
 
 ## A8. Checklist v2
-- [ ] `ConversationGraph` + checkpointer por conversación.
-- [ ] Herramientas A3 con contratos (spec 03 §A8) y tests unitarios con repositorios falsos.
-- [ ] Briefing (dos variantes) con tests de tamaño y de "solo memoria aprobada".
-- [ ] Subflujos A5 y A6 con tests de contrato; integración con Neo4j y Tectonic.
+- [x] `ConversationGraph` + checkpointer por conversación.
+- [x] Herramientas A3 con contratos (spec 03 §A8) y tests unitarios con repositorios falsos.
+- [x] Briefing (dos variantes) con tests de tamaño y de "solo memoria aprobada".
+- [ ] Subflujos A5 y A6 con tests de contrato; integración con Neo4j y Tectonic (fase 3; la
+      integración conversación + propuestas con Neo4j está hecha: `tests/integration/test_conversation_flow_neo4j.py`).
 
 ---
 
