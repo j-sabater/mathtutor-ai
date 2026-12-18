@@ -78,6 +78,17 @@ class OpenAICompatibleLLM:
     def capabilities(self) -> ModelCapabilities:
         return self._capabilities
 
+    def set_capabilities(self, capabilities: ModelCapabilities) -> None:
+        """Sustituye las capacidades tras una sonda (A1.2)."""
+        self._capabilities = capabilities
+
+    async def probe_request(self, **kwargs: Any) -> Result[Any, LLMError]:
+        """Petición no streaming para las sondas; comparte limitador y reintentos."""
+        try:
+            return Success(await self._call(**kwargs))
+        except _CallFailed as failed:
+            return Failure(failed.error)
+
     # ── errores ────────────────────────────────────────────────────────────
     def _err(self, code: str, message: str, recoverable: bool) -> LLMError:
         return LLMError(
