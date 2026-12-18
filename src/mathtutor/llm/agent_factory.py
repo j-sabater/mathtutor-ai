@@ -105,6 +105,11 @@ class AgentLLMFactory:
 
     # ── API pública ────────────────────────────────────────────────────────
     def for_role(self, role: Role) -> AgentLLM:
+        """Devuelve el ``AgentLLM`` del rol.
+
+        Antes del primer ``probe`` las capacidades son provisionales: los llamadores deben
+        hacer ``await factory.probe(role)`` antes de fiarse de ``capabilities``.
+        """
         fake = self._override_fake()
         if fake is not None:
             return fake
@@ -131,7 +136,11 @@ class AgentLLMFactory:
         )
 
     async def probe(self, role: Role) -> Result[ModelCapabilities, LLMError]:
-        """Sondea el modelo del rol una sola vez y cachea el resultado (A1.2)."""
+        """Sondea el modelo del rol y aplica las capacidades al adaptador (A1.2).
+
+        Hay que esperarlo antes de fiarse de ``for_role(role).capabilities``. El resultado
+        se cachea tras el primer éxito; un ``Failure`` se devuelve y nunca se cachea.
+        """
         fake = self._override_fake()
         if fake is not None:
             return Success(fake.capabilities)

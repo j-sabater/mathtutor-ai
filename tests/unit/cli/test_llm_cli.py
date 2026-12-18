@@ -36,3 +36,12 @@ def test_llm_probe_requires_a_model(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(commands, "settings", s)
     result = CliRunner().invoke(commands.app, ["llm", "probe", "--provider", "lmstudio"])
     assert result.exit_code == 1
+
+
+@pytest.mark.unit
+def test_llm_group_is_registered_and_main_guard_is_last() -> None:
+    result = CliRunner().invoke(commands.app, ["llm", "--help"])
+    assert result.exit_code == 0
+    assert "models" in result.output and "probe" in result.output
+    source = open(commands.__file__, encoding="utf-8").read().rstrip()
+    assert source.endswith('if __name__ == "__main__":\n    app()')

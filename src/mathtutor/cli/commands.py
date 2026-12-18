@@ -159,10 +159,6 @@ def migrate(
     asyncio.run(_migrate())
 
 
-if __name__ == "__main__":
-    app()
-
-
 @llm_app.command("models")
 def llm_models() -> None:
     """Lista los modelos (``GET /models``) del proveedor configurado."""
@@ -227,3 +223,7 @@ def llm_probe(
         console.print(table)
 
     asyncio.run(_probe())
+
+
+if __name__ == "__main__":
+    app()
