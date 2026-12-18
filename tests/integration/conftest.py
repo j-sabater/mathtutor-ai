@@ -74,12 +74,8 @@ MIGRATIONS_DIR = Path(__file__).resolve().parents[2] / "scripts" / "migrations"
 
 @pytest_asyncio.fixture
 async def migrated_driver(neo4j_driver: AsyncDriver) -> AsyncDriver:
-    """``neo4j_driver`` con currículo sembrado y migraciones v1+v2 aplicadas.
-
-    Se siembra primero y se migra después, como en una BD v1 que se actualiza: así la migración
-    pone ``area``/``verificado``/``fuera_de_alcance_v1`` a los nodos semilla.
-    """
-    await seed(neo4j_driver)
+    """``neo4j_driver`` con migraciones v1+v2 aplicadas y currículo sembrado (seed v2-completo)."""
     result = await apply_migrations(neo4j_driver, "neo4j", MIGRATIONS_DIR)
     assert isinstance(result, Success), result
+    await seed(neo4j_driver)
     return neo4j_driver

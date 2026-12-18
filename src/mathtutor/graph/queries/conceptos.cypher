@@ -86,5 +86,6 @@ SET c.nombre = $nombre,
     c.descripcion = $descripcion,
     c.latex_definicion = $latex_definicion,
     c.prerequisitos_codigos = $prerequisitos_codigos,
+    c.area = coalesce(c.area, "analisis"),
     c.updated_at = datetime()
 RETURN c

@@ -93,6 +93,9 @@ SET e.enunciado_latex = $enunciado_latex,
     e.metadata_json = $metadata_json,
     e.solucion_canonica_latex = $solucion_canonica_latex,
     e.pasos_solucion = $pasos_solucion,
+    e.area = coalesce(e.area, "analisis"),
+    e.verificado = coalesce(e.verificado, true),
+    e.fuera_de_alcance_v1 = coalesce(e.fuera_de_alcance_v1, false),
     e.updated_at = datetime()
 WITH e
 OPTIONAL MATCH (e)-[old:TESTS]->(:Concepto)

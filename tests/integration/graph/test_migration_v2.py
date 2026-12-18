@@ -72,3 +72,20 @@ async def test_defaults_applied_to_existing_seed_nodes(neo4j_driver: AsyncDriver
     nodes, _, _ = await neo4j_driver.execute_query("MATCH (c:Concepto) RETURN c LIMIT 1")
     concepto = map_node_to_concepto({"c": dict(nodes[0]["c"])})
     assert concepto.codigo
+
+
+@pytest.mark.asyncio
+async def test_seed_after_migration_writes_v2_complete_nodes(migrated_driver: AsyncDriver) -> None:
+    records, _, _ = await migrated_driver.execute_query(
+        "MATCH (c:Concepto) RETURN count(c) AS total, "
+        "count(CASE WHEN c.area = 'analisis' THEN 1 END) AS con_area"
+    )
+    assert records[0]["total"] > 0
+    assert records[0]["total"] == records[0]["con_area"]
+    records, _, _ = await migrated_driver.execute_query(
+        "MATCH (e:Ejercicio) RETURN count(e) AS total, "
+        "count(CASE WHEN e.verificado = true AND e.fuera_de_alcance_v1 = false "
+        "AND e.area = 'analisis' THEN 1 END) AS ok"
+    )
+    assert records[0]["total"] > 0
+    assert records[0]["total"] == records[0]["ok"]

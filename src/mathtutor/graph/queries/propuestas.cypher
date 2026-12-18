@@ -38,9 +38,26 @@ RETURN p.id AS id, conv.id AS conversacion_id, p.tipo AS tipo, p.estado AS estad
 ORDER BY p.created_at DESC, p.id DESC
 
 // ── Aprobar (spec 01 §4.8): sentencias separadas dentro de UNA transacción ──────────────
-// Orden: aprobar_crear_observacion → aprobar_aplicar_cambio (×N) → aprobar_enlazar_patron (×M)
+// Orden: bloquear_propuesta → aprobar_comprobar (0 filas = CONFLICT, antes de crear nada) →
+//        aprobar_crear_observacion → aprobar_aplicar_cambio (×N) → aprobar_enlazar_patron (×M)
 //        / aprobar_crear_patron (×K) → aprobar_marcar. Todas exigen la propuesta "pendiente"
 // (0 filas = CONFLICT); la propuesta solo pasa a "aprobada" en aprobar_marcar, la última.
+
+// PRIMER paso de aprobar, descartar y revertir: toma el bloqueo de escritura de la Propuesta
+// con una escritura REAL (contador _lock; un SET no-op lo elide Neo4j y no bloquea). El estado
+// NO se comprueba aquí: en la misma sentencia Neo4j puede devolver el
+// valor leído antes de esperar el lock. Tras esperar, la SIGUIENTE sentencia sí lee el estado
+// confirmado por la transacción que ganó. 0 filas = la propuesta no existe.
+-- name: bloquear_propuesta
+MATCH (prop:Propuesta {id: $propuesta_id})
+SET prop._lock = coalesce(prop._lock, 0) + 1
+RETURN prop.id AS id
+
+// Segundo paso de aprobar (sentencia nueva, tras bloquear_propuesta): 0 filas = no está
+// pendiente (CONFLICT), sin haber creado nada todavía.
+-- name: aprobar_comprobar
+MATCH (prop:Propuesta {id: $propuesta_id, estado: "pendiente"})
+RETURN prop.id AS id
 
 // Devuelve observacion_id. No se usa para propuestas de tipo "patron".
 -- name: aprobar_crear_observacion
@@ -100,14 +117,14 @@ SET prop.estado = "aprobada", prop.resuelta_at = datetime(), prop.editada = $edi
     prop.patrones_nuevos_json = $patrones_nuevos_json
 RETURN prop.id AS id
 
-// 0 filas = la propuesta no está pendiente (CONFLICT).
+// Usar tras bloquear_propuesta. 0 filas = la propuesta no está pendiente (CONFLICT).
 -- name: descartar
 MATCH (prop:Propuesta {id: $id, estado: "pendiente"})
 SET prop.estado = "descartada", prop.resuelta_at = datetime()
 RETURN prop.id AS id
 
 // ── Revertir (spec 01 §4.9) ──────────────────────────────────────────────────────────
-// Orden: get_propuesta (comprobar "aprobada") → revertir_marcar (CONFLICT si no) →
+// Orden: bloquear_propuesta → revertir_marcar (0 filas = CONFLICT si no está aprobada) →
 //   reversion_contexto → por cada cambio revertir_cambio / revertir_borrar_mastery →
 //   para tipo "patron": revertir_patron_referencias → (si 0 referencias) revertir_borrar_patron.
 
@@ -145,7 +162,7 @@ RETURN cd.id AS cambio_id, c.codigo AS concepto_codigo, anterior AS nivel_anteri
        $nivel_restaurado AS nivel_nuevo
 
 // Reversión de un concepto que no tenía dominio antes: borra la arista :MASTERY_LEVEL.
-// El CambioDominio inverso guarda nivel_nuevo = 0.0 (sin dominio; la propiedad es no nula).
+// El CambioDominio inverso no guarda nivel_nuevo (null = sin dominio).
 -- name: revertir_borrar_mastery
 MATCH (prop:Propuesta {id: $propuesta_id})
 MATCH (c:Concepto {codigo: $concepto_codigo})
@@ -153,11 +170,11 @@ OPTIONAL MATCH (:User {id: $alumna_id})-[m:MASTERY_LEVEL]->(c)
 WITH prop, c, m, m.nivel AS anterior
 FOREACH (_ IN CASE WHEN m IS NULL THEN [] ELSE [1] END | DELETE m)
 CREATE (cd:CambioDominio {id: $cambio_id, concepto_codigo: c.codigo, nivel_anterior: anterior,
-                          nivel_nuevo: 0.0, motivo: "reversion", created_at: datetime()})
+                          motivo: "reversion", created_at: datetime()})
 CREATE (prop)-[:APLICO]->(cd)
 CREATE (cd)-[:CAMBIO_DE]->(c)
 RETURN cd.id AS cambio_id, c.codigo AS concepto_codigo, anterior AS nivel_anterior,
-       0.0 AS nivel_nuevo
+       null AS nivel_nuevo
 
 // 0 filas = la propuesta no está aprobada (CONFLICT). Marca también su Observacion revertida.
 -- name: revertir_marcar
