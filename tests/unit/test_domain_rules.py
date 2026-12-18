@@ -1,26 +1,20 @@
-"""Tests unitarios para reglas de dominio (RV-01 a RV-06)."""
+"""Tests unitarios para reglas de dominio (RV-01 a RV-04)."""
 
 from __future__ import annotations
 
-import pytest
 import sympy as sp
 from returns.result import Failure, Success
 
 from mathtutor.domain.entities import BloqueConcepto, Concepto
 from mathtutor.domain.rules import (
-    ConfidenceError,
     CycleError,
     ParseError,
-    SequenceError,
     WeightError,
     validate_latex_parseable,
     validate_mastery_bounds,
-    validate_ocr_confidence,
-    validate_paso_sequencial,
     validate_prerequisite_dag,
     validate_test_weights_sum,
 )
-from mathtutor.domain.value_objects import PasoMatematico
 
 
 class TestValidatePrerequisiteDAG:
@@ -142,62 +136,3 @@ class TestValidateLatexParseable:
         result = validate_latex_parseable("invalid{latex")
         assert isinstance(result, Failure)
         assert isinstance(result.failure(), ParseError)
-
-
-class TestValidateOcrConfidence:
-    """Tests para RV-05: Confianza OCR >= threshold."""
-
-    def test_high_confidence(self):
-        result = validate_ocr_confidence(0.9, threshold=0.7)
-        assert isinstance(result, Success)
-
-    def test_low_confidence(self):
-        result = validate_ocr_confidence(0.5, threshold=0.7)
-        assert isinstance(result, Failure)
-        assert isinstance(result.failure(), ConfidenceError)
-
-    def test_exact_threshold(self):
-        result = validate_ocr_confidence(0.7, threshold=0.7)
-        assert isinstance(result, Success)
-
-
-class TestValidatePasoSequencial:
-    """Tests para RV-06: Pasos numerados 1..N sin saltos."""
-
-    def test_valid_sequence(self):
-        pasos = [
-            PasoMatematico(numero=1, latex=r"x^2"),
-            PasoMatematico(numero=2, latex=r"2x"),
-            PasoMatematico(numero=3, latex=r"2"),
-        ]
-        result = validate_paso_sequencial(pasos)
-        assert isinstance(result, Success)
-
-    def test_empty_sequence(self):
-        result = validate_paso_sequencial([])
-        assert isinstance(result, Failure)
-        assert isinstance(result.failure(), SequenceError)
-
-    def test_gap_in_sequence(self):
-        pasos = [
-            PasoMatematico(numero=1, latex=r"x^2"),
-            PasoMatematico(numero=3, latex=r"2"),  # Falta paso 2
-        ]
-        result = validate_paso_sequencial(pasos)
-        assert isinstance(result, Failure)
-
-    def test_duplicate_numbers(self):
-        pasos = [
-            PasoMatematico(numero=1, latex=r"x^2"),
-            PasoMatematico(numero=1, latex=r"2x"),  # Duplicado
-        ]
-        result = validate_paso_sequencial(pasos)
-        assert isinstance(result, Failure)
-
-    def test_empty_latex(self):
-        # Pydantic validation catches empty LaTeX before rule validation
-        # Test with valid LaTeX but check rule detects empty string
-        from pydantic import ValidationError as PydanticValidationError
-
-        with pytest.raises(PydanticValidationError):
-            PasoMatematico(numero=1, latex="")  # LaTeX vacío - falla en validación de modelo

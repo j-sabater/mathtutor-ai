@@ -14,8 +14,8 @@ import pytest_asyncio
 from neo4j import AsyncDriver, AsyncGraphDatabase, AsyncTransaction
 from returns.result import Success
 
+from mathtutor.graph.curriculum_repository import Neo4jCurriculumRepository
 from mathtutor.graph.migrations import apply_migrations
-from mathtutor.graph.repositories_impl import Neo4jRepositories
 from mathtutor.graph.seed import seed_curriculum
 
 NEO4J_IMAGE = "neo4j:5.26-community"  # misma versión que docker/docker-compose.yml
@@ -56,17 +56,11 @@ async def seed(driver: AsyncDriver) -> None:
     """Carga el currículo en una transacción, como ``mathtutor seed``."""
 
     async def _work(tx: AsyncTransaction) -> None:
-        result = await seed_curriculum(Neo4jRepositories.from_transaction(tx))
+        result = await seed_curriculum(Neo4jCurriculumRepository.from_transaction(tx))
         assert isinstance(result, Success), result
 
     async with driver.session() as session:
         await session.execute_write(_work)
-
-
-@pytest_asyncio.fixture
-async def seeded_repos(neo4j_driver: AsyncDriver) -> Neo4jRepositories:
-    await seed(neo4j_driver)
-    return Neo4jRepositories.from_driver(neo4j_driver, "neo4j")
 
 
 MIGRATIONS_DIR = Path(__file__).resolve().parents[2] / "scripts" / "migrations"

@@ -135,11 +135,8 @@ def test_student_status() -> None:
     assert body["pendientes"] == 0
 
 
-def test_rutas_v1_solo_con_include_v1() -> None:
-    sin = set(create_app().openapi()["paths"])
-    con = set(create_app(include_v1=True).openapi()["paths"])
-    assert "/health" in sin
-    assert "/api/v2/conversations" in sin
-    assert not any(p.startswith(("/api/ingest", "/api/correction")) for p in sin)
-    assert any(p.startswith("/api/ingest") for p in con)
-    assert "/api/v2/conversations" in con
+def test_solo_se_sirve_la_api_v2() -> None:
+    paths = set(create_app().openapi()["paths"])
+    assert "/health" in paths
+    assert "/api/v2/conversations" in paths
+    assert all(p == "/health" or p.startswith("/api/v2/") for p in paths)
