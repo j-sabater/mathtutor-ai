@@ -191,12 +191,14 @@ class InMemoryMemoryRepository:
         desconocidos = [c.concepto_codigo for c in cambios if c.concepto_codigo not in self.nombres]
         if desconocidos:
             return Failure(_err("NOT_FOUND", "Conceptos inexistentes", op, codigos=desconocidos))
+        nuevos = {n.codigo for n in p.patrones_nuevos}
+        if not es_patron:
+            faltan = [c for c in p.patrones if c not in self.patrones and c not in nuevos]
+            if faltan:
+                return Failure(_err("NOT_FOUND", "Patrón no existe", op, codigos=faltan))
         for n in p.patrones_nuevos:
             self.add_patron(n.codigo, n.concepto_codigo, n.severidad)
         if not es_patron and observacion_id is not None:
-            faltan = [c for c in p.patrones if c not in self.patrones]
-            if faltan:
-                return Failure(_err("NOT_FOUND", "Patrón no existe", op, codigos=faltan))
             for c in cambios:
                 self._registrar(p.id, c.concepto_codigo, c.nivel_nuevo, "propuesta")
             self.observaciones[observacion_id] = _Observacion(
@@ -283,7 +285,7 @@ class InMemoryMemoryRepository:
             return Failure(_err("CONFLICT", f"Propuesta {propuesta_id} no está aprobada", op))
         for ctx in self._contexto(p):
             self._registrar(p.id, ctx.concepto_codigo, compute_reversion(ctx), "reversion")
-        for codigo in codigos_patron:
+        for codigo in codigos_patron if p.tipo == TipoPropuesta.PATRON else []:
             self.patrones.pop(codigo, None)
         self.propuestas[propuesta_id] = p.model_copy(
             update={"estado": EstadoPropuesta.REVERTIDA, "resuelta_at": ahora}

@@ -334,19 +334,28 @@ class ProposalService:
     async def _validar_patrones(
         self, referidos: list[str], nuevos: list[PatronNuevo]
     ) -> Result[None, ServiceError]:
-        codigos = list(dict.fromkeys([*referidos, *(n.codigo for n in nuevos)]))
-        if not codigos:
+        codigos_nuevos = [n.codigo for n in nuevos]
+        todos = [*referidos, *codigos_nuevos]
+        duplicados = sorted({c for c in todos if todos.count(c) > 1})
+        if duplicados:
+            return Failure(_invalid("Patrones duplicados: " + ", ".join(duplicados), duplicados))
+        if not todos:
             return Success(None)
-        res = await self._repo.existing_patrones(codigos)
+        res = await self._repo.existing_patrones(todos)
         if isinstance(res, Failure):
             return Failure(_graph_error(res.failure()))
         existentes = res.unwrap()
         faltan = [c for c in referidos if c not in existentes]
         if faltan:
             return Failure(_invalid("Patrones inexistentes: " + ", ".join(faltan), faltan))
-        repetidos = [n.codigo for n in nuevos if n.codigo in existentes]
+        repetidos = [c for c in codigos_nuevos if c in existentes]
         if repetidos:
             return Failure(_invalid("Patrones ya existentes: " + ", ".join(repetidos), repetidos))
+        conceptos = list(dict.fromkeys(n.concepto_codigo for n in nuevos))
+        if conceptos:
+            niveles = await self._niveles(conceptos)
+            if isinstance(niveles, Failure):
+                return Failure(niveles.failure())
         return Success(None)
 
     async def _crear(

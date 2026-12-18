@@ -330,3 +330,48 @@ async def test_graph_db_error_maps_to_graph(
     monkeypatch.setattr(repo, "get_propuesta", boom)
     r = await svc.aprobar("x", None)
     assert r.failure().code == "GRAPH"
+
+
+@pytest.mark.asyncio
+async def test_proponer_observacion_new_pattern_unknown_concept_invalid(
+    svc: ProposalService,
+) -> None:
+    mal = _patron().model_copy(update={"concepto_codigo": "XXX-99"})
+    r = await svc.proponer_observacion(CONV, "t", _obs(patrones_nuevos=[mal]))
+    assert r.failure().code == "INVALID"
+    assert r.failure().codigos == ["XXX-99"]
+
+
+@pytest.mark.asyncio
+async def test_proponer_duplicate_pattern_codes_invalid(svc: ProposalService) -> None:
+    r = await svc.proponer_observacion(CONV, "t", _obs(patrones_nuevos=[_patron(), _patron()]))
+    assert r.failure().code == "INVALID"
+    assert r.failure().codigos == ["ERR-NUEVO-1"]
+    r2 = await svc.proponer_observacion(CONV, "t", _obs(patrones=["ERR-EXISTE", "ERR-EXISTE"]))
+    assert r2.failure().code == "INVALID"
+    r3 = await svc.proponer_observacion(
+        CONV, "t", _obs(patrones=["ERR-NUEVO-1"], patrones_nuevos=[_patron()])
+    )
+    assert r3.failure().code == "INVALID"
+
+
+@pytest.mark.asyncio
+async def test_fake_approve_is_all_or_nothing(
+    svc: ProposalService, repo: InMemoryMemoryRepository
+) -> None:
+    p = await _crear(svc, patrones_nuevos=[_patron()])
+    repo.propuestas[p.id] = p.model_copy(update={"patrones": ["ERR-NOPE"]})
+    r = await svc.aprobar(p.id, None)
+    assert r.failure().code == "NOT_FOUND"
+    assert "ERR-NUEVO-1" not in repo.patrones
+    assert repo.propuestas[p.id].estado == EstadoPropuesta.PENDIENTE
+
+
+@pytest.mark.asyncio
+async def test_fake_revert_observation_keeps_new_patterns(
+    svc: ProposalService, repo: InMemoryMemoryRepository
+) -> None:
+    p = await _crear(svc, patrones_nuevos=[_patron()])
+    await svc.aprobar(p.id, None)
+    assert isinstance(await svc.revertir(p.id), Success)
+    assert "ERR-NUEVO-1" in repo.patrones
