@@ -347,6 +347,21 @@ async def test_empty_final_answer_after_tool_limit_fails_turn() -> None:
 
 
 @pytest.mark.asyncio
+async def test_empty_answer_is_not_sent_to_model_on_next_turn() -> None:
+    env = _env()
+    env.fake.script_turns(ScriptedTurn(text=""), ScriptedTurn(text="Ahora sí."))
+    conv = await _nueva(env, "t")
+
+    _, eventos = await _turno(env, conv.id, "Hola")
+    _, eventos2 = await _turno(env, conv.id, "Otra vez")
+
+    assert eventos[-1].data["codigo"] == "EMPTY_ANSWER"
+    assert eventos2[-1].type == "turn.finished"
+    enviados = env.fake.calls[-1].messages
+    assert [(m.role, m.content) for m in enviados] == [("user", "Hola"), ("user", "Otra vez")]
+
+
+@pytest.mark.asyncio
 async def test_unexpected_exception_in_turn_publishes_turn_failed() -> None:
     env = _env()
     conv = await _nueva(env, "t")

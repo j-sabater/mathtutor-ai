@@ -27,7 +27,8 @@ def to_llm_messages(messages: Sequence[AnyMessage]) -> list[LLMMessage]:
     """Traduce el historial del checkpoint al formato del ``AgentLLM``.
 
     ``HumanMessage`` → ``user``, ``AIMessage`` → ``assistant`` (con sus ``tool_calls``),
-    ``ToolMessage`` → ``tool`` y ``SystemMessage`` → ``system``. Otros tipos se omiten.
+    ``ToolMessage`` → ``tool`` y ``SystemMessage`` → ``system``. Otros tipos se omiten, y
+    también los ``AIMessage`` sin texto ni ``tool_calls``.
     """
     out: list[LLMMessage] = []
     for m in messages:
@@ -35,6 +36,10 @@ def to_llm_messages(messages: Sequence[AnyMessage]) -> list[LLMMessage]:
         if isinstance(m, HumanMessage):
             out.append(LLMMessage(role="user", content=texto))
         elif isinstance(m, AIMessage):
+            if not texto.strip() and not m.tool_calls:
+                # Respuesta vacía (turno fallido EMPTY_ANSWER): algunos proveedores rechazan un
+                # ``assistant`` sin contenido, lo que rompería la conversación para siempre.
+                continue
             calls = [
                 ToolCall(id=tc["id"] or "", name=tc["name"], input=dict(tc["args"]))
                 for tc in m.tool_calls
