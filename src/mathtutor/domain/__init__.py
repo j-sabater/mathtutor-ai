@@ -16,6 +16,10 @@ from mathtutor.domain.events import (
     IntentoCreado,
     MasteryActualizado,
     PatronErrorDetectado,
+    PropuestaAprobada,
+    PropuestaCreada,
+    PropuestaDescartada,
+    PropuestaRevertida,
 )
 from mathtutor.domain.rules import (
     BoundError,
@@ -23,12 +27,16 @@ from mathtutor.domain.rules import (
     CycleError,
     ParseError,
     SequenceError,
+    TransitionError,
     WeightError,
+    apply_mastery_step,
+    validate_estimacion_inicial,
     validate_latex_parseable,
     validate_mastery_bounds,
     validate_ocr_confidence,
     validate_paso_sequencial,
     validate_prerequisite_dag,
+    validate_proposal_transition,
     validate_test_weights_sum,
 )
 from mathtutor.domain.value_objects import (
@@ -59,6 +67,10 @@ __all__ = [
     "PatronErrorDetectado",
     "EjercicioRecomendado",
     "ApunteGenerado",
+    "PropuestaCreada",
+    "PropuestaAprobada",
+    "PropuestaDescartada",
+    "PropuestaRevertida",
     # Reglas y Errores
     "validate_prerequisite_dag",
     "validate_test_weights_sum",
@@ -72,4 +84,8 @@ __all__ = [
     "ParseError",
     "ConfidenceError",
     "SequenceError",
+    "TransitionError",
+    "apply_mastery_step",
+    "validate_proposal_transition",
+    "validate_estimacion_inicial",
 ]

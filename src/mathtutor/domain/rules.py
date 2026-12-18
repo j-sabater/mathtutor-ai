@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from returns.result import Failure, Result, Success
 
 from mathtutor.domain.entities import Concepto
+from mathtutor.domain.memory import Direccion, EstadoPropuesta, Intensidad
 from mathtutor.domain.value_objects import PasoMatematico, SymPyExpr
 
 # ── Error Types ──────────────────────────────────────────────────────────
@@ -50,6 +51,11 @@ class ConfidenceError(DomainRuleError):
 class SequenceError(DomainRuleError):
     code: str = "INVALID_SEQUENCE"
     message: str = "Secuencia de pasos inválida"
+
+
+class TransitionError(DomainRuleError):
+    code: str = "INVALID_TRANSITION"
+    message: str = "Transición de estado de propuesta no permitida"
 
 
 # ── Rule Functions ───────────────────────────────────────────────────────
@@ -210,4 +216,51 @@ def validate_nivel_range(nivel: int) -> Result[None, BoundError]:
     """Valida nivel 1..3."""
     if not 1 <= nivel <= 3:
         return Failure(BoundError(context={"nivel": nivel, "min": 1, "max": 3}))
+    return Success(None)
+
+
+# ── Reglas v2 (memoria conversacional) ───────────────────────────────────
+
+_PASOS_MASTERY: dict[Intensidad, float] = {
+    Intensidad.LEVE: 0.05,
+    Intensidad.MODERADA: 0.15,
+    Intensidad.FUERTE: 0.25,
+}
+
+_TRANSICIONES: dict[EstadoPropuesta, frozenset[EstadoPropuesta]] = {
+    EstadoPropuesta.PENDIENTE: frozenset({EstadoPropuesta.APROBADA, EstadoPropuesta.DESCARTADA}),
+    EstadoPropuesta.APROBADA: frozenset({EstadoPropuesta.REVERTIDA}),
+    EstadoPropuesta.DESCARTADA: frozenset(),
+    EstadoPropuesta.REVERTIDA: frozenset(),
+}
+
+
+def apply_mastery_step(
+    nivel_actual: float, direccion: Direccion, intensidad: Intensidad | None
+) -> float:
+    """
+    RV-07: paso de dominio -/+0.05/0.15/0.25 (leve/moderada/fuerte), acotado a [0, 1].
+
+    La dirección neutra (o sin intensidad) no modifica el nivel.
+    """
+    if direccion is Direccion.NEUTRA or intensidad is None:
+        return nivel_actual
+    paso = _PASOS_MASTERY[intensidad]
+    signo = -1.0 if direccion is Direccion.DIFICULTAD else 1.0
+    return round(min(1.0, max(0.0, nivel_actual + signo * paso)), 4)
+
+
+def validate_proposal_transition(
+    actual: EstadoPropuesta, nuevo: EstadoPropuesta
+) -> Result[None, TransitionError]:
+    """RV-08 (RN-08): pendiente→aprobada|descartada; aprobada→revertida."""
+    if nuevo not in _TRANSICIONES[actual]:
+        return Failure(TransitionError(context={"actual": actual.value, "nuevo": nuevo.value}))
+    return Success(None)
+
+
+def validate_estimacion_inicial(valor: float) -> Result[None, BoundError]:
+    """RV-10: estimación inicial en [0.0, 1.0] (igual que RV-03)."""
+    if not 0.0 <= valor <= 1.0:
+        return Failure(BoundError(context={"estimacion_inicial": valor, "min": 0.0, "max": 1.0}))
     return Success(None)

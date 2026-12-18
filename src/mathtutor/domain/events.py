@@ -140,6 +140,60 @@ class ApunteGenerado(DomainEvent):
     ]
 
 
+class PropuestaCreada(DomainEvent):
+    """El agente crea una propuesta (v2)."""
+
+    event_type: Literal["PropuestaCreada"] = "PropuestaCreada"
+    payload: Annotated[
+        dict[str, Any],
+        Field(
+            ...,
+            description={
+                "propuesta_id": "str",
+                "conversacion_id": "str",
+                "tipo": "str",
+                "cambios": "list[CambioPropuesto]",
+                "patrones": "list[str]",
+            },
+        ),
+    ]
+
+
+class PropuestaAprobada(DomainEvent):
+    """El tutor aprueba una propuesta (v2)."""
+
+    event_type: Literal["PropuestaAprobada"] = "PropuestaAprobada"
+    payload: Annotated[
+        dict[str, Any],
+        Field(
+            ...,
+            description={
+                "propuesta_id": "str",
+                "observacion_id": "str",
+                "cambios": "list[CambioDominio]",
+                "editada": "bool",
+            },
+        ),
+    ]
+
+
+class PropuestaDescartada(DomainEvent):
+    """El tutor descarta una propuesta (v2)."""
+
+    event_type: Literal["PropuestaDescartada"] = "PropuestaDescartada"
+    payload: Annotated[dict[str, Any], Field(..., description={"propuesta_id": "str"})]
+
+
+class PropuestaRevertida(DomainEvent):
+    """El tutor revierte una propuesta aprobada (v2)."""
+
+    event_type: Literal["PropuestaRevertida"] = "PropuestaRevertida"
+    payload: Annotated[
+        dict[str, Any],
+        Field(..., description={"propuesta_id": "str", "cambios_inversos": "list[CambioDominio]"}),
+    ]
+
+
 # Factory functions para crear eventos con payload tipado
 def create_intento_creado(
     trace_id: str,
