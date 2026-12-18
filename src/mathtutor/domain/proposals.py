@@ -65,6 +65,7 @@ def build_cambios_observacion(
     intensidad: Intensidad,
 ) -> Result[list[CambioPropuesto], ProposalError]:
     """Calcula el nivel propuesto (RV-07) de cada concepto de una observación."""
+    conceptos = list(dict.fromkeys(conceptos))
     if not conceptos:
         return Failure(ProposalError(code="EMPTY", message="Sin conceptos"))
     sin_nivel = [c for c in conceptos if niveles.get(c) is None]
@@ -96,9 +97,9 @@ def build_cambios_estado_curricular(
     estimaciones: Mapping[str, float],
 ) -> Result[list[CambioPropuesto], ProposalError]:
     """Fija solo el nivel de los conceptos aún sin dominio, con la estimación dada."""
-    desconocidos = [c for c in conceptos if niveles.get(c) is None]
+    desconocidos = [c for c in dict.fromkeys(conceptos) if niveles.get(c) is None]
     if not desconocidos:
-        return Failure(ProposalError(code="EMPTY", message="Ningún concepto sin dominio"))
+        return Success([])
     error = _missing_or_oob(desconocidos, estimaciones)
     if error is not None:
         return Failure(error)

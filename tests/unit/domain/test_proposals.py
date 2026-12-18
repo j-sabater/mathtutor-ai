@@ -241,3 +241,25 @@ def test_rank_conceptos_accents_description_and_limit() -> None:
 @pytest.mark.unit
 def test_rank_conceptos_empty_when_no_overlap() -> None:
     assert rank_conceptos("zzz", [("DER-02", "Reglas", "x")]) == []
+
+
+@pytest.mark.unit
+def test_estado_curricular_all_known_or_empty_is_success_empty() -> None:
+    assert build_cambios_estado_curricular(["INT-02"], {"INT-02": 0.4}, {}).unwrap() == []
+    assert build_cambios_estado_curricular([], {}, {}).unwrap() == []
+
+
+@pytest.mark.unit
+def test_builders_dedupe_conceptos_preserving_order() -> None:
+    r = build_cambios_observacion(
+        ["DER-03", "DER-04", "DER-03"],
+        {"DER-03": 0.6, "DER-04": 0.7},
+        {},
+        Direccion.DIFICULTAD,
+        Intensidad.LEVE,
+    ).unwrap()
+    assert [c.concepto_codigo for c in r] == ["DER-03", "DER-04"]
+    r2 = build_cambios_estado_curricular(
+        ["INT-01", "INT-01"], {"INT-01": None}, {"INT-01": 0.2}
+    ).unwrap()
+    assert [c.concepto_codigo for c in r2] == ["INT-01"]
