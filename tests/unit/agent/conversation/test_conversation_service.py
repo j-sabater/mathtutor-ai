@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
+from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from returns.result import Failure, Success
 from tests.fakes.llm import FakeAgentLLM, ScriptedTurn
@@ -88,6 +89,7 @@ class _Env:
     bus: EventBus
     clock: FixedClock
     service: ConversationService
+    runtime: ConversationRuntime
 
 
 def _env(fake: FakeAgentLLM | None = None, proveedor: str = "nvidia") -> _Env:
@@ -114,7 +116,7 @@ def _env(fake: FakeAgentLLM | None = None, proveedor: str = "nvidia") -> _Env:
     runtime = ConversationRuntime(graph=graph, checkpointer=saver)
     bus = EventBus()
     service = ConversationService(runtime, repo, bus, clock, proveedor=proveedor)
-    return _Env(repo, llm, bus, clock, service)
+    return _Env(repo, llm, bus, clock, service, runtime)
 
 
 async def _nueva(env: _Env, titulo: str | None = None) -> Conversacion:
@@ -359,6 +361,31 @@ async def test_empty_answer_is_not_sent_to_model_on_next_turn() -> None:
     assert eventos2[-1].type == "turn.finished"
     enviados = env.fake.calls[-1].messages
     assert [(m.role, m.content) for m in enviados] == [("user", "Hola"), ("user", "Otra vez")]
+
+
+@pytest.mark.asyncio
+async def test_turn_after_interrupted_tool_call_succeeds() -> None:
+    """Un turno cortado tras ``reason`` deja un ``tool_call`` sin resultado en el checkpoint."""
+    env = _env()
+    env.fake.script_turns(ScriptedTurn(text="Sigo aquí."))
+    conv = await _nueva(env, "t")
+    cortado = AIMessage(content="", tool_calls=[{"name": "estado_alumna", "args": {}, "id": "k1"}])
+    config: Any = {"configurable": {"thread_id": conv.id}}
+    await env.runtime.graph.aupdate_state(
+        config, {"messages": [HumanMessage(content="Hola"), cortado]}, as_node="reason"
+    )
+
+    _, eventos = await _turno(env, conv.id, "¿Sigues?")
+
+    assert eventos[-1].type == "turn.finished"
+    enviados = env.fake.calls[-1].messages
+    assert [(m.role, m.tool_call_id) for m in enviados] == [
+        ("user", None),
+        ("assistant", None),
+        ("tool", "k1"),
+        ("user", None),
+    ]
+    assert "INTERRUPTED" in enviados[2].content
 
 
 @pytest.mark.asyncio
