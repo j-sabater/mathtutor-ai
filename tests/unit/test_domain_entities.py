@@ -9,15 +9,12 @@ from mathtutor.domain.entities import (
     BloqueConcepto,
     Concepto,
     Ejercicio,
-    EstadoIntento,
     FuenteEjercicio,
-    Intento,
-    PatronDeError,
     RolUsuario,
     TipoEjercicio,
     User,
 )
-from mathtutor.domain.value_objects import LatexString, PasoMatematico
+from mathtutor.domain.value_objects import LatexString
 
 
 class TestConcepto:
@@ -85,50 +82,6 @@ class TestEjercicio:
             )
 
 
-class TestIntento:
-    """Tests para entidad Intento."""
-
-    def test_create_valid_intento(self):
-        intento = Intento(
-            ejercicio_id="ej-1",
-            alumna_id="alumna_principal",
-            latex_extraido=r"\lim_{x \to 0} \frac{\sin x}{x}",
-            pasos_structurados='[{"paso": 1, "latex": "..."}]',
-            estado=EstadoIntento.PENDIENTE,
-        )
-        assert intento.estado == EstadoIntento.PENDIENTE
-        assert intento.puntuacion == 0.0
-
-
-class TestPatronDeError:
-    """Tests para entidad PatronDeError."""
-
-    def test_create_valid_patron(self):
-        patron = PatronDeError(
-            codigo="ERR-CHAIN-RULE",
-            nombre="Olvido de regla de la cadena",
-            descripcion="No multiplica por derivada interna",
-            concepto_codigo="DER-03",
-            severidad=2,
-            ejemplo_latex=r"\frac{d}{dx}\sin(x^2) = \cos(x^2)",
-            correccion_latex=r"\frac{d}{dx}\sin(x^2) = 2x\cos(x^2)",
-        )
-        assert patron.codigo == "ERR-CHAIN-RULE"
-        assert patron.severidad == 2
-
-    def test_invalid_codigo_format(self):
-        with pytest.raises(ValidationError):
-            PatronDeError(
-                codigo="INVALID-CODE",  # Debe empezar con ERR-
-                nombre="Test",
-                descripcion="Test",
-                concepto_codigo="DER-01",
-                severidad=1,
-                ejemplo_latex="x",
-                correccion_latex="x",
-            )
-
-
 class TestUser:
     """Tests para entidad User."""
 
@@ -159,16 +112,3 @@ class TestLatexString:
 
         with pytest.raises(PydanticValidationError):
             TestModel(latex="invalid\\latex{")  # LaTeX malformed
-
-
-class TestPasoMatematico:
-    """Tests para PasoMatematico value object."""
-
-    def test_valid_paso(self):
-        paso = PasoMatematico(numero=1, latex=r"x^2", descripcion="Paso 1")
-        assert paso.numero == 1
-        assert paso.latex == r"x^2"
-
-    def test_invalid_numero(self):
-        with pytest.raises(ValidationError):
-            PasoMatematico(numero=0, latex="x")  # Debe ser >= 1

@@ -14,13 +14,7 @@ _QUERIES_DIR = Path(__file__).parent
 _QUERY_FILES = {
     "conceptos": "conceptos.cypher",
     "ejercicios": "ejercicios.cypher",
-    "intentos": "intentos.cypher",
-    "mastery": "mastery.cypher",
-    "patrones": "patrones.cypher",
-    "recommendations": "recommendations.cypher",
-    "sesiones": "sesiones.cypher",
     "usuarios": "usuarios.cypher",
-    "schema": "schema.cypher",
     "conversaciones": "conversaciones.cypher",
     "propuestas": "propuestas.cypher",
     "memoria": "memoria.cypher",

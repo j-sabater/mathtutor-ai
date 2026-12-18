@@ -194,7 +194,7 @@ SET o.revertida = true
 RETURN DISTINCT prop.id AS id
 
 // Una fila por patrón creado por la propuesta: codigo, referencias (Observacion + Documento +
-// Intento que lo referencian). Si alguna es > 0 la reversión se rechaza con CONFLICT.
+// Intento v1 heredado que lo referencien). Si alguna es > 0 la reversión se rechaza con CONFLICT.
 -- name: revertir_patron_referencias
 UNWIND $codigos AS codigo
 MATCH (p:PatronDeError {codigo: codigo, creado_por_propuesta: $propuesta_id})

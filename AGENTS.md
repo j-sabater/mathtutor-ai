@@ -57,61 +57,44 @@ LEER specs/ → ESCRIBIR tests (rojos) → IMPLEMENTAR (mínimo para pasar) → 
 ```
 mathtutor-ai/
 ├── AGENTS.md                    # Este archivo
-├── specs/                       # Especificaciones (SOLO .md, sin código)
-│   ├── 01-domain-and-graph-schema.md
-│   ├── 02-agent-architecture-and-workflows.md
-│   ├── 03-tools-and-data-contracts.md
-│   └── 04-testing-evals-and-infra.md
+├── MEMORY.md                    # Memoria de trabajo (§11)
+├── specs/                       # Especificaciones (SOLO .md, sin código): 01–05
 ├── src/
 │   └── mathtutor/
-│       ├── __init__.py
-│       ├── domain/              # Entidades, value objects, reglas de negocio puras
-│       │   ├── entities.py
+│       ├── domain/              # Entidades, memoria v2, eventos y reglas puras
+│       │   ├── entities.py      # Concepto, Ejercicio, User
+│       │   ├── memory.py        # Conversacion, Propuesta, CambioDominio…
+│       │   ├── proposals.py     # Matemática de propuestas (RV-07…)
 │       │   ├── value_objects.py
 │       │   ├── events.py
 │       │   └── rules.py
-│       ├── graph/               # Adaptador Neo4j (repositorios, mappers, queries)
-│       │   ├── repositories.py
+│       ├── graph/               # Adaptador Neo4j
+│       │   ├── repositories.py  # MemoryRepository (Protocol) + GraphError
+│       │   ├── memory_repository.py
+│       │   ├── curriculum_repository.py   # escrituras del seed
 │       │   ├── mappers.py
-│       │   ├── queries.cypher   # Archivos .cypher separados
+│       │   ├── migrations.py
+│       │   ├── seed.py
+│       │   ├── queries/*.cypher
 │       │   └── session.py
-│       ├── agent/               # Orquestación agéntica (state machines, nodes, tools)
-│       │   ├── state.py
-│       │   ├── nodes/
-│       │   ├── tools/
-│       │   └── workflows/
-│       ├── llm/                 # Capa agnóstica de proveedores (Protocol + Adapters)
-│       │   ├── protocol.py
-│       │   ├── adapters/
-│       │   └── factory.py
-│       ├── ingestion/           # Pipeline OCR multimodal (Strategy pattern)
-│       │   ├── pipeline.py
-│       │   ├── strategies/
-│       │   └── parsers/
-│       ├── api/                 # FastAPI routers, dependencies, schemas
-│       │   ├── routes/
-│       │   ├── dependencies.py
-│       │   └── schemas/
-│       ├── core/                # Config, logging, exceptions, security
-│       │   ├── config.py
-│       │   ├── logging.py
-│       │   └── exceptions.py
-│       └── cli/                 # Comandos administrativos (Typer)
-│           └── commands.py
+│       ├── agent/               # Agente conversacional
+│       │   ├── conversation/    # ConversationGraph, servicio, herramientas, briefing, eventos
+│       │   ├── services/        # ProposalService
+│       │   ├── prompts/         # Plantillas Jinja2 versionadas (P7)
+│       │   ├── tools/           # SymPyTool (oráculo)
+│       │   └── wiring.py        # build_v2_services
+│       ├── llm/                 # AgentLLM + OpenAICompatibleLLM (NVIDIA / LM Studio) + fake
+│       ├── api/                 # FastAPI: routes/v2, schemas/v2, dependencies
+│       ├── core/                # Config, logging, reloj
+│       └── cli/                 # Comandos administrativos y chat (Typer)
 ├── tests/
-│   ├── unit/                    # Tests unitarios puros (domain, tools, mappers)
-│   ├── contract/                # Tests de contrato (Pydantic, HTTP, Cypher)
+│   ├── unit/                    # Tests unitarios puros
+│   ├── contract/                # Tests de contrato (Pydantic, HTTP/WS, Cypher)
 │   ├── integration/             # Tests con Neo4j real (testcontainers)
-│   └── e2e/                     # Tests end-to-end (Playwright/API real)
-├── evals/                       # Dataset y runners de evaluación anti-alucinación
-│   ├── dataset/
-│   ├── runners/
-│   └── metrics/
-├── docker/
-│   ├── Dockerfile
-│   ├── docker-compose.yml
-│   └── docker-compose.test.yml
-├── scripts/                     # Scripts auxiliares (seed, migraciones, benchmarks)
+│   ├── fakes/                   # Dobles compartidos (LLM, repositorio de memoria, API)
+│   └── fixtures/
+├── docker/                      # Solo desarrollo: Neo4j (docker-compose.yml) y Neo4j de test
+├── scripts/                     # Seed, migraciones Cypher
 └── pyproject.toml
 ```
 
@@ -119,11 +102,11 @@ mathtutor-ai/
 | Patrón | Uso Requerido |
 |--------|---------------|
 | **Repository Pattern** | Todo acceso a Neo4j vía `GraphRepository` interfaces en `domain/`, implementación en `graph/`. |
-| **Dependency Injection** | `FastAPI Depends` + `Protocol` para LLM, OCR, Graph. Sin instanciación directa en lógica de negocio. |
-| **Result/Either Monad** | `returns.Result` o `dataclass Result[T, E]` para operaciones fallibles (OCR, LLM, SymPy). **No exceptions** para flujo controlado. |
+| **Dependency Injection** | `FastAPI Depends` + `Protocol` para LLM y Graph. Sin instanciación directa en lógica de negocio. |
+| **Result/Either Monad** | `returns.Result` o `dataclass Result[T, E]` para operaciones fallibles (LLM, SymPy, Neo4j). **No exceptions** para flujo controlado. |
 | **Pydantic v2** | Todos los contratos de entrada/salida (API, Tools, Events, Graph DTOs) son `BaseModel` con `model_config = ConfigDict(extra='forbid', frozen=True)`. |
 | **Structured Logging** | `structlog` + `logging` stdlib. Contexto: `request_id`, `user_id`, `session_id`, `agent_trace_id`. |
-| **Async First** | `async def` por defecto en I/O (Neo4j, HTTP, LLM, OCR). Sync solo para CPU-bound (SymPy) → `run_in_executor`. |
+| **Async First** | `async def` por defecto en I/O (Neo4j, HTTP, LLM). Sync solo para CPU-bound (SymPy) → `run_in_executor`. |
 
 ---
 
@@ -133,7 +116,7 @@ mathtutor-ai/
 |---|-------------|-------|
 | **P1** | **LLM calculando matemáticas directamente**. Toda operación simbólica/numerica **debe** delegar a herramienta `SymPyTool` validada. | Cero alucinaciones matemáticas. |
 | **P2** | **Cypher raw en lógica de negocio**. Solo en `graph/queries/*.cypher` y `graph/repositories.py`. | Separación de capas, testabilidad, migrabilidad. |
-| **P3** | **Acoplamiento a proveedor LLM concreto** (ej. `import anthropic` en `agent/`). Usar `LLMProtocol` + `LLMFactory`. | Agnosticismo, evaluación de modelos, costes. |
+| **P3** | **Acoplamiento a proveedor LLM concreto** (ej. `import openai` en `agent/`). Usar `AgentLLM` + `AgentLLMFactory`. | Agnosticismo, evaluación de modelos, costes. |
 | **P4** | **Estado mutable global** (singletons, `global` vars, módulos con estado). | Concurrencia, tests deterministas, debugging. |
 | **P5** | **`print()` / `logging.basicConfig`** en código de librería. Usar `structlog.get_logger(__name__)`. | Observabilidad unificada, correlación de trazas. |
 | **P6** | **Tests que modifican BD compartida**. Cada test integra su propio `neo4j` (testcontainers) o usa mocks de repositorio. | Aislamiento, paralelismo, CI fiable. |
@@ -149,7 +132,7 @@ mathtutor-ai/
 ```bash
 # ── Setup ──────────────────────────────────────────────────────────────
 make install           # pip install -e ".[dev]" + pre-commit install
-make up                # docker compose up -d (Neo4j, Redis, etc.)
+make up                # docker compose up -d (Neo4j; necesita Docker Desktop abierto en Windows)
 make down              # docker compose down -v
 
 # ── Calidad de Código ──────────────────────────────────────────────────
@@ -161,24 +144,20 @@ make check             # lint + typecheck + tests unit (rápido)
 # ── Tests ──────────────────────────────────────────────────────────────
 make test              # pytest -xvs tests/unit tests/contract
 make test-int          # pytest -xvs tests/integration (requiere Neo4j testcontainer)
-make test-e2e          # pytest -xvs tests/e2e (requiere API arriba)
+make test-e2e          # pytest -xvs tests/e2e (fase 3: Playwright, spec 04 §A6)
 make test-all          # test + test-int + test-e2e
-
-# ── Evals (Anti-alucinación) ───────────────────────────────────────────
-make eval              # python -m evals.runners.full_suite
-make eval-quick        # python -m evals.runners.quick_smoke
 
 # ── Desarrollo ─────────────────────────────────────────────────────────
 make dev               # uvicorn mathtutor.api.main:app --reload --port 8000
-make cli               # python -m mathtutor.cli --help
+make cli               # python -m mathtutor.cli.commands --help
 mathtutor chat [--conversacion ID]   # chat interactivo con el tutor IA (/aprobar, /descartar, /revertir, /pendientes, /salir)
 mathtutor llm models   # lista modelos del proveedor LLM_PROVIDER (GET /models)
 mathtutor llm probe [--provider P] [--model M]   # sondea tools, json_schema, visión, contexto
 mathtutor migrate [VERSION]   # aplica migraciones Cypher versionadas
-make seed              # python scripts/seed_graph.py (datos curriculares base)
+make seed              # migrate + python scripts/seed_graph.py (currículo base)
 
 # ── CI Local (simula GitHub Actions) ───────────────────────────────────
-make ci                # check + test + eval-quick + build-docker
+make ci                # lint + typecheck + tests unit/contract
 
 # ── Verificación desde Windows (el .venv vive en WSL) ─────────────────
 # wsl.exe -e bash -lc '"$(wslpath "<ruta del repo>")"/skills/dev-env-wsl/scripts/verify.sh [--fast]'
@@ -223,10 +202,10 @@ feat(agent): add derivative correction node with SymPy validation
 fix(graph): handle null prerequisite in cypher query
 test(domain): add value object tests for LatexExpression
 eval: extend dataset with chain rule error patterns
-docs(specs): update 03-tools-contracts with OCR fallback schema
+docs(specs): update 03-tools-contracts with document verification schema
 chore(deps): upgrade sympy to 1.13
 ```
-**Scope obligatorio**: `domain`, `graph`, `agent`, `llm`, `ingestion`, `api`, `cli`, `eval`, `infra`, `deps`.
+**Scope obligatorio**: `domain`, `graph`, `agent`, `llm`, `api`, `cli`, `eval`, `infra`, `deps`.
 
 ### 6.4 Antes de Push / PR
 ```bash
@@ -244,7 +223,7 @@ NEO4J_USER=neo4j
 NEO4J_PASSWORD=mathtutor-dev
 NEO4J_DATABASE=neo4j
 
-# ── LLM v2 (conversación del tutor) ────────────────────────────────────
+# ── LLM (conversación del tutor) ───────────────────────────────────────
 # Proveedor activo: "nvidia" | "lmstudio"
 LLM_PROVIDER=nvidia
 NVIDIA_API_KEY=
@@ -252,35 +231,11 @@ LLM_MODEL_CHAT=
 LLM_MODEL_VISION=
 # MATHTUTOR_LLM=fake:<ruta.json>   # SOLO tests (exige APP_ENV=test): LLM guionizado
 
-# ── LLM v1 (pipeline de corrección, congelado) ─────────────────────────
-# Proveedor v1: "anthropic" | "openai" | "ollama". Antes se llamaba LLM_PROVIDER: los .env
-# antiguos deben renombrarlo a V1_LLM_PROVIDER.
-V1_LLM_PROVIDER=anthropic
-ANTHROPIC_API_KEY=
-ANTHROPIC_MODEL=claude-3-5-sonnet-20241022
-OPENAI_API_KEY=
-OPENAI_MODEL=gpt-4o-2024-08-06
-OLLAMA_BASE_URL=http://localhost:11434
-OLLAMA_MODEL=llama3.1:70b
-
-# ── OCR Strategies ─────────────────────────────────────────────────────
-# Local (requiere GPU + modelos descargados)
-OCR_LOCAL_ENABLED=true
-OCR_LOCAL_MODEL=pix2text  # o nougat, surya
-OCR_LOCAL_DEVICE=cuda     # cuda | cpu
-
-# Fallback API
-OCR_FALLBACK_ENABLED=true
-OCR_FALLBACK_PROVIDER=mathpix  # mathpix | anthropic | openai
-MATHPIX_APP_ID=
-MATHPIX_APP_KEY=
-
 # ── App ────────────────────────────────────────────────────────────────
 APP_ENV=development
 APP_HOST=0.0.0.0
 APP_PORT=8000
 LOG_LEVEL=DEBUG
-SECRET_KEY=dev-secret-change-in-prod
 ```
 
 ---
@@ -291,11 +246,9 @@ SECRET_KEY=dev-secret-change-in-prod
 |---------|--------|----------|
 | Cobertura unit + contract | **≥ 90%** | `pytest --cov=mathtutor --cov-fail-under=90` |
 | Cobertura integration | **≥ 70%** | `pytest --cov=mathtutor --cov-fail-under=70 tests/integration` |
-| Precision@1 (Detección error EvAU) | **≥ 0.92** | `evals/runners/precision_recall.py` |
-| Recall@1 (Detección error EvAU) | **≥ 0.88** | `evals/runners/precision_recall.py` |
-| Latencia P95 corrección ejercicio | **< 3.0s** | `evals/runners/latency.py` (SymPy + LLM) |
-| Tasa alucinación matemática | **0%** | `evals/runners/hallucination_check.py` (SymPy oracle) |
-| Tiempo arranque cold-start (Docker) | **< 15s** | `docker compose up` + healthcheck |
+| Tasa alucinación matemática | **0%** | Todo resultado de un documento verificado por SymPy (RN-10) |
+| Calidad de generación y elección de modelo | spec 04 §A5.5 | Evals manuales `make eval-v2` (spec 04 §A5) |
+| Arranque en frío de la app de escritorio | **< 15s** | Smoke test del instalador (spec 04 §A7) |
 
 ---
 
@@ -305,7 +258,7 @@ SECRET_KEY=dev-secret-change-in-prod
 |------|--------------|------------------|
 | `specs/01-domain-and-graph-schema.md` | Entidades, nodos, relaciones, propiedades, constraints, queries clave, reglas de negocio | Modelado de datos, migraciones, repositorios, validaciones de dominio |
 | `specs/02-agent-architecture-and-workflows.md` | State machines, nodos de agente, transiciones, eventos, compensation, human-in-the-loop | Orquestación, nuevos flujos, debugging de ejecuciones |
-| `specs/03-tools-and-data-contracts.md` | Esquemas Pydantic (API, Tools, Events), SymPyTool spec, LLMProtocol, OCRStrategy | Contratos de entrada/salida, nueva herramienta, cambio de proveedor LLM |
+| `specs/03-tools-and-data-contracts.md` | Esquemas Pydantic (API, Tools, Events), SymPyTool spec, `AgentLLM` | Contratos de entrada/salida, nueva herramienta, cambio de proveedor LLM |
 | `specs/04-testing-evals-and-infra.md` | Estructura tests, fixtures, testcontainers, dataset evals, Docker, CI/CD | Añadir tests, configurar eval, despliegue, performance |
 
 ---

@@ -1,6 +1,5 @@
-"""Herramientas deterministas: SymPyTool, ErrorClassifierEngine, etc."""
+"""Herramientas deterministas: ``SymPyTool`` (oráculo matemático, spec 03 §A4)."""
 
-from mathtutor.agent.tools.error_classifier import ErrorClassifierEngine
 from mathtutor.agent.tools.protocols import (
     EqualsRequest,
     EqualsResponse,
@@ -17,5 +16,4 @@ __all__ = [
     "EqualsRequest",
     "EqualsResponse",
     "SymPyError",
-    "ErrorClassifierEngine",
 ]

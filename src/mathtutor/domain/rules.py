@@ -9,7 +9,7 @@ from returns.result import Failure, Result, Success
 
 from mathtutor.domain.entities import Concepto
 from mathtutor.domain.memory import Direccion, EstadoPropuesta, Intensidad
-from mathtutor.domain.value_objects import PasoMatematico, SymPyExpr
+from mathtutor.domain.value_objects import SymPyExpr
 
 # ── Error Types ──────────────────────────────────────────────────────────
 
@@ -41,16 +41,6 @@ class BoundError(DomainRuleError):
 class ParseError(DomainRuleError):
     code: str = "LATEX_PARSE_ERROR"
     message: str = "LaTeX no parseable por SymPy"
-
-
-class ConfidenceError(DomainRuleError):
-    code: str = "LOW_CONFIDENCE"
-    message: str = "Confianza OCR por debajo del umbral"
-
-
-class SequenceError(DomainRuleError):
-    code: str = "INVALID_SEQUENCE"
-    message: str = "Secuencia de pasos inválida"
 
 
 class TransitionError(DomainRuleError):
@@ -133,90 +123,6 @@ def validate_latex_parseable(latex: str) -> Result[SymPyExpr, ParseError]:
         return Success(expr)
     except Exception as e:
         return Failure(ParseError(context={"latex": latex, "error": str(e)}))
-
-
-def validate_ocr_confidence(
-    confidence: float, threshold: float = 0.7
-) -> Result[None, ConfidenceError]:
-    """
-    RV-05: confidence >= threshold para auto-aceptar.
-    """
-    if confidence < threshold:
-        return Failure(ConfidenceError(context={"confidence": confidence, "threshold": threshold}))
-    return Success(None)
-
-
-def validate_paso_sequencial(pasos: list[PasoMatematico]) -> Result[None, SequenceError]:
-    """
-    RV-06: Pasos numerados 1..N sin saltos, cada paso tiene LaTeX no vacío.
-    """
-    if not pasos:
-        return Failure(SequenceError(context={"error": "Lista de pasos vacía"}))
-
-    expected = 1
-    for paso in pasos:
-        if paso.numero != expected:
-            return Failure(
-                SequenceError(
-                    context={
-                        "expected": expected,
-                        "got": paso.numero,
-                        "paso": paso.model_dump(),
-                    }
-                )
-            )
-        if not paso.latex or not paso.latex.strip():
-            return Failure(SequenceError(context={"error": "LaTeX vacío", "paso": paso.numero}))
-        expected += 1
-
-    return Success(None)
-
-
-# ── Additional Validation Helpers ────────────────────────────────────────
-
-
-def validate_concepto_codigo_format(codigo: str) -> Result[None, DomainRuleError]:
-    """Valida formato BLOQUE-NN (ej. DER-03)."""
-    import re
-
-    if not re.match(r"^[A-Z]{3}-\d{2}$", codigo):
-        return Failure(
-            DomainRuleError(
-                code="INVALID_CODIGO_FORMAT",
-                message=f"Código '{codigo}' no sigue patrón BLOQUE-NN",
-                context={"codigo": codigo},
-            )
-        )
-    return Success(None)
-
-
-def validate_patron_codigo_format(codigo: str) -> Result[None, DomainRuleError]:
-    """Valida formato ERR-XXX-XXX."""
-    import re
-
-    if not re.match(r"^ERR-[A-Z0-9-]+$", codigo):
-        return Failure(
-            DomainRuleError(
-                code="INVALID_PATRON_CODIGO",
-                message=f"Código de patrón '{codigo}' inválido",
-                context={"codigo": codigo},
-            )
-        )
-    return Success(None)
-
-
-def validate_dificultad_range(dificultad: int) -> Result[None, BoundError]:
-    """Valida dificultad 1..5."""
-    if not 1 <= dificultad <= 5:
-        return Failure(BoundError(context={"dificultad": dificultad, "min": 1, "max": 5}))
-    return Success(None)
-
-
-def validate_nivel_range(nivel: int) -> Result[None, BoundError]:
-    """Valida nivel 1..3."""
-    if not 1 <= nivel <= 3:
-        return Failure(BoundError(context={"nivel": nivel, "min": 1, "max": 3}))
-    return Success(None)
 
 
 # ── Reglas v2 (memoria conversacional) ───────────────────────────────────

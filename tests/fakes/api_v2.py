@@ -55,7 +55,7 @@ async def _sin_lifespan(_: FastAPI) -> AsyncIterator[None]:
     yield
 
 
-def build_v2_env(*, include_v1: bool = False, llm: FakeAgentLLM | None = None) -> V2Env:
+def build_v2_env(*, llm: FakeAgentLLM | None = None) -> V2Env:
     """Construye la app con el lifespan sustituido (sin Neo4j) y ``app.state`` poblado."""
     repo = InMemoryMemoryRepository()
     repo.add_concepto("DER-01", "Derivada en un punto", 0.5)
@@ -85,7 +85,7 @@ def build_v2_env(*, include_v1: bool = False, llm: FakeAgentLLM | None = None) -
         clock,
         proveedor="nvidia",
     )
-    app = create_app(include_v1=include_v1)
+    app = create_app()
     app.router.lifespan_context = _sin_lifespan
     app.state.clock = clock
     app.state.memory_repository = repo

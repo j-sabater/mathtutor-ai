@@ -40,6 +40,7 @@ from mathtutor.domain.proposals import (
     nivel_a_aplicar,
     rank_conceptos,
 )
+from mathtutor.graph.curriculum_repository import CypherExecutor
 from mathtutor.graph.mappers import (
     map_record_to_conversacion,
     map_record_to_estado_alumna,
@@ -50,7 +51,6 @@ from mathtutor.graph.mappers import (
 )
 from mathtutor.graph.queries import get_query
 from mathtutor.graph.repositories import GraphError
-from mathtutor.graph.repositories_impl import CypherExecutor
 
 _log = structlog.get_logger(__name__)
 

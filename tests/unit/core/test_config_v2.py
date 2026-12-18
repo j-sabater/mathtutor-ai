@@ -26,11 +26,6 @@ def test_app_env_accepts_test() -> None:
 
 
 @pytest.mark.unit
-def test_v1_provider_renamed() -> None:
-    assert Settings(_env_file=None).v1_llm_provider == "anthropic"
-
-
-@pytest.mark.unit
 def test_invalid_briefing_variant_rejected() -> None:
     with pytest.raises(ValidationError):
         Settings(_env_file=None, briefing_variant="otro")  # type: ignore[arg-type]  # test de valor inválido

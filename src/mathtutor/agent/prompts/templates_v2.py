@@ -1,8 +1,4 @@
-"""Cargador de plantillas Jinja2 del agente conversacional v2 (P7).
-
-Vive aparte de ``PromptRegistry`` (v1) porque este resuelve el directorio ``versions/v*`` más
-alto y no debe mezclarse con el árbol ``v2/``.
-"""
+"""Cargador de plantillas Jinja2 del agente conversacional v2 (P7)."""
 
 from __future__ import annotations
 

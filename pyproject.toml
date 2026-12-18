@@ -16,7 +16,6 @@ dependencies = [
     "structlog>=25.1.0",
     "python-json-logger>=3.3.0",
     "httpx>=0.28.0",
-    "python-multipart>=0.0.12",
     "jinja2>=3.1.0",
     "typer>=0.15.0",
     "python-dotenv>=1.0.0",
@@ -36,17 +35,10 @@ dev = [
     "pytest-mock>=3.14.0",
     "ruff>=0.8.0",
     "mypy>=1.13.0",
-    "types-requests>=2.32.0",
     "pre-commit>=3.8.0",
     "testcontainers>=4.10.0",
     "respx>=0.22.0",
 ]
-anthropic = ["anthropic>=0.49.0"]
-openai = []  # openai ya es dependencia base (v2)
-ollama = ["ollama>=0.4.0"]
-ocr-local = ["pix2text>=1.1.0"]
-ocr-api = ["requests>=2.32.0"]
-langgraph = []  # langgraph ya es dependencia base (v2)
 
 [build-system]
 requires = ["setuptools>=75.0.0", "wheel"]
@@ -104,12 +96,6 @@ ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
 module = "returns.*"
-ignore_missing_imports = true
-
-# Dependencias opcionales (extras anthropic/openai/ollama/ocr-local): pueden no estar
-# instaladas en el entorno donde corre mypy.
-[[tool.mypy.overrides]]
-module = ["anthropic.*", "openai.*", "ollama.*", "pix2text.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

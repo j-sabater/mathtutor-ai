@@ -25,9 +25,8 @@ wsl.exe -e bash -lc '"$(wslpath "C:\Users\minis\Documents\Apuntes\mates")"/skill
 - Sigue aunque un paso falle y al final resume `RESULTADO: TODO OK` o la lista de fallos
   (código de salida 0/1).
 - `--fast` omite los tests (solo ruff + mypy).
-- Línea base conocida (2026-12-17, commit `498cb3a`): **203 passed, 4 skipped**.
-- Integración (Docker en WSL): `pytest -m integration tests/integration` → **5 passed** (~1 min).
-  Los 4 skip son los tests de interrupt de `ReviewOCRNode`, que necesitan un checkpointer real.
+- Línea base: ver el último recuento en `MEMORY.md` (cambia con cada fase).
+- Integración (Docker en WSL): `pytest -m integration tests/integration` (~1–2 min).
 
 Para un comando suelto:
 
@@ -55,8 +54,6 @@ wsl.exe -e bash -lc 'cd "$(wslpath "C:\Users\minis\Documents\Apuntes\mates")" &&
 | `ruff format --check` falla en casi todo `src/` sin cambios visibles | Copia de trabajo con CRLF (ruff exige `line-ending = "lf"`) | `.gitattributes` (`* text=auto eol=lf`) lo evita (añadido el 2026-12-17); en un árbol antiguo: `sed -i 's/\r$//'` sobre los ficheros de `git ls-files --eol \| grep w/crlf` |
 | Scripts `.sh` fallan con `$'\r': command not found` | CRLF en scripts bash | `.gitattributes` fuerza LF en todo el repo; si no, `sed -i 's/\r$//' fichero.sh` |
 | Test async no se ejecuta / se salta | `asyncio_mode = "strict"` | Marca los tests async con `@pytest.mark.asyncio` |
-| `PytestCollectionWarning: TestRelationDTO` | El DTO de `graph/repositories.py` empieza por `Test` | Ruido conocido, inofensivo |
-| Errores de import de `anthropic`/`openai`/`ollama`/`pix2text` | Proveedores opcionales, no instalados en el venv | Esperado; mypy los ignora vía overrides |
 
 ## 5. Al terminar
 

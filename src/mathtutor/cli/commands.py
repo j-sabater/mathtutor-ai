@@ -49,13 +49,7 @@ def config() -> None:
 
     config_dict = settings.model_dump()
     # Ocultar secrets
-    for key in [
-        "anthropic_api_key",
-        "openai_api_key",
-        "mathpix_app_key",
-        "secret_key",
-        "neo4j_password",
-    ]:
+    for key in ["nvidia_api_key", "neo4j_password"]:
         if key in config_dict:
             config_dict[key] = "***"
 
@@ -95,14 +89,14 @@ def seed() -> None:
         from neo4j import AsyncTransaction
         from returns.result import Failure
 
-        from mathtutor.graph.repositories_impl import Neo4jRepositories
+        from mathtutor.graph.curriculum_repository import Neo4jCurriculumRepository
         from mathtutor.graph.seed import seed_curriculum
 
         await init_neo4j()
         manager = get_session_manager()
 
         async def _work(tx: AsyncTransaction) -> None:
-            result = await seed_curriculum(Neo4jRepositories.from_transaction(tx))
+            result = await seed_curriculum(Neo4jCurriculumRepository.from_transaction(tx))
             if isinstance(result, Failure):
                 # Lanzar provoca el rollback de la transacción completa.
                 raise RuntimeError(result.failure().message)
