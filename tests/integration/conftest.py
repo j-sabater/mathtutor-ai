@@ -7,12 +7,14 @@ así no comparte datos con otros tests ni con la BD de desarrollo.
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Iterator
+from pathlib import Path
 
 import pytest
 import pytest_asyncio
 from neo4j import AsyncDriver, AsyncGraphDatabase, AsyncTransaction
 from returns.result import Success
 
+from mathtutor.graph.migrations import apply_migrations
 from mathtutor.graph.repositories_impl import Neo4jRepositories
 from mathtutor.graph.seed import seed_curriculum
 
@@ -65,3 +67,19 @@ async def seed(driver: AsyncDriver) -> None:
 async def seeded_repos(neo4j_driver: AsyncDriver) -> Neo4jRepositories:
     await seed(neo4j_driver)
     return Neo4jRepositories.from_driver(neo4j_driver, "neo4j")
+
+
+MIGRATIONS_DIR = Path(__file__).resolve().parents[2] / "scripts" / "migrations"
+
+
+@pytest_asyncio.fixture
+async def migrated_driver(neo4j_driver: AsyncDriver) -> AsyncDriver:
+    """``neo4j_driver`` con currículo sembrado y migraciones v1+v2 aplicadas.
+
+    Se siembra primero y se migra después, como en una BD v1 que se actualiza: así la migración
+    pone ``area``/``verificado``/``fuera_de_alcance_v1`` a los nodos semilla.
+    """
+    await seed(neo4j_driver)
+    result = await apply_migrations(neo4j_driver, "neo4j", MIGRATIONS_DIR)
+    assert isinstance(result, Success), result
+    return neo4j_driver

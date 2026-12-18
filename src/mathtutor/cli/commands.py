@@ -128,7 +128,32 @@ def migrate(
     version: str | None = typer.Argument(None, help="Versión target (omitir para todas)"),
 ) -> None:
     """Ejecuta migraciones de esquema Neo4j (Cypher versionado)."""
-    console.print("[yellow]Migraciones no implementadas aún[/yellow]")
+
+    async def _migrate() -> None:
+        from returns.result import Failure
+
+        from mathtutor.graph.migrations import DEFAULT_MIGRATIONS_DIR, apply_migrations
+
+        await init_neo4j()
+        try:
+            result = await apply_migrations(
+                get_session_manager().driver,
+                settings.neo4j_database,
+                DEFAULT_MIGRATIONS_DIR,
+                target=version,
+            )
+        finally:
+            await close_neo4j()
+        if isinstance(result, Failure):
+            console.print(f"[red]✗ Error en migración:[/red] {result.failure().message}")
+            raise typer.Exit(code=1)
+        applied = result.unwrap()
+        if applied:
+            console.print(f"[green]✓ Migraciones aplicadas:[/green] {', '.join(applied)}")
+        else:
+            console.print("[green]✓ Esquema al día (nada que aplicar)[/green]")
+
+    asyncio.run(_migrate())
 
 
 if __name__ == "__main__":

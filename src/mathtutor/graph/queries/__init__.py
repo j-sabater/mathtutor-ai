@@ -21,6 +21,9 @@ _QUERY_FILES = {
     "sesiones": "sesiones.cypher",
     "usuarios": "usuarios.cypher",
     "schema": "schema.cypher",
+    "conversaciones": "conversaciones.cypher",
+    "propuestas": "propuestas.cypher",
+    "memoria": "memoria.cypher",
 }
 
 
