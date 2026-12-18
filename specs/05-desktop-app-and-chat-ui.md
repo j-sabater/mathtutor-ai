@@ -1,6 +1,6 @@
 # specs/05-desktop-app-and-chat-ui.md — App de Escritorio y UI Conversacional (Copiloto del Tutor)
 
-> **Estado**: Borrador 0.2 — revisado por un constructor; pendiente de aprobación del arquitecto.
+> **Estado**: 1.0 — **aprobada por el arquitecto** (2026-12-18).
 > **Fecha**: 2026-12-18
 > **Alcance**: Interfaz de usuario (app de escritorio Windows), contratos HTTP/WS que la UI consume y
 > la lista de cambios que este giro de producto exige en `specs/01`–`04`. **No** sustituye a esas specs:
@@ -435,7 +435,8 @@ Datos de la recopilación (2026-12-18):
 - Son PDFs vectoriales: el texto se extrae, pero las fórmulas y algunos acentos salen corruptos →
   las fórmulas se **re-transcriben a LaTeX** (OCR matemático o LLM con visión sobre la página
   renderizada), y la transcripción pasa por la revisión del tutor.
-- Pendiente: decidir si los PDFs van a git o solo en local.
+- Los PDFs están versionados en git (`reference/evau-madrid/`, commit `fedb937` en la rama
+  `claude/adoring-tu-416eb0`, pendiente de fusionar).
 
 ### 12.2 Importación **[Propuesta]**
 1. **Archivo → Importar referencia** → elegir PDF(s) + metadatos (tipo: examen EvAU / material propio;
