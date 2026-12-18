@@ -67,7 +67,7 @@ async def api(
         async def fetch(urls: Sequence[str]) -> list[bytes]:
             return [b"img" for _ in urls]
 
-        app = create_app()
+        app = create_app(include_v1=True)
         app.dependency_overrides[get_agent_runtime] = lambda: runtime
         app.dependency_overrides[get_image_fetcher] = lambda: fetch
         transport = httpx.ASGITransport(app=app)

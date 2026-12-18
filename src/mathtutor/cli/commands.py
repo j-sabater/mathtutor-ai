@@ -159,6 +159,35 @@ def migrate(
     asyncio.run(_migrate())
 
 
+@app.command()
+def chat(
+    conversacion: str | None = typer.Option(
+        None, "--conversacion", help="Id de una conversación existente (omitir para crear una)"
+    ),
+) -> None:
+    """Chat interactivo con el tutor IA (mismos servicios que la API)."""
+    from mathtutor.agent.wiring import build_v2_services
+    from mathtutor.cli.chat import run_chat
+
+    async def _read() -> str | None:
+        try:
+            return await asyncio.to_thread(input, "> ")
+        except EOFError:
+            return None
+
+    async def _chat() -> int:
+        async with build_v2_services(settings) as services:
+            return await run_chat(services, conversacion, _read)
+
+    try:
+        code = asyncio.run(_chat())
+    except RuntimeError as exc:
+        console.print(f"[red]✗ No se pudo iniciar el chat:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+    if code:
+        raise typer.Exit(code=code)
+
+
 @llm_app.command("models")
 def llm_models() -> None:
     """Lista los modelos (``GET /models``) del proveedor configurado."""
