@@ -1,4 +1,4 @@
-"""Migración V2.0.0: constraints v2, valores por defecto e idempotencia (spec 01 §3, §10.1)."""
+"""Migraciones V2.0.0 y V2.1.0: constraints v2, valores por defecto, retirada v1 e idempotencia."""
 
 from __future__ import annotations
 
@@ -40,14 +40,14 @@ async def test_apply_twice_creates_v2_constraints_and_is_idempotent(
     first = await apply_migrations(neo4j_driver, "neo4j", MIGRATIONS)
     second = await apply_migrations(neo4j_driver, "neo4j", MIGRATIONS)
 
-    assert first == Success(["1.0.0", "2.0.0"])
+    assert first == Success(["1.0.0", "2.0.0", "2.1.0"])
     assert second == Success([])
     assert V2_CONSTRAINTS <= await _names(neo4j_driver, "SHOW CONSTRAINTS YIELD name")
     assert {"propuesta_estado_idx", "conversacion_estado_idx"} <= await _names(
         neo4j_driver, "SHOW INDEXES YIELD name"
     )
     records, _, _ = await neo4j_driver.execute_query("MATCH (m:_Migration) RETURN m.version AS v")
-    assert sorted(r["v"] for r in records) == ["1.0.0", "2.0.0"]
+    assert sorted(r["v"] for r in records) == ["1.0.0", "2.0.0", "2.1.0"]
 
 
 @pytest.mark.asyncio
@@ -101,3 +101,26 @@ async def test_down_then_apply_recreates_v2_schema(neo4j_driver: AsyncDriver) ->
 
     assert await apply_migrations(neo4j_driver, "neo4j", MIGRATIONS) == Success(["2.0.0"])
     assert V2_CONSTRAINTS <= await _names(neo4j_driver, "SHOW CONSTRAINTS YIELD name")
+
+
+V1_RETIRADOS = {"intento_id_unique", "sesion_id_unique"}
+V1_INDICES_RETIRADOS = {
+    "intento_alumna_estado_idx",
+    "intento_ejercicio_idx",
+    "recommends_prioridad_idx",
+}
+
+
+@pytest.mark.asyncio
+async def test_v2_1_drops_v1_schema_and_down_restores_it(neo4j_driver: AsyncDriver) -> None:
+    assert isinstance(await apply_migrations(neo4j_driver, "neo4j", MIGRATIONS), Success)
+    assert not V1_RETIRADOS & await _names(neo4j_driver, "SHOW CONSTRAINTS YIELD name")
+    assert not V1_INDICES_RETIRADOS & await _names(neo4j_driver, "SHOW INDEXES YIELD name")
+
+    down = (MIGRATIONS / "V2.1.0__retirar_v1_DOWN.cypher").read_text(encoding="utf-8")
+    for statement in split_statements(down):
+        await neo4j_driver.execute_query(statement, database_="neo4j")
+    assert V1_RETIRADOS <= await _names(neo4j_driver, "SHOW CONSTRAINTS YIELD name")
+
+    assert await apply_migrations(neo4j_driver, "neo4j", MIGRATIONS) == Success(["2.1.0"])
+    assert not V1_RETIRADOS & await _names(neo4j_driver, "SHOW CONSTRAINTS YIELD name")
