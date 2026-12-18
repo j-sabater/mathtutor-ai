@@ -62,7 +62,10 @@ _LLM_UNEXPECTED = "Error inesperado al llamar al modelo."
 
 
 class ConversationState(TypedDict):
-    """Estado del hilo de conversación (spec 02 §A2.1 + ``error`` y ``turn_id``, ledger R4)."""
+    """Estado del hilo de conversación (spec 02 §A2.1 + ``error``/``error_code`` y ``turn_id``).
+
+    ``error_code`` es el ``LLMError.code`` del fallo (p. ej. ``UNAVAILABLE``, ``NOT_CONFIGURED``).
+    """
 
     conversacion_id: str
     messages: Annotated[list[AnyMessage], add_messages]
@@ -70,6 +73,7 @@ class ConversationState(TypedDict):
     propuestas_pendientes: list[str]
     tool_calls_turno: int
     error: str | None
+    error_code: str | None
     turn_id: str
 
 
@@ -126,6 +130,7 @@ def build_conversation_graph(
             "propuestas_pendientes": [p.id for p in pendientes],
             "tool_calls_turno": 0,
             "error": None,
+            "error_code": None,
         }
 
     async def reason(state: ConversationState) -> dict[str, Any]:
@@ -133,7 +138,7 @@ def build_conversation_graph(
         if isinstance(probe, Failure):
             err = probe.failure()
             logger.warning("chat_probe_failed", code=err.code, provider=err.provider)
-            return {"error": err.message}
+            return {"error": err.message, "error_code": err.code}
         con_herramientas = (
             probe.unwrap().tools and state.get("tool_calls_turno", 0) < MAX_TOOL_CALLS_PER_TURN
         )
@@ -166,10 +171,13 @@ def build_conversation_graph(
                         code=ev.error.code if ev.error else None,
                         conversacion_id=state["conversacion_id"],
                     )
-                    return {"error": err_msg}
+                    return {
+                        "error": err_msg,
+                        "error_code": ev.error.code if ev.error else "UNKNOWN",
+                    }
         except Exception:
             logger.exception("chat_stream_crashed", conversacion_id=state["conversacion_id"])
-            return {"error": _LLM_UNEXPECTED}
+            return {"error": _LLM_UNEXPECTED, "error_code": "INTERNAL_ERROR"}
         if llamadas and not ofrecidas:
             logger.warning("tool_calls_ignored", count=len(llamadas), reason="tools_not_offered")
             llamadas = []

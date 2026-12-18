@@ -122,7 +122,7 @@ async def test_text_only_turn_streams_deltas_and_stores_one_ai_message() -> None
     assert [type(m) for m in msgs] == [HumanMessage, AIMessage]
     assert msgs[1].content == "Hola, ¿en qué te ayudo hoy?"
     assert msgs[1].additional_kwargs["created_at"] == AHORA.isoformat()
-    assert state["error"] is None and state["turn_id"] == "t1"
+    assert state["error"] is None and state["error_code"] is None and state["turn_id"] == "t1"
     llm_call = env.fake.calls[0]
     assert llm_call.temperature == 0.3
     assert [t.name for t in llm_call.tools][0] == "estado_alumna"
@@ -212,8 +212,26 @@ async def test_llm_error_sets_error_and_keeps_human_message() -> None:
     assert chunks == []
     state = (await graph.aget_state(_config())).values
     assert state["error"] == "NVIDIA no responde."
+    assert state["error_code"] == "UNAVAILABLE"
     assert [type(m) for m in state["messages"]] == [HumanMessage]
     assert state["messages"][0].content == "Hola"
+
+
+@pytest.mark.asyncio
+async def test_failed_probe_sets_error_code() -> None:
+    env = _env()
+    sin_modelo = Settings(_env_file=None).model_copy(
+        update={"app_env": "test", "llm_override": None, "llm_model_chat": None}
+    )
+    env.deps["llm_factory"] = AgentLLMFactory(sin_modelo)
+    graph = _compile(env)
+
+    await _run(graph, "Hola")
+
+    state = (await graph.aget_state(_config())).values
+    assert state["error_code"] == "NOT_CONFIGURED"
+    assert state["error"]
+    assert [type(m) for m in state["messages"]] == [HumanMessage]
 
 
 @pytest.mark.asyncio
