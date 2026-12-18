@@ -27,6 +27,23 @@ from mathtutor.domain.entities import (
     TipoEjercicio,
     User,
 )
+from mathtutor.domain.memory import (
+    CambioPropuesto,
+    Conversacion,
+    Direccion,
+    DocumentoResumen,
+    EstadoAlumna,
+    EstadoLinea,
+    EstadoPropuesta,
+    Intensidad,
+    NivelConcepto,
+    ObservacionResumen,
+    PatronNuevo,
+    PrerrequisitoNivel,
+    Propuesta,
+    TipoPropuesta,
+    VecindarioConcepto,
+)
 
 # ── Concepto Mappers ──────────────────────────────────────────────────
 
@@ -359,3 +376,108 @@ def _parse_datetime(value: str | datetime | Neo4jDateTime | None) -> datetime | 
             # Neo4j returns datetime as string with 'T' separator
             return datetime.strptime(value[:19], "%Y-%m-%dT%H:%M:%S")
     return None
+
+
+# ── Memoria v2 (conversaciones, propuestas, read models) ──────────────────
+
+
+def _dt(value: Any) -> datetime:
+    return _require_datetime(value)
+
+
+def _opt_dt(value: Any) -> datetime | None:
+    return _parse_datetime(value)
+
+
+def map_record_to_conversacion(row: dict[str, Any]) -> Conversacion:
+    return Conversacion(
+        id=row["id"],
+        titulo=row["titulo"],
+        estado=row["estado"],
+        created_at=_dt(row["created_at"]),
+        updated_at=_dt(row["updated_at"]),
+    )
+
+
+def map_record_to_propuesta(row: dict[str, Any]) -> Propuesta:
+    return Propuesta(
+        id=row["id"],
+        conversacion_id=row["conversacion_id"],
+        tipo=TipoPropuesta(row["tipo"]),
+        estado=EstadoPropuesta(row["estado"]),
+        texto_origen=row["texto_origen"],
+        resumen=row["resumen"],
+        direccion=Direccion(row["direccion"]) if row.get("direccion") else None,
+        intensidad=Intensidad(row["intensidad"]) if row.get("intensidad") else None,
+        cambios=[
+            CambioPropuesto.model_validate(c) for c in json.loads(row["cambios_json"] or "[]")
+        ],
+        patrones=list(row.get("patrones") or []),
+        patrones_nuevos=[
+            PatronNuevo.model_validate(p) for p in json.loads(row["patrones_nuevos_json"] or "[]")
+        ],
+        bloque_actual=row.get("bloque_actual"),
+        editada=bool(row.get("editada")),
+        created_at=_dt(row["created_at"]),
+        resuelta_at=_opt_dt(row.get("resuelta_at")),
+    )
+
+
+def map_to_observacion_resumen(row: dict[str, Any]) -> ObservacionResumen:
+    return ObservacionResumen(
+        id=row["id"],
+        fecha=_dt(row["fecha"]),
+        resumen=row["resumen"],
+        direccion=row.get("direccion") or "neutra",
+        intensidad=row.get("intensidad"),
+        conceptos=list(row.get("conceptos") or []),
+        patrones=list(row.get("patrones") or []),
+    )
+
+
+def map_record_to_estado_alumna(row: dict[str, Any]) -> EstadoAlumna:
+    return EstadoAlumna(
+        bloque_actual=row.get("bloque_actual"),
+        conceptos=[NivelConcepto.model_validate(c) for c in row["conceptos"]],
+        pendientes=int(row["pendientes"]),
+        ultimas_observaciones=[map_to_observacion_resumen(o) for o in row["ultimas_observaciones"]],
+    )
+
+
+def map_record_to_vecindario(row: dict[str, Any]) -> VecindarioConcepto:
+    concepto = row["c"]
+    return VecindarioConcepto(
+        codigo=concepto["codigo"],
+        nombre=concepto["nombre"],
+        bloque=concepto["bloque"],
+        nivel=row.get("nivel"),
+        prerrequisitos=[PrerrequisitoNivel.model_validate(p) for p in row["prerrequisitos"]],
+        observaciones=[map_to_observacion_resumen(o) for o in row["observaciones"]],
+        documentos=[
+            DocumentoResumen(
+                id=d["id"],
+                titulo=d["titulo"],
+                tipo=d["tipo"],
+                fecha=_dt(d["fecha"]),
+                valoraciones=list(d.get("valoraciones") or []),
+            )
+            for d in row["documentos"]
+        ],
+        frecuencia_evau=int(row["frecuencia_evau"]),
+    )
+
+
+def map_record_to_estado_linea(row: dict[str, Any]) -> EstadoLinea:
+    ultimo = (
+        NivelConcepto(
+            codigo=row["ultimo_codigo"], nombre=row["ultimo_nombre"], nivel=row["ultimo_nivel"]
+        )
+        if row.get("ultimo_codigo")
+        else None
+    )
+    return EstadoLinea(
+        bloque_actual=row.get("bloque_actual"),
+        pendientes=int(row["pendientes"]),
+        ultima_observacion=_opt_dt(row.get("ultima_observacion")),
+        ultimo_cambio=ultimo,
+    )
