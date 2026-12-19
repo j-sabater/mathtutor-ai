@@ -21,8 +21,8 @@ from pathlib import Path
 REGISTRY = "https://registry.npmjs.org/katex/{version}"
 ROOT = Path(__file__).resolve().parents[1]
 DEST = ROOT / "src" / "mathtutor" / "ui" / "static" / "vendor" / "katex"
-FONTS = (".woff2", ".woff", ".ttf")
-WANTED = ("package/dist/katex.min.js", "package/dist/katex.min.css")
+FONTS = (".woff2",)  # el CSS ofrece woff2 primero; Chromium/WebView2 siempre lo soporta
+WANTED = ("package/dist/katex.min.js", "package/dist/katex.min.css", "package/LICENSE")
 
 
 def _get(url: str) -> bytes:

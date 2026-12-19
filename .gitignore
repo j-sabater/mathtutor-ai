@@ -58,5 +58,3 @@ checkpoints.db
 *.pyc
 __pycache__/
 
-# KaTeX empaquetado en local (scripts/vendor_ui_assets.py)
-src/mathtutor/ui/static/vendor/katex/
