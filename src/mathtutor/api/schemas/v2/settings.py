@@ -1,17 +1,19 @@
 """Esquemas HTTP de Ajustes (spec 05 §8.4, §14.1).
 
-MVP: los ajustes se leen pero no se editan desde la UI (``editable=False``); se cambian en
-``.env`` hasta que exista ``config.json`` + ``keyring`` (fase de escritorio). Nunca se devuelve
-la API key: solo si está configurada.
+Los ajustes se editan desde la UI: los no secretos van a ``config.json`` y la API key al almacén
+de secretos (``keyring`` o ``secrets.json`` en desarrollo). La key nunca se devuelve: solo si está
+configurada.
 """
 
 from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from mathtutor.llm.protocol import ModelCapabilities
+
+Proveedor = Literal["nvidia", "lmstudio"]
 
 
 class _Frozen(BaseModel):
@@ -19,9 +21,9 @@ class _Frozen(BaseModel):
 
 
 class AjustesOut(_Frozen):
-    """Respuesta de ``GET /api/v2/settings``."""
+    """Respuesta de ``GET``/``PUT /api/v2/settings``."""
 
-    llm_provider: Literal["nvidia", "lmstudio"]
+    llm_provider: Proveedor
     llm_model_chat: str | None
     llm_model_vision: str | None
     nvidia_base_url: str
@@ -32,21 +34,53 @@ class AjustesOut(_Frozen):
     app_data_dir: str
     documents_root: str | None = None
     version: str
-    editable: bool = False
+    almacen_secretos: Literal["keyring", "archivo"]
+    editable: bool = True
+
+
+class AjustesIn(_Frozen):
+    """Cuerpo de ``PUT /api/v2/settings``.
+
+    ``nvidia_api_key``: ``None`` = no tocar la guardada; ``""`` = borrarla; otro valor = guardarla.
+    Un modelo vacío o ``None`` deja ese rol sin configurar.
+    """
+
+    llm_provider: Proveedor
+    nvidia_base_url: str = Field(min_length=1, max_length=500)
+    lmstudio_base_url: str = Field(min_length=1, max_length=500)
+    llm_model_chat: str | None = Field(default=None, max_length=200)
+    llm_model_vision: str | None = Field(default=None, max_length=200)
+    nvidia_api_key: SecretStr | None = None
 
 
 class ErrorLLMOut(_Frozen):
-    """Error de la sonda del modelo."""
+    """Error de la sonda o del catálogo de modelos."""
 
     code: str
     message: str
 
 
 class PruebaLLMOut(_Frozen):
-    """Respuesta de ``POST /api/v2/settings/llm/test`` (modelo de conversación)."""
+    """Respuesta de ``POST /api/v2/settings/llm/test``."""
 
     ok: bool
     provider: str
     model: str | None
     capacidades: ModelCapabilities | None = None
+    error: ErrorLLMOut | None = None
+
+
+class ModelosIn(_Frozen):
+    """Cuerpo de ``POST /api/v2/settings/llm/models``: valores aún sin guardar (opcionales)."""
+
+    llm_provider: Proveedor
+    base_url: str | None = Field(default=None, max_length=500)
+    nvidia_api_key: SecretStr | None = None
+
+
+class ModelosOut(_Frozen):
+    """Modelos disponibles en el proveedor."""
+
+    provider: str
+    modelos: list[str] = Field(default_factory=list)
     error: ErrorLLMOut | None = None

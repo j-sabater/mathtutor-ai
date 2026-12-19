@@ -434,7 +434,24 @@
       if (S.ws !== ws || S.current !== id) return;
       // Reconexión con espera creciente (el servidor puede estar reiniciándose).
       const wait = Math.min(10000, 500 * Math.pow(2, S.wsRetry++));
-      setTimeout(function () { if (S.current === id && S.ws === ws) connectWs(id); }, wait);
+      setTimeout(async function () {
+        if (S.current !== id || S.ws !== ws) return;
+        // El navegador no ve el código 4404 (cierre antes de aceptar): si la conversación ya
+        // no existe, se deja de reconectar en lugar de reintentar para siempre.
+        try {
+          await api("GET", "/api/v2/conversations/" + encodeURIComponent(id) + "/messages");
+        } catch (err) {
+          if (err.status === 404) {
+            S.current = null;
+            S.ws = null;
+            toast("Esa conversación ya no existe.", true);
+            showEmptyChat();
+            loadConversations();
+            return;
+          }
+        }
+        if (S.current === id && S.ws === ws) connectWs(id);
+      }, wait);
     };
   }
 
@@ -508,7 +525,11 @@
     b.textContent = "";
     b.appendChild(document.createTextNode((d.mensaje || "El proveedor de IA no está disponible.") + " "));
     if (d.alternativa === "lmstudio") {
-      b.appendChild(document.createTextNode("Para cambiar a LM Studio: pon LLM_PROVIDER=lmstudio en .env y reinicia la app. "));
+      b.appendChild(document.createTextNode("Puedes cambiar a LM Studio en Ajustes. "));
+      const aj = h("button", { class: "btn btn-small", type: "button" }, "Abrir Ajustes");
+      aj.addEventListener("click", openSettings);
+      b.appendChild(aj);
+      b.appendChild(document.createTextNode(" "));
     }
     const x = h("button", { class: "btn btn-small", type: "button" }, "Entendido");
     x.addEventListener("click", function () { b.hidden = true; });
@@ -687,7 +708,7 @@
     });
   }
 
-  // ── Ajustes (spec 05 §8.4; solo lectura en el MVP) ────────────────────
+  // ── Ajustes (spec 05 §8.4): proveedor, key, modelos y prueba ────────────────────
   async function loadSettings() {
     try {
       S.settings = await api("GET", "/api/v2/settings");
@@ -729,31 +750,127 @@
       body.appendChild(errorBox("No se pudieron leer los ajustes.", null, function () { loadSettings().then(renderSettings); }));
       return;
     }
-    const rows = [
-      ["Proveedor de IA", s.llm_provider === "nvidia" ? "NVIDIA (API gratuita)" : "LM Studio (local)"],
-      ["Modelo de conversación", s.llm_model_chat || "— sin configurar —"],
-      ["Modelo de visión", s.llm_model_vision || "— sin configurar —"],
-      ["URL de NVIDIA", s.nvidia_base_url],
-      ["URL de LM Studio", s.lmstudio_base_url],
-      ["API key de NVIDIA", s.nvidia_api_key_configurada ? "configurada" : "no configurada"],
-      ["Carpeta de documentos", s.documents_root || "— se elegirá con la generación de PDFs (fase 4) —"],
-      ["Datos de la app", s.app_data_dir],
-      ["Contexto del agente", s.briefing_variant === "grafo" ? "briefing del grafo" : "log plano"],
-      ["Versión", s.version],
-    ];
-    const dl = h("dl", { class: "settings-grid" });
-    rows.forEach(function (r) { dl.append(h("dt", {}, r[0]), h("dd", {}, r[1])); });
-    body.appendChild(dl);
-    body.appendChild(h("div", { class: "settings-note" },
-      "En esta versión los ajustes se cambian en el archivo ", h("code", {}, ".env"),
-      " (LLM_PROVIDER, LLM_MODEL_CHAT, NVIDIA_API_KEY…) y se aplican al reiniciar. La edición desde aquí, el diálogo de carpeta y el guardado seguro de la clave llegan con la app de escritorio."));
-    const probe = h("button", { class: "btn btn-primary", type: "button", style: "margin-top:12px" }, "Probar modelo de conversación");
+
+    // ── Proveedor ──
+    function radio(value, label, sub) {
+      const input = h("input", { type: "radio", name: "llm_provider", value: value });
+      input.checked = s.llm_provider === value;
+      return h("label", { class: "provider-option" }, input, h("span", {}, h("b", {}, label), h("small", { class: "muted" }, sub)));
+    }
+    const providers = h("div", { class: "provider-options" },
+      radio("nvidia", "NVIDIA", "API gratuita en la nube (build.nvidia.com)"),
+      radio("lmstudio", "LM Studio", "modelo local, funciona sin internet"));
+
+    // ── NVIDIA ──
+    const nvUrl = h("input", { type: "url", value: s.nvidia_base_url, spellcheck: "false" });
+    const nvKey = h("input", {
+      type: "password", autocomplete: "off", spellcheck: "false",
+      placeholder: s.nvidia_api_key_configurada ? "•••••••• guardada · escribe para cambiarla" : "nvapi-…",
+    });
+    let borrarKey = false;
+    const borrar = h("button", { class: "btn btn-small", type: "button" }, "Borrar key");
+    borrar.hidden = !s.nvidia_api_key_configurada;
+    borrar.addEventListener("click", function () {
+      borrarKey = !borrarKey;
+      borrar.textContent = borrarKey ? "Se borrará al guardar · deshacer" : "Borrar key";
+      nvKey.disabled = borrarKey;
+    });
+    const almacen = s.almacen_secretos === "keyring"
+      ? "Se guarda cifrada en el Administrador de credenciales de Windows."
+      : "En desarrollo (WSL) se guarda en secrets.json, solo legible por tu usuario, dentro de la carpeta de datos.";
+    const nvBox = h("fieldset", { class: "settings-fieldset" }, h("legend", {}, "NVIDIA"),
+      field("URL", nvUrl),
+      field("API key", h("div", { class: "row" }, nvKey, borrar), almacen));
+
+    // ── LM Studio ──
+    const lmUrl = h("input", { type: "url", value: s.lmstudio_base_url, spellcheck: "false" });
+    const lmBox = h("fieldset", { class: "settings-fieldset" }, h("legend", {}, "LM Studio"),
+      field("URL", lmUrl, "LM Studio → Developer → Start server."));
+
+    // ── Modelos ──
+    const lista = h("datalist", { id: "model-list" });
+    const chat = h("input", { type: "text", list: "model-list", value: s.llm_model_chat || "", placeholder: "elige o escribe un modelo", spellcheck: "false" });
+    const vision = h("input", { type: "text", list: "model-list", value: s.llm_model_vision || "", placeholder: "opcional (lectura de fotos)", spellcheck: "false" });
+    const cargar = h("button", { class: "btn btn-small", type: "button" }, "Cargar modelos del proveedor");
+    const modelosMsg = h("span", { class: "muted" });
+    const modelBox = h("fieldset", { class: "settings-fieldset" }, h("legend", {}, "Modelos"),
+      field("Conversación", chat, "Necesita herramientas (tools) para consultar la memoria y proponer cambios."),
+      field("Visión", vision),
+      h("div", { class: "row" }, cargar, modelosMsg), lista);
+
+    function provider() {
+      const r = body.querySelector('input[name="llm_provider"]:checked');
+      return r ? r.value : s.llm_provider;
+    }
+    function syncProvider() {
+      const nv = provider() === "nvidia";
+      nvBox.hidden = !nv;
+      lmBox.hidden = nv;
+    }
+    providers.addEventListener("change", function () { syncProvider(); lista.textContent = ""; modelosMsg.textContent = ""; });
+    syncProvider();
+
+    cargar.addEventListener("click", async function () {
+      cargar.disabled = true;
+      modelosMsg.textContent = "Consultando…";
+      const nv = provider() === "nvidia";
+      const req = { llm_provider: provider(), base_url: nv ? nvUrl.value : lmUrl.value };
+      if (nv && nvKey.value.trim()) req.nvidia_api_key = nvKey.value.trim();
+      try {
+        const r = await api("POST", "/api/v2/settings/llm/models", req);
+        lista.textContent = "";
+        if (r.error) {
+          modelosMsg.textContent = "⚠ " + r.error.message;
+        } else {
+          r.modelos.forEach(function (m) { lista.appendChild(h("option", { value: m })); });
+          modelosMsg.textContent = r.modelos.length + " modelos: haz clic en un campo de modelo para elegir.";
+        }
+      } catch (err) {
+        modelosMsg.textContent = "⚠ " + err.message;
+      }
+      cargar.disabled = false;
+    });
+
+    // ── Guardar ──
+    const guardar = h("button", { class: "btn btn-primary", type: "button" }, "Guardar");
+    const guardarMsg = h("span", { class: "muted" });
+    guardar.addEventListener("click", async function () {
+      guardar.disabled = true;
+      guardarMsg.textContent = "Guardando…";
+      const payload = {
+        llm_provider: provider(),
+        nvidia_base_url: nvUrl.value.trim(),
+        lmstudio_base_url: lmUrl.value.trim(),
+        llm_model_chat: chat.value.trim() || null,
+        llm_model_vision: vision.value.trim() || null,
+      };
+      if (borrarKey) payload.nvidia_api_key = "";
+      else if (nvKey.value.trim()) payload.nvidia_api_key = nvKey.value.trim();
+      try {
+        S.settings = await api("PUT", "/api/v2/settings", payload);
+        applyLlmState();
+        $("#llm-banner").hidden = true;
+        toast("Ajustes guardados: se aplican desde el próximo mensaje");
+        renderSettings();
+      } catch (err) {
+        guardarMsg.textContent = "";
+        toast("No se pudieron guardar los ajustes: " + err.message, true);
+        guardar.disabled = false;
+      }
+    });
+
+    // ── Probar (modelos guardados) ──
     const out = h("div", { class: "probe-result" });
-    probe.addEventListener("click", async function () {
-      probe.disabled = true;
+    function probeButton(role, label) {
+      const b = h("button", { class: "btn btn-small", type: "button" }, label);
+      b.addEventListener("click", function () { probe(role, b); });
+      return b;
+    }
+    async function probe(role, b) {
+      b.disabled = true;
       out.textContent = "Probando… (puede tardar unos segundos)";
       try {
-        const r = await api("POST", "/api/v2/settings/llm/test");
+        const r = await api("POST", "/api/v2/settings/llm/test?role=" + role);
         out.textContent = "";
         if (r.ok) {
           const c = r.capacidades;
@@ -763,9 +880,10 @@
               h("span", { class: "cap " + (c.json_schema ? "yes" : "no") }, "JSON estructurado"),
               h("span", { class: "cap " + (c.vision ? "yes" : "no") }, "visión"),
               h("span", { class: "muted" }, "contexto " + c.context_tokens + " tokens")),
-            h("div", { class: "muted", style: "margin-top:6px" }, c.tools
-              ? "El chat con propuestas funciona con este modelo."
-              : "Sin herramientas el agente no puede consultar la memoria ni proponer cambios: elige otro modelo."));
+            h("div", { class: "muted", style: "margin-top:6px" }, role === "vision"
+              ? (c.vision ? "Puede leer imágenes." : "Este modelo no acepta imágenes.")
+              : (c.tools ? "El chat con propuestas funciona con este modelo."
+                : "Sin herramientas el agente no puede consultar la memoria ni proponer cambios: elige otro modelo.")));
         } else {
           out.appendChild(errorBox(r.error ? r.error.message : "La prueba ha fallado.", r.error && r.error.code));
         }
@@ -773,9 +891,29 @@
         out.textContent = "";
         out.appendChild(errorBox(err.message));
       }
-      probe.disabled = false;
-    });
-    body.append(probe, out);
+      b.disabled = false;
+    }
+    const acciones = h("div", { class: "settings-actions" }, guardar, guardarMsg,
+      h("span", { class: "spacer" }),
+      probeButton("chat", "Probar conversación"), probeButton("vision", "Probar visión"));
+
+    // ── Información ──
+    const info = h("dl", { class: "settings-grid settings-info" });
+    [
+      ["Carpeta de documentos", s.documents_root || "se elegirá con la generación de PDFs (fase 4)"],
+      ["Datos de la app", s.app_data_dir],
+      ["Versión", s.version],
+    ].forEach(function (r) { info.append(h("dt", {}, r[0]), h("dd", {}, r[1])); });
+
+    body.append(
+      h("h3", { class: "settings-h" }, "Proveedor de IA"), providers, nvBox, lmBox, modelBox,
+      acciones, h("div", { class: "muted small" }, "“Probar” comprueba los modelos guardados."), out,
+      h("h3", { class: "settings-h" }, "Información"), info);
+  }
+
+  function field(label, control, help) {
+    return h("label", { class: "settings-field" }, h("span", { class: "settings-label" }, label), control,
+      help ? h("small", { class: "muted" }, help) : null);
   }
 
   // ── Columnas redimensionables y pestañas ──────────────────────────────

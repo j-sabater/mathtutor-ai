@@ -147,6 +147,10 @@ class ConversationService:
         self._proveedor = proveedor
         self._turnos: dict[str, asyncio.Task[None]] = {}
 
+    def set_proveedor(self, proveedor: str) -> None:
+        """Actualiza el proveedor tras cambiar los ajustes (aviso ``llm.unavailable``)."""
+        self._proveedor = proveedor
+
     # ── Conversaciones ──────────────────────────────────────────────────────
     async def crear(self, titulo: str | None) -> Result[Conversacion, ServiceError]:
         """Crea una conversación activa (sin título: ``""``, se rellena con el primer mensaje)."""

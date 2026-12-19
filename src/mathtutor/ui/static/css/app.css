@@ -289,3 +289,23 @@ button:focus-visible, textarea:focus-visible, input:focus-visible {
 .cap { display: inline-block; margin-right: 12px; }
 .cap.yes::before { content: "✓ "; color: var(--ok); font-weight: 700; }
 .cap.no::before { content: "✗ "; color: var(--ink-400); font-weight: 700; }
+
+/* ── Formulario de Ajustes ────────────────────────────────────────────── */
+.settings-h { font-size: 13px; text-transform: uppercase; letter-spacing: .4px; color: var(--ink-600); margin: 4px 0 8px; }
+.settings-h:not(:first-child) { margin-top: 18px; }
+.provider-options { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; }
+.provider-option { display: flex; gap: 8px; align-items: flex-start; border: 1px solid var(--border); border-radius: 10px; padding: 10px; cursor: pointer; }
+.provider-option:has(input:checked) { border-color: var(--brand-600); background: var(--brand-100); }
+.provider-option span { display: flex; flex-direction: column; gap: 2px; }
+.settings-fieldset { border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px 12px; margin: 0 0 10px; display: flex; flex-direction: column; gap: 10px; }
+.settings-fieldset legend { font-weight: 600; padding: 0 4px; }
+.settings-field { display: flex; flex-direction: column; gap: 4px; }
+.settings-label { font-weight: 600; font-size: 13px; }
+.settings-field input { font: inherit; padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px; width: 100%; }
+.settings-field input:disabled { background: var(--surface-alt); text-decoration: line-through; }
+.settings-field .row, .settings-fieldset .row { display: flex; gap: 8px; align-items: center; }
+.settings-actions { display: flex; gap: 8px; align-items: center; margin-top: 6px; }
+.settings-actions .spacer { flex: 1; }
+.settings-info { margin-top: 4px; }
+.small { font-size: 12px; margin-top: 6px; }
+.modal-wide { width: 680px; }

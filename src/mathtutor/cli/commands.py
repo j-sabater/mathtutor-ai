@@ -170,7 +170,9 @@ def chat(
             return None
 
     async def _chat() -> int:
-        async with build_v2_services(settings) as services:
+        from mathtutor.core.user_config import effective_settings
+
+        async with build_v2_services(effective_settings(settings)) as services:
             return await run_chat(services, conversacion, _read)
 
     try:

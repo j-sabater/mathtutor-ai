@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import tempfile
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 
 from anyio.from_thread import BlockingPortal
 from fastapi import FastAPI
@@ -23,6 +25,7 @@ from mathtutor.agent.services.proposals import ProposalService
 from mathtutor.api.main import create_app
 from mathtutor.core.clock import FixedClock
 from mathtutor.core.config import Settings
+from mathtutor.core.user_config import SECRETS_FILE, FileSecretStore
 from mathtutor.llm.agent_factory import AgentLLMFactory
 from tests.fakes.llm import FakeAgentLLM
 from tests.fakes.memory import InMemoryMemoryRepository
@@ -64,7 +67,12 @@ def build_v2_env(*, llm: FakeAgentLLM | None = None) -> V2Env:
     clock = FixedClock(AHORA)
     llm = llm or FakeAgentLLM()
     settings = Settings(_env_file=None).model_copy(
-        update={"app_env": "test", "llm_override": OVERRIDE}
+        update={
+            "app_env": "test",
+            "llm_override": OVERRIDE,
+            # Nunca la carpeta real del usuario: config.json y secrets.json van a un temporal.
+            "app_data_dir": Path(tempfile.mkdtemp(prefix="mathtutor-test-")),
+        }
     )
     templates = PromptTemplatesV2()
     proposals = ProposalService(repo, clock)
@@ -96,4 +104,5 @@ def build_v2_env(*, llm: FakeAgentLLM | None = None) -> V2Env:
     app.state.conversation_service = service
     app.state.settings = settings
     app.state.llm_factory = factory
+    app.state.secret_store = FileSecretStore(settings.app_data_dir / SECRETS_FILE)
     return V2Env(app, repo, llm, bus, clock, proposals, service, settings)

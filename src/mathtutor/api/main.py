@@ -21,6 +21,7 @@ from mathtutor.api.routes.v2 import (
 from mathtutor.api.routes.v2.errors import register_error_handlers
 from mathtutor.core.config import settings
 from mathtutor.core.logging import get_logger, setup_logging
+from mathtutor.core.user_config import effective_settings, select_secret_store
 from mathtutor.ui.routes import STATIC_DIR
 from mathtutor.ui.routes import router as ui_router
 
@@ -33,7 +34,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     setup_logging()
     logger.info("app_starting", env=settings.app_env)
     try:
-        async with build_v2_services(settings) as services:
+        store = select_secret_store(settings.app_data_dir)
+        efectivos = effective_settings(settings, store)
+        async with build_v2_services(efectivos) as services:
             app.state.clock = services.clock
             app.state.memory_repository = services.memory
             app.state.proposal_service = services.proposals
@@ -41,6 +44,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             app.state.conversation_service = services.conversations
             app.state.settings = services.settings
             app.state.llm_factory = services.llm_factory
+            app.state.secret_store = store
             logger.info("app_started")
             yield
     finally:

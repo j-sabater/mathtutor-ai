@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>MathTutor</title>
-  <link rel="stylesheet" href="/static/css/app.css">
+  <link rel="stylesheet" href="/static/css/app.css?v={{ v }}">
   {% if katex %}<link rel="stylesheet" href="/static/vendor/katex/katex.min.css">{% endif %}
 </head>
 <body>
@@ -89,7 +89,7 @@
   </div>
 
   <div id="settings-modal" class="modal" hidden role="dialog" aria-label="Ajustes">
-    <div class="modal-card">
+    <div class="modal-card modal-wide">
       <header class="panel-header">
         <h2>Ajustes</h2>
         <button type="button" class="icon-btn" id="settings-close" title="Cerrar">✕</button>
@@ -102,8 +102,8 @@
 
   <script>window.MATHTUTOR = {{ config_json|safe }};</script>
   {% if katex %}<script src="/static/vendor/katex/katex.min.js"></script>{% endif %}
-  <script src="/static/js/math.js"></script>
-  <script src="/static/js/graph.js"></script>
-  <script src="/static/js/app.js"></script>
+  <script src="/static/js/math.js?v={{ v }}"></script>
+  <script src="/static/js/graph.js?v={{ v }}"></script>
+  <script src="/static/js/app.js?v={{ v }}"></script>
 </body>
 </html>
