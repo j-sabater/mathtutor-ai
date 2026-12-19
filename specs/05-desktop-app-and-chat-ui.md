@@ -268,6 +268,12 @@ Solo tema claro en v1 (proyección en clase). Tema oscuro: no-objetivo. **[Propu
 - Botón "Probar" por modelo: comprueba conexión y capacidades (herramientas, JSON, visión) y muestra
   qué funciones quedan disponibles con ese modelo (spec 03 §A1.2).
 - Información: versión, ruta de datos, abrir logs.
+- **Persistencia (implementado 2026-12-19)** **[Decisión del arquitecto]**: los valores no secretos van
+  a `config.json` en la carpeta de datos; la API key, a `keyring`. Prioridad: `.env` < `config.json` <
+  secreto guardado. Guardar aplica los cambios en caliente (el siguiente turno usa el modelo nuevo).
+  **Excepción de desarrollo:** si `keyring` no tiene un backend real (WSL, Linux sin Secret Service),
+  la key se guarda en `secrets.json` con permisos 600 dentro de la carpeta de datos; nunca en el repo.
+  En la app de Windows se usa siempre el Administrador de credenciales.
 
 ### 8.5 Primer arranque
 1. Bienvenida → **elegir carpeta de documentos** (obligatorio; no se genera nada sin carpeta).
@@ -506,7 +512,7 @@ Un ejercicio generado se rechaza y regenera si, respecto a cualquiera de sus ref
 | `GET /api/v2/graph` | Nodos (concepto, bloque, dominio, nº obs., última obs., pendiente) y aristas |
 | `GET /api/v2/graph/concepts/{codigo}` | Detalle de un concepto (observaciones, documentos, frecuencia EvAU) |
 | `POST /api/v2/references/import` · `GET /api/v2/references/imports/{id}` · `POST …/approve` | Importación y revisión |
-| `GET/PUT /api/v2/settings` · `POST /api/v2/settings/choose-folder` (abre diálogo nativo) · `POST /api/v2/settings/llm/test` | Ajustes |
+| `GET/PUT /api/v2/settings` · `POST /api/v2/settings/choose-folder` (abre diálogo nativo) · `POST /api/v2/settings/llm/models` (catálogo del proveedor) · `POST /api/v2/settings/llm/test?role=chat\|vision` | Ajustes |
 
 ### 14.2 WebSocket `GET /ws/v2/conversations/{id}`
 Eventos tipados (extensión de `StreamChunk`, spec 02 §7):

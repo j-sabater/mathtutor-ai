@@ -4,6 +4,26 @@
 
 ---
 
+## Fase 3.1 — Ajustes editables (2026-12-19, rama `feat/settings-editable`)
+
+### Completado
+- [x] Ajustes funcionales desde la UI: proveedor (NVIDIA / LM Studio), URLs, API key, modelo de conversación y de visión (con "Cargar modelos del proveedor"), "Probar" por rol. Se aplican en caliente: `AgentLLMFactory.reconfigure`, `ConversationService.set_proveedor` y `app.state.settings`.
+- [x] `core/user_config.py`: `config.json` (sin secretos) + `SecretStore` (`KeyringSecretStore` / `FileSecretStore`). `effective_settings` se aplica al arrancar la API y `mathtutor chat`. Dependencia nueva: `keyring>=25`.
+- [x] API: `PUT /api/v2/settings`, `POST /api/v2/settings/llm/models`, `POST /api/v2/settings/llm/test?role=chat|vision`; `llm/catalog.py` (`list_models`).
+- [x] UI: estáticos con `?v=<mtime>` (el navegador ya no sirve JS viejo tras actualizar); el WebSocket deja de reconectar si la conversación ya no existe (antes reintentaba para siempre).
+- [x] Tests: `tests/unit/core/test_user_config.py`, contrato de ajustes ampliado. `verify.sh` TODO OK (415 passed), integración 32 passed. Probado en el navegador con el servidor de demo.
+
+### Decisiones
+- Opción A del arquitecto: `keyring` en Windows; en WSL (backend `fail`) la key va a `secrets.json` con permisos 600 en la carpeta de datos. Anotado en spec 05 §8.4.
+- `nvidia_api_key` en `PUT`: ausente = no tocar, `""` = borrar. Un modelo vacío deja ese rol sin configurar (aunque `.env` tenga uno).
+- El catálogo de modelos acepta la key escrita aún sin guardar, para poder elegir modelo antes de guardar.
+- `test_env`: `build_v2_env` usa una carpeta de datos temporal; los tests nunca escriben en la carpeta real.
+
+### Incidente
+- Al quitar los worktrees de las fases 2 / 2.1 / spec05 se perdió el `.env` (estaba en uno de ellos): `git worktree remove` borra los archivos ignorados sin avisar. **Antes de quitar un worktree, mirar también `git status --ignored`.** Con los ajustes editables la key ya no depende de `.env`.
+
+---
+
 ## Fase 3 — MVP de la interfaz web (2026-12-18, rama `feat/ui-mvp`)
 
 > Trabajo autónomo (el arquitecto no estaba). **Todas las decisiones no cubiertas por spec 05 están en "Decisiones tomadas sin consultar"**: revisarlas.
@@ -23,7 +43,7 @@
 2. **KaTeX versionado en el repo** (decidido con el arquitecto el 2026-12-19): `scripts/vendor_ui_assets.py` lo baja del registro npm (0.16.22, comprueba el SHA-512) a `static/vendor/katex/` con su `LICENSE` (MIT). Solo fuentes `.woff2` (600 KB en total). La página lo detecta sola; sin él las fórmulas se ven como código LaTeX resaltado (el respaldo de spec 05 §9.1).
 3. **Grafo con SVG propio** en lugar de Cytoscape: layout por capas (Kahn + baricentro), sin animaciones.
 4. **Markdown en el servidor** (markdown-it-py sin HTML crudo) en lugar de nh3, que no está instalado. Durante el streaming se muestra texto plano y al terminar se sustituye por el render.
-5. **Ajustes de solo lectura** (`editable: false`) + "Probar": los valores se cambian en `.env` hasta que existan `config.json` y keyring (fase 7). La API key nunca se devuelve.
+5. ~~Ajustes de solo lectura~~ → editables desde la fase 3.1. La API key nunca se devuelve.
 6. **Token de sesión (§6.2) aplazado** a la fase de escritorio. Ojo: `app_host` por defecto es `0.0.0.0`; para usarla solo en local, `APP_HOST=127.0.0.1`.
 7. `pendiente` se calcula en Python a partir de las propuestas pendientes (sin APOC).
 8. Colores OKLCH calculados en Python y enviados al cliente como 20 paradas; el cliente interpola en RGB entre paradas contiguas.
