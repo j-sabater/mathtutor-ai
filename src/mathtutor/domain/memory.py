@@ -208,3 +208,27 @@ class EstadoLinea(_Frozen):
     pendientes: int = 0
     ultima_observacion: datetime | None = None
     ultimo_cambio: NivelConcepto | None = None
+
+
+class NodoGrafo(_Frozen):
+    """Concepto en el panel del grafo (spec 01 §4.10, spec 05 §10).
+
+    ``pendiente`` es ``True`` si alguna propuesta pendiente cambia su dominio;
+    ``dependientes`` son los conceptos a los que apunta ``:PREREQUISITE_OF``.
+    """
+
+    codigo: str
+    nombre: str
+    area: str | None = None
+    bloque: str
+    nivel: float | None = None
+    observaciones: int = 0
+    ultima_observacion: datetime | None = None
+    pendiente: bool = False
+    dependientes: list[str] = Field(default_factory=list)
+
+
+class GrafoConocimiento(_Frozen):
+    """Lectura completa del panel: un nodo por concepto, ordenados por bloque y código."""
+
+    nodos: list[NodoGrafo] = Field(default_factory=list)

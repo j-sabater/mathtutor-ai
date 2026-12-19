@@ -41,8 +41,9 @@ def _services(fake: FakeAgentLLM, proveedor: str) -> V2Services:
     templates = PromptTemplatesV2()
     saver = InMemorySaver()
     proposals = ProposalService(repo, clock)
+    factory = AgentLLMFactory(settings, _fake={OVERRIDE: fake})
     graph = build_conversation_graph(
-        llm_factory=AgentLLMFactory(settings, _fake={OVERRIDE: fake}),
+        llm_factory=factory,
         tools=build_tools(repo, proposals),
         briefing=BriefingBuilder(repo, templates, "grafo"),
         memory=repo,
@@ -62,6 +63,8 @@ def _services(fake: FakeAgentLLM, proveedor: str) -> V2Services:
         proposals=proposals,
         bus=bus,
         conversations=service,
+        settings=settings,
+        llm_factory=factory,
     )
 
 

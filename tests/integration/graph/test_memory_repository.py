@@ -573,3 +573,23 @@ async def test_sequential_approvals_on_same_concept_apply_both_steps(
     # La reversión de la primera (por delta) deja solo el paso de la segunda.
     assert isinstance(await svc.revertir(p1.id), Success)
     assert await _nivel(migrated_driver, "DER-02") == pytest.approx(0.25)
+
+
+@pytest.mark.asyncio
+async def test_get_grafo_panel(migrated_driver: AsyncDriver) -> None:
+    """Spec 01 §4.10: nodos con dominio y pendientes, aristas prerrequisito → dependiente."""
+    repo = _repo(migrated_driver)
+    await _set_mastery(migrated_driver, "DER-01", 0.8)
+    assert isinstance(await repo.create_conversacion(_conv()), Success)
+    assert isinstance(await repo.create_propuesta(_prop(cambios=[_cambio("DER-03")])), Success)
+
+    res = await repo.get_grafo(ALUMNA_ID)
+    assert isinstance(res, Success), res
+    nodos = {n.codigo: n for n in res.unwrap().nodos}
+    assert len(nodos) == 16
+    assert nodos["DER-01"].nivel == 0.8
+    assert nodos["DER-03"].pendiente is True
+    assert nodos["DER-01"].pendiente is False
+    assert nodos["LIM-01"].nivel is None
+    assert "DER-01" in nodos["LIM-01"].dependientes
+    assert all(n.bloque for n in nodos.values())

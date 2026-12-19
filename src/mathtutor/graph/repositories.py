@@ -17,6 +17,7 @@ from mathtutor.domain.memory import (
     EstadoAlumna,
     EstadoLinea,
     EstadoPropuesta,
+    GrafoConocimiento,
     ObservacionResumen,
     PatronResumen,
     Propuesta,
@@ -96,3 +97,5 @@ class MemoryRepository(Protocol):
         self, texto: str | None, concepto: str | None, limite: int
     ) -> Result[list[PatronResumen], GraphError]: ...
     async def get_estado_linea(self, alumna_id: str) -> Result[EstadoLinea, GraphError]: ...
+    async def get_grafo(self, alumna_id: str) -> Result[GrafoConocimiento, GraphError]:
+        """Panel del grafo (spec 01 §4.10): todos los conceptos con dominio y pendientes."""

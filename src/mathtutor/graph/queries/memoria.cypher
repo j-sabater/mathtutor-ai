@@ -164,3 +164,22 @@ CALL () {
     RETURN c.codigo AS ultimo_codigo, c.nombre AS ultimo_nombre, m.nivel AS ultimo_nivel
 }
 RETURN bloque_actual, pendientes, ultima_observacion, ultimo_codigo, ultimo_nombre, ultimo_nivel
+
+
+// Spec 01 §4.10 sin APOC: el indicador ``pendiente`` se calcula en Python con las propuestas
+// pendientes (la nota de la spec lo permite). Una fila por concepto. Columnas: codigo, nombre,
+// area, bloque, nivel, observaciones, ultima_observacion, dependientes.
+-- name: grafo_panel
+MATCH (c:Concepto)
+OPTIONAL MATCH (:User {id: $alumna_id})-[m:MASTERY_LEVEL]->(c)
+CALL (c) {
+    OPTIONAL MATCH (o:Observacion {revertida: false})-[:SOBRE]->(c)
+    RETURN count(o) AS observaciones, max(o.fecha) AS ultima_observacion
+}
+CALL (c) {
+    OPTIONAL MATCH (c)-[:PREREQUISITE_OF]->(dep:Concepto)
+    RETURN collect(dep.codigo) AS dependientes
+}
+RETURN c.codigo AS codigo, c.nombre AS nombre, c.area AS area, c.bloque AS bloque,
+       m.nivel AS nivel, observaciones, ultima_observacion, dependientes
+ORDER BY bloque, codigo
