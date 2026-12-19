@@ -53,6 +53,12 @@ def katex_disponible() -> bool:
     return (KATEX_DIR / "katex.min.js").is_file() and (KATEX_DIR / "katex.min.css").is_file()
 
 
+def asset_version() -> str:
+    """Versión de los estáticos propios (mtime más reciente): evita JS/CSS viejos en caché."""
+    archivos = [*STATIC_DIR.glob("js/*.js"), *STATIC_DIR.glob("css/*.css")]
+    return str(max((int(f.stat().st_mtime) for f in archivos), default=0))
+
+
 def _config_cliente(settings: Settings) -> str:
     config = {
         "version": APP_VERSION,
@@ -72,6 +78,7 @@ async def pagina_principal(settings: Annotated[Settings, Depends(get_settings)])
         config_json=_config_cliente(settings),
         katex=katex_disponible(),
         version=APP_VERSION,
+        v=asset_version(),
     )
     return HTMLResponse(html)
 

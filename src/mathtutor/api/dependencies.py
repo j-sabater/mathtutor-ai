@@ -14,6 +14,7 @@ from mathtutor.agent.conversation.service import ConversationService
 from mathtutor.agent.services.proposals import ProposalService
 from mathtutor.core.clock import Clock
 from mathtutor.core.config import Settings
+from mathtutor.core.user_config import SecretStore, select_secret_store
 from mathtutor.graph.repositories import MemoryRepository
 from mathtutor.llm.agent_factory import AgentLLMFactory
 
@@ -58,3 +59,13 @@ def get_llm_factory(conn: HTTPConnection) -> AgentLLMFactory:
     """Factoría de LLM compartida con el agente (cachea adaptadores y capacidades)."""
     factory: AgentLLMFactory = conn.app.state.llm_factory
     return factory
+
+
+def get_secret_store(conn: HTTPConnection) -> SecretStore:
+    """Almacén de secretos (``keyring`` o ``secrets.json``) elegido al arrancar."""
+    store: SecretStore | None = getattr(conn.app.state, "secret_store", None)
+    if store is None:
+        settings: Settings = conn.app.state.settings
+        store = select_secret_store(settings.app_data_dir)
+        conn.app.state.secret_store = store
+    return store

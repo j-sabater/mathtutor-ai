@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import pytest
 from fastapi.testclient import TestClient
 from tests.fakes.api_v2 import build_v2_env
@@ -47,3 +49,11 @@ def test_render_de_mensajes_por_lotes() -> None:
     assert len(html) == 2
     assert "<strong>a</strong>" in html[0] and 'class="math"' in html[0]
     assert "<b>" not in html[1]
+
+
+def test_estaticos_propios_llevan_version_contra_la_cache() -> None:
+    env = build_v2_env()
+    with TestClient(env.app) as client:
+        html = client.get("/").text
+    assert re.search(r'/static/js/app\.js\?v=\d+"', html)
+    assert re.search(r'/static/css/app\.css\?v=\d+"', html)

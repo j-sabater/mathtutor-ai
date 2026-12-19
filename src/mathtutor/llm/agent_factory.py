@@ -169,6 +169,22 @@ class AgentLLMFactory:
                 adapter.set_capabilities(result.unwrap())
             return result
 
+    async def reconfigure(self, settings: Settings) -> None:
+        """Aplica ajustes nuevos (spec 05 §8.4) sin reiniciar la app.
+
+        Descarta los adaptadores y capacidades cacheados: el siguiente turno usa el proveedor,
+        la key y los modelos nuevos. El cliente HTTP se conserva.
+        """
+        async with self._lock:
+            self._settings = settings
+            self._adapters.clear()
+            self._caps.clear()
+
+    @property
+    def settings(self) -> Settings:
+        """Ajustes vigentes de la factoría."""
+        return self._settings
+
     async def aclose(self) -> None:
         """Cierra el cliente HTTP si lo creó esta factoría; uno inyectado queda abierto.
 
