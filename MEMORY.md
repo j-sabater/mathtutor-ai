@@ -20,7 +20,7 @@
 
 ### Decisiones tomadas sin consultar
 1. **Sin librerías de terceros en el navegador.** KaTeX, HTMX, Alpine y Cytoscape no están en la máquina y descargar exige permiso: JS sin build ni dependencias (spec 05 §20 deja los componentes al implementador).
-2. **KaTeX opcional.** `python scripts/vendor_ui_assets.py` lo baja del registro npm (versión fija 0.16.22, comprueba el SHA-512) a `static/vendor/katex/` (ignorado por git). La página lo detecta sola; sin él las fórmulas se ven como código LaTeX resaltado (el respaldo de spec 05 §9.1).
+2. **KaTeX versionado en el repo** (decidido con el arquitecto el 2026-12-19): `scripts/vendor_ui_assets.py` lo baja del registro npm (0.16.22, comprueba el SHA-512) a `static/vendor/katex/` con su `LICENSE` (MIT). Solo fuentes `.woff2` (600 KB en total). La página lo detecta sola; sin él las fórmulas se ven como código LaTeX resaltado (el respaldo de spec 05 §9.1).
 3. **Grafo con SVG propio** en lugar de Cytoscape: layout por capas (Kahn + baricentro), sin animaciones.
 4. **Markdown en el servidor** (markdown-it-py sin HTML crudo) en lugar de nh3, que no está instalado. Durante el streaming se muestra texto plano y al terminar se sustituye por el render.
 5. **Ajustes de solo lectura** (`editable: false`) + "Probar": los valores se cambian en `.env` hasta que existan `config.json` y keyring (fase 7). La API key nunca se devuelve.
@@ -38,10 +38,10 @@
 1. Fase 4 (documentos, PDF, visor, archivo), fase 6 (importar EvAU) y fase 7 (escritorio: pywebview, keyring, token, ajustes editables) sin empezar.
 2. Sin tests E2E del navegador (Playwright no instalado); la UI se ha probado a mano.
 3. El camino de error ("Reintentar", `turn.failed`) solo está cubierto por los tests del backend, no se ha visto en el navegador.
-4. KaTeX no está empaquetado: ejecutar `scripts/vendor_ui_assets.py` (necesita red).
+4. El título automático de la conversación conserva el LaTeX crudo del primer mensaje (`Ha derivado $\si…`).
 
 ### Próximos pasos
-1. Revisar las decisiones de arriba; empaquetar KaTeX y probar con NVIDIA real.
+1. Revisar las decisiones de arriba y probar con NVIDIA real.
 2. Fase 4: generación de documentos y visor PDF.
 
 ---
