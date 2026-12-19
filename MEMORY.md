@@ -19,6 +19,11 @@
 - El catálogo de modelos acepta la key escrita aún sin guardar, para poder elegir modelo antes de guardar.
 - `test_env`: `build_v2_env` usa una carpeta de datos temporal; los tests nunca escriben en la carpeta real.
 
+### Próximos pasos
+1. Probar con NVIDIA real cuando sus servidores respondan (catálogo y "Probar" con key válida).
+2. Fase 4 (spec 05 §18): documentos, Tectonic, archivo y visor PDF.
+3. README, AGENTS.md y specs 03/04/05 sincronizados con el estado real el 2026-12-20.
+
 ### Incidente
 - Al quitar los worktrees de las fases 2 / 2.1 / spec05 se perdió el `.env` (estaba en uno de ellos): `git worktree remove` borra los archivos ignorados sin avisar. **Antes de quitar un worktree, mirar también `git status --ignored`.** Con los ajustes editables la key ya no depende de `.env`.
 

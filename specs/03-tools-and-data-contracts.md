@@ -395,7 +395,7 @@ class Settings(BaseSettings):
     llm_provider: Literal["nvidia", "lmstudio"] = "nvidia"
     nvidia_base_url: str = "https://integrate.api.nvidia.com/v1"
     lmstudio_base_url: str = "http://localhost:1234/v1"
-    llm_model_chat: str | None = None             # elegido en Ajustes (por proveedor en config.json)
+    llm_model_chat: str | None = None             # elegido en Ajustes (config.json); un único valor
     llm_model_vision: str | None = None
     llm_rpm: int = 40
     llm_temperature_chat: float = 0.3
@@ -406,7 +406,10 @@ class Settings(BaseSettings):
     briefing_variant: Literal["grafo", "log_plano"] = "grafo"   # experimento spec 04
     llm_override: str | None = None               # MATHTUTOR_LLM="fake:<guion.json>"; solo con app_env="test" (spec 04 §A2.2)
 ```
-En la app de escritorio los ajustes editables viven en `config.json` (spec 05 §6) y los secretos en `keyring`.
+Los ajustes editables viven en `config.json` (spec 05 §6, §8.4) y la API key en `keyring` (en WSL,
+`secrets.json` con permisos 600). Prioridad: `.env` < `config.json` < secreto guardado
+(`core/user_config.py`). Se guarda **un** modelo de conversación y **uno** de visión, no uno por
+proveedor: al cambiar de proveedor se vuelven a elegir en Ajustes.
 
 ## A13. Checklist v2
 - [ ] `AgentLLM` + `OpenAICompatibleLLM` (NVIDIA y LM Studio): streaming, herramientas, salida estructurada con respaldo, visión, límite de ritmo, chequeo de capacidades, consumo.

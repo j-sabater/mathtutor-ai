@@ -84,8 +84,13 @@ mathtutor-ai/
 │       │   ├── tools/           # SymPyTool (oráculo)
 │       │   └── wiring.py        # build_v2_services
 │       ├── llm/                 # AgentLLM + OpenAICompatibleLLM (NVIDIA / LM Studio) + fake
-│       ├── api/                 # FastAPI: routes/v2, schemas/v2, dependencies
+│       │   └── catalog.py       # GET /models del proveedor (Ajustes)
+│       ├── api/                 # FastAPI: routes/v2 (incl. graph, settings), schemas/v2, dependencies
+│       ├── ui/                  # Interfaz web (spec 05): routes.py, render.py (Markdown+LaTeX),
+│       │                        #   colors.py (escala OKLCH), templates/, static/ (JS/CSS sin build,
+│       │                        #   vendor/katex versionado)
 │       ├── core/                # Config, logging, reloj
+│       │   └── user_config.py   # config.json + SecretStore (keyring / secrets.json en WSL)
 │       └── cli/                 # Comandos administrativos y chat (Typer)
 ├── tests/
 │   ├── unit/                    # Tests unitarios puros

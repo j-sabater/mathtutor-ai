@@ -60,18 +60,28 @@ make up
 # 3. Esquema y currículo base de Matemáticas II
 make seed
 
-# 4. Configurar el LLM en .env (NVIDIA_API_KEY, LLM_MODEL_CHAT) y comprobarlo
-mathtutor llm probe
+# 4. Arrancar la app y abrir http://localhost:8000/ en el navegador
+make dev
 
-# 5. Chatear con el copiloto desde la terminal
-mathtutor chat
+# 5. En ⚙ Ajustes: proveedor (NVIDIA / LM Studio), API key, "Cargar modelos",
+#    elegir el modelo de conversación, Guardar y "Probar conversación"
 ```
 
-**API v2** (la usará la UI de escritorio):
+> En WSL activa antes el entorno: `source .venv/bin/activate`. Alternativa en terminal:
+> `mathtutor llm probe` y `mathtutor chat` (leen los mismos ajustes; `.env` es opcional).
+
+**Interfaz web** (spec 05, fases 3 y 5): chat con streaming y fórmulas (KaTeX), tarjetas de
+propuesta (Aprobar / Editar / Descartar / Revertir), línea de estado de la alumna, panel del grafo
+de conocimiento (⬡) y Ajustes editables (⚙). La app de escritorio (pywebview) llega en la fase 7.
+
+**API v2:**
 - `POST /api/v2/conversations` y `POST /api/v2/conversations/{id}/messages` — conversación con el copiloto
 - `GET /api/v2/proposals` y `POST /api/v2/proposals/{id}/approve|discard|revert` — propuestas del agente
 - `GET /api/v2/student/status` — estado de la alumna
+- `GET /api/v2/graph` y `GET /api/v2/graph/concepts/{codigo}` — grafo de conocimiento y detalle
+- `GET|PUT /api/v2/settings`, `POST /api/v2/settings/llm/models|test` — ajustes del LLM
 - `WS /ws/v2/conversations/{conversation_id}` — eventos en tiempo real (texto, herramientas, propuestas)
+- `GET /` (interfaz) y `POST /ui/render` (Markdown + LaTeX seguro)
 
 ---
 
@@ -93,15 +103,16 @@ mathtutor-ai/
 │   ├── agent/                   # Agente conversacional LangGraph, propuestas, SymPyTool
 │   ├── llm/                     # AgentLLM + adaptador NVIDIA / LM Studio
 │   ├── api/                     # FastAPI v2 (HTTP + WebSocket)
-│   ├── core/                    # Config, logging (structlog), reloj
+│   ├── ui/                      # Interfaz web: plantilla, JS/CSS sin build, KaTeX empaquetado
+│   ├── core/                    # Config, ajustes de usuario (config.json + keyring), logging, reloj
 │   └── cli/                     # Comandos Typer (chat, llm, seed, migrate, check-db)
 ├── tests/                       # Unit, Contract, Integration (+ dobles en tests/fakes)
 ├── docker/                      # Neo4j de desarrollo y de test
-├── scripts/                     # seed_graph.py, migraciones Cypher
+├── scripts/                     # seed_graph.py, migraciones Cypher, vendor_ui_assets.py (KaTeX)
 ├── skills/                      # Skills para el agente CLI (dev-env-wsl)
 ├── pyproject.toml               # Config Ruff, MyPy, Pytest, deps
 ├── Makefile                     # Comandos: install, up, test, lint, dev, seed, ci
-└── .env.example                 # Template de variables de entorno
+└── .env.example                 # Variables opcionales (el LLM se configura en Ajustes)
 ```
 
 ---
