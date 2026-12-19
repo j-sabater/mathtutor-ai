@@ -608,14 +608,19 @@ Eventos tipados (extensión de `StreamChunk`, spec 02 §7):
 ---
 
 ## 18. Fases de entrega **[Propuesta]**
-1. **Specs**: aplicar §15 a specs 01–04 y aprobar.
-2. **Núcleo conversacional** (sin UI rica): agente con herramientas, propuestas, briefing — probado por API/CLI.
-3. **UI web** en navegador (dev): chat con KaTeX y streaming, tarjetas de propuesta, ajustes.
-4. **Documentos**: plantillas, Tectonic, verificación, archivo y visor.
-5. **Panel del grafo**.
-6. **Material de referencia**: importación y uso como modelo + anti-copia.
-7. **Escritorio**: pywebview, supervisor de Neo4j, empaquetado e instalador.
-8. **Experimento** grafo vs log plano.
+
+Estado a 2026-12-20 (detalle en `MEMORY.md`):
+
+1. ✅ **Specs**: aplicar §15 a specs 01–04 y aprobar.
+2. ✅ **Núcleo conversacional** (sin UI rica): agente con herramientas, propuestas, briefing — probado por API/CLI.
+3. ✅ **UI web** en navegador (dev): chat con KaTeX y streaming, tarjetas de propuesta, ajustes
+   (editables, adelantado de la fase 7: `config.json` + `keyring`).
+4. ⏳ **Documentos**: plantillas, Tectonic, verificación, archivo y visor.
+5. ✅ **Panel del grafo** (SVG propio en lugar de Cytoscape).
+6. ⏳ **Material de referencia**: importación y uso como modelo + anti-copia.
+7. ⏳ **Escritorio**: pywebview, supervisor de Neo4j, empaquetado e instalador (pendiente también el
+   token de sesión §6.2 y el diálogo nativo de carpeta).
+8. ⏳ **Experimento** grafo vs log plano.
 
 ---
 

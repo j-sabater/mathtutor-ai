@@ -147,6 +147,10 @@ El experimento del grafo **no tiene umbral**: su resultado (a favor, en contra o
 el hallazgo del proyecto y se documenta en `evals/results/` y en `MEMORY.md`.
 
 ## A6. E2E (Playwright, UI servida en navegador)
+
+> **Estado (2026-12-20): pendiente.** La UI existe (spec 05 fases 3 y 5) pero Playwright aún no
+> está instalado; la UI se ha probado a mano con un servidor de demo (alumna de
+> `tests/fixtures/alumna_grande.json` + LLM guionizado).
 - La UI se prueba en Chromium servida por `uvicorn` (`APP_ENV=test`, `MATHTUTOR_LLM=fake:…`), no
   dentro de pywebview: mismo HTML/JS que la app de escritorio.
 - Ganchos de test (solo existen con `APP_ENV=test`; con otro valor no se registran):
