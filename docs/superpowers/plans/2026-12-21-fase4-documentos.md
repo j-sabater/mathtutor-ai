@@ -89,7 +89,7 @@ LaTeX), Tectonic (binario externo), Neo4j, FastAPI, PDF.js (vendorizado como KaT
 
 ---
 
-### Tarea 1: Modelos del documento intermedio y RV-09
+### Task 1: Modelos del documento intermedio y RV-09
 
 **Archivos:**
 - Crear: `src/mathtutor/documents/__init__.py` y `src/mathtutor/documents/models.py`.
@@ -119,7 +119,7 @@ LaTeX), Tectonic (binario externo), Neo4j, FastAPI, PDF.js (vendorizado como KaT
 - [ ] Comprobar que pasan; ruff y mypy.
 - [ ] Commit `feat(domain): document intermediate models and RV-09 filenames`.
 
-### Tarea 2: Verificación de cálculo (límite, derivada, integral, integral definida)
+### Task 2: Verificación de cálculo (límite, derivada, integral, integral definida)
 
 **Archivos:**
 - Crear: `src/mathtutor/documents/verification.py`.
@@ -149,7 +149,7 @@ LaTeX), Tectonic (binario externo), Neo4j, FastAPI, PDF.js (vendorizado como KaT
 - [ ] Comprobar que pasan.
 - [ ] Commit `feat(agent): SymPy verification for limits, derivatives and integrals`.
 
-### Tarea 3: Verificación de optimización, estudio de función, errores típicos y anti-copia
+### Task 3: Verificación de optimización, estudio de función, errores típicos y anti-copia
 
 **Archivos:**
 - Modificar: `src/mathtutor/documents/verification.py`.
@@ -181,7 +181,7 @@ LaTeX), Tectonic (binario externo), Neo4j, FastAPI, PDF.js (vendorizado como KaT
 - [ ] Comprobar que pasan.
 - [ ] Commit `feat(agent): verification for optimisation, function study, typical errors and anti-copy`.
 
-### Tarea 4: Plantillas LaTeX y render seguro
+### Task 4: Plantillas LaTeX y render seguro
 
 **Archivos:**
 - Crear:
@@ -213,7 +213,7 @@ LaTeX), Tectonic (binario externo), Neo4j, FastAPI, PDF.js (vendorizado como KaT
 - [ ] Comprobar que pasan.
 - [ ] Commit `feat(agent): versioned LaTeX templates with safe rendering`.
 
-### Tarea 5: Compilador Tectonic
+### Task 5: Compilador Tectonic
 
 **Archivos:**
 - Crear:
@@ -245,7 +245,7 @@ LaTeX), Tectonic (binario externo), Neo4j, FastAPI, PDF.js (vendorizado como KaT
 - [ ] Comprobar que pasan, con la integración.
 - [ ] Commit `feat(infra): Tectonic compiler with timeout and clear errors`.
 
-### Tarea 6: Almacén de documentos en disco
+### Task 6: Almacén de documentos en disco
 
 **Archivos:**
 - Crear: `src/mathtutor/documents/store.py`.
@@ -272,7 +272,7 @@ LaTeX), Tectonic (binario externo), Neo4j, FastAPI, PDF.js (vendorizado como KaT
 - [ ] Comprobar que pasan.
 - [ ] Commit `feat(agent): document store with relative paths and SHA-256`.
 
-### Tarea 7: Persistencia en el grafo (Documento, Valoracion)
+### Task 7: Persistencia en el grafo (Documento, Valoracion)
 
 **Archivos:**
 - Crear: `src/mathtutor/graph/queries/v2/documento_*.cypher` y `valoracion_create.cypher`.
@@ -305,7 +305,7 @@ LaTeX), Tectonic (binario externo), Neo4j, FastAPI, PDF.js (vendorizado como KaT
 - [ ] Comprobar que pasan, con la integración.
 - [ ] Commit `feat(graph): persist documents, ratings and versions`.
 
-### Tarea 8: Subflujo DocumentGeneration
+### Task 8: Subflujo DocumentGeneration
 
 **Archivos:**
 - Crear:
@@ -340,7 +340,7 @@ LaTeX), Tectonic (binario externo), Neo4j, FastAPI, PDF.js (vendorizado como KaT
 - [ ] Comprobar que pasan.
 - [ ] Commit `feat(agent): verified document generation subflow`.
 
-### Tarea 9: Herramienta `generar_documento`, eventos y cableado
+### Task 9: Herramienta `generar_documento`, eventos y cableado
 
 **Archivos:**
 - Modificar:
@@ -365,7 +365,7 @@ LaTeX), Tectonic (binario externo), Neo4j, FastAPI, PDF.js (vendorizado como KaT
 - [ ] Comprobar que pasan.
 - [ ] Commit `feat(agent): generar_documento tool with progress and document events`.
 
-### Tarea 10: API de documentos y carpeta en Ajustes
+### Task 10: API de documentos y carpeta en Ajustes
 
 **Archivos:**
 - Crear: `src/mathtutor/api/routes/v2/documents.py` y `src/mathtutor/api/schemas/v2/documents.py`.
@@ -398,7 +398,7 @@ LaTeX), Tectonic (binario externo), Neo4j, FastAPI, PDF.js (vendorizado como KaT
 - [ ] Comprobar que pasan.
 - [ ] Commit `feat(api): documents endpoints and documents folder setting`.
 
-### Tarea 11: UI — tarjeta de documento, Archivo y visor PDF
+### Task 11: UI — tarjeta de documento, Archivo y visor PDF
 
 **Archivos:**
 - Crear:
@@ -433,7 +433,7 @@ LaTeX), Tectonic (binario externo), Neo4j, FastAPI, PDF.js (vendorizado como KaT
   Archivo; consola sin errores.
 - [ ] Commit `feat(api): document card, archive tab and PDF viewer in the web UI`.
 
-### Tarea 12: Cierre
+### Task 12: Cierre
 
 - [ ] `verify.sh` completo y la integración (Neo4j + Tectonic) en verde.
 - [ ] Specs:
