@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+from datetime import date
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -170,3 +172,35 @@ def validate_estimacion_inicial(valor: float) -> Result[None, BoundError]:
     if not 0.0 <= valor <= 1.0:
         return Failure(BoundError(context={"estimacion_inicial": valor, "min": 0.0, "max": 1.0}))
     return Success(None)
+
+
+# ── RV-09: nombres de archivo de documentos ─────────────────────────────
+
+_RESERVED_NAMES = frozenset(
+    {"CON", "PRN", "AUX", "NUL"}
+    | {f"COM{i}" for i in range(1, 10)}
+    | {f"LPT{i}" for i in range(1, 10)}
+)
+_INVALID_FILENAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+_MAX_FILENAME_LEN = 120
+
+
+def _clean_part(text: str) -> str:
+    text = _INVALID_FILENAME_CHARS.sub(" ", text)
+    return re.sub(r"\s+", " ", text).strip(" .")
+
+
+def safe_document_filename(fecha: date, titulo: str, variante: str | None) -> str:
+    """RV-09: ``AAAA-MM-DD Título[ - variante].pdf`` válido en Windows (≤ 120 car.)."""
+    titulo_limpio = _clean_part(titulo) or "Documento"
+    if titulo_limpio.split(".")[0].upper() in _RESERVED_NAMES:
+        titulo_limpio += "_"
+    sufijo = ""
+    if variante:
+        variante_limpia = _clean_part(variante)
+        if variante_limpia:
+            sufijo = f" - {variante_limpia}"
+    prefijo = f"{fecha.isoformat()} "
+    disponible = _MAX_FILENAME_LEN - len(prefijo) - len(".pdf") - len(sufijo)
+    cuerpo = titulo_limpio[: max(disponible, 1)].rstrip(" .")
+    return f"{prefijo}{cuerpo}{sufijo}.pdf"

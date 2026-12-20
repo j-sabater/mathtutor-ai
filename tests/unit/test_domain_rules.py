@@ -136,3 +136,40 @@ class TestValidateLatexParseable:
         result = validate_latex_parseable("invalid{latex")
         assert isinstance(result, Failure)
         assert isinstance(result.failure(), ParseError)
+
+
+class TestSafeDocumentFilename:
+    """Tests para RV-09: nombres de archivo válidos en Windows."""
+
+    def test_filename_quita_reservados_y_caracteres(self):
+        from datetime import date
+
+        from mathtutor.domain.rules import safe_document_filename
+
+        f = date(2026, 12, 18)
+        assert safe_document_filename(f, "CON", None).upper() != "CON.PDF"
+        assert "CON." not in safe_document_filename(f, "CON", None)[11:]
+        nombre = safe_document_filename(f, "Límite: ¿x→0?", None)
+        assert not any(c in nombre for c in '<>:"/\\|?*')
+        assert "a<b>:c" not in safe_document_filename(f, "a<b>:c", None)
+        largo = safe_document_filename(f, "x" * 200, None)
+        assert len(largo) <= 120
+        assert largo.endswith(".pdf")
+        assert not largo[:-4].endswith((" ", "."))
+
+    def test_filename_con_variante(self):
+        from datetime import date
+
+        from mathtutor.domain.rules import safe_document_filename
+
+        assert (
+            safe_document_filename(date(2026, 12, 18), "Regla de la cadena", "enunciados")
+            == "2026-12-18 Regla de la cadena - enunciados.pdf"
+        )
+
+    def test_filename_titulo_vacio(self):
+        from datetime import date
+
+        from mathtutor.domain.rules import safe_document_filename
+
+        assert safe_document_filename(date(2026, 1, 2), "???", None) == "2026-01-02 Documento.pdf"
