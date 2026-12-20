@@ -1,7 +1,7 @@
 """Verificación SymPy de ejercicios de cálculo (spec 03 §A4, filas de cálculo).
 
-SymPy es el oráculo: estos tests usan el ``Latex2SymPyTool`` real. Solo el test de
-timeout usa una herramienta falsa que se cuelga.
+SymPy es el oráculo: estos tests usan el ``Latex2SymPyTool`` real. Solo los tests de
+timeout y de error interno usan herramientas que se cuelgan o devuelven basura.
 """
 
 from __future__ import annotations
@@ -10,12 +10,23 @@ import asyncio
 import time
 
 import pytest
-from returns.result import Result
+import sympy as sp
+from returns.result import Result, Success
 
-from mathtutor.agent.tools.protocols import LimitRequest, ParseLatexResponse, SymPyError
+from mathtutor.agent.tools.protocols import (
+    LimitRequest,
+    ParseLatexRequest,
+    ParseLatexResponse,
+    SymPyError,
+)
+from mathtutor.agent.tools.sympy_runner import SymPyProcessRunner
 from mathtutor.agent.tools.sympy_tool import Latex2SymPyTool
 from mathtutor.documents.models import EjercicioGenerado, PasoSolucion, TipoEjercicioDoc
-from mathtutor.documents.verification import CheckResult, verificar_ejercicio
+from mathtutor.documents.verification import (
+    CheckResult,
+    _es_numero_finito,
+    verificar_ejercicio,
+)
 
 pytestmark = [pytest.mark.unit, pytest.mark.asyncio]
 
@@ -41,8 +52,13 @@ def _checks(checks: list[CheckResult], nombre: str) -> list[CheckResult]:
     return [c for c in checks if c.nombre == nombre]
 
 
+#: Un solo proceso de SymPy para todo el módulo (arrancarlo cuesta).
+_RUNNER = SymPyProcessRunner()
+_TOOL = Latex2SymPyTool(timeout_seconds=10.0, runner=_RUNNER)
+
+
 def _tool() -> Latex2SymPyTool:
-    return Latex2SymPyTool(timeout_seconds=10.0)
+    return _TOOL
 
 
 # ── calculo_limite ─────────────────────────────────────────────────────
@@ -250,10 +266,121 @@ async def test_timeout_sympy_descarta_sin_colgar() -> None:
     ej = _ej("calculo_limite", r"\lim_{x \to 2} \frac{x^2-4}{x-2}", "4", ["4"])
 
     inicio = time.monotonic()
-    v = await verificar_ejercicio(ej, _LimiteColgado(), [], timeout_s=0.1)
+    v = await verificar_ejercicio(ej, _LimiteColgado(runner=_RUNNER), [], timeout_s=1.0)
 
     assert time.monotonic() - inicio < 5
     assert not v.verificado
     fallidos = [c for c in v.checks if not c.ok]
     assert fallidos
     assert "timeout" in fallidos[0].detalle
+
+
+class _LimiteBloqueante(Latex2SymPyTool):
+    """Herramienta real salvo ``limit``, que bloquea la CPU (síncrono) en el proceso."""
+
+    async def limit(self, req: LimitRequest) -> Result[ParseLatexResponse, SymPyError]:
+        return await self._ejecutar("LIMIT_ERROR", time.sleep, 30)
+
+
+async def test_timeout_con_bloqueo_sincrono_no_congela_el_bucle() -> None:
+    runner = SymPyProcessRunner()
+    tool = _LimiteBloqueante(timeout_seconds=0.5, runner=runner)
+    await runner.iniciar()  # el arranque no cuenta para el timeout
+    latidos = 0
+
+    async def latir() -> None:
+        nonlocal latidos
+        while True:
+            await asyncio.sleep(0.05)
+            latidos += 1
+
+    latido = asyncio.create_task(latir())
+    ej = _ej("calculo_limite", r"\lim_{x \to 2} \frac{x^2-4}{x-2}", "4", ["4"])
+    inicio = time.monotonic()
+    try:
+        v = await verificar_ejercicio(ej, tool, [], timeout_s=0.5)
+        assert time.monotonic() - inicio < 5
+        assert latidos >= 3
+        assert not v.verificado
+        assert "timeout" in v.checks[0].detalle
+        # El proceso colgado se reemplaza: la herramienta sigue sirviendo.
+        sano = Latex2SymPyTool(timeout_seconds=10.0, runner=runner)
+        derivada = _ej("derivar_funcion", r"\sin(x^2)", r"2x\cos(x^2)")
+        assert (await verificar_ejercicio(derivada, sano, [])).verificado
+    finally:
+        latido.cancel()
+        runner.close()
+
+
+# ── La solución debe ser un resultado, no el enunciado (CRITICAL 1) ───
+
+
+@pytest.mark.parametrize(
+    ("tipo", "objetivo", "solucion"),
+    [
+        ("calcular_integral", r"\int x e^{x} dx", r"\int x e^{x} dx"),
+        ("derivar_funcion", r"\sin(x^2)", r"\frac{d}{dx}\sin(x^2)"),
+        (
+            "calculo_limite",
+            r"\lim_{x \to 2} \frac{x^2-4}{x-2}",
+            r"\lim_{x \to 2} \frac{x^2-4}{x-2}",
+        ),
+        ("integral_definida", r"\int_{0}^{2} (x^2+1) dx", r"\int_{0}^{2} (x^2+1) dx"),
+    ],
+)
+async def test_solucion_sin_resolver_falla(
+    tipo: TipoEjercicioDoc, objetivo: str, solucion: str
+) -> None:
+    v = await verificar_ejercicio(_ej(tipo, objetivo, solucion), _tool(), [])
+
+    assert not v.verificado
+    sol = _checks(v.checks, "solucion")[0]
+    assert not sol.ok
+    assert "sin resolver" in sol.detalle
+
+
+# ── Variable real y raíces impares ─────────────────────────────────────
+
+
+async def test_primitiva_de_uno_entre_x_con_valor_absoluto() -> None:
+    ej = _ej("calcular_integral", r"\int \frac{1}{x} dx", r"\ln|x| + C", [r"\ln|x| + C"])
+
+    v = await verificar_ejercicio(ej, _tool(), [])
+
+    assert v.verificado, v.checks
+
+
+async def test_integral_definida_raiz_cubica_real() -> None:
+    ej = _ej("integral_definida", r"\int_{-1}^{1} \sqrt[3]{x} dx", "0")
+
+    v = await verificar_ejercicio(ej, _tool(), [])
+
+    assert v.verificado, v.checks
+
+
+async def test_valor_complejo_no_es_numero_finito() -> None:
+    assert not _es_numero_finito(sp.I)
+    assert not _es_numero_finito(1 + 2 * sp.I)
+    assert _es_numero_finito(sp.Rational(14, 3))
+
+
+# ── Nunca lanza ────────────────────────────────────────────────────────
+
+
+class _ParseCorrupto(Latex2SymPyTool):
+    """Devuelve un ``srepr`` que ``sympify`` no puede leer."""
+
+    async def parse_latex(self, req: ParseLatexRequest) -> Result[ParseLatexResponse, SymPyError]:
+        return Success(
+            ParseLatexResponse(expr_repr="?", expr_serialized="Symbol(", free_symbols=[])
+        )
+
+
+async def test_excepcion_interna_es_check_fallido() -> None:
+    ej = _ej("derivar_funcion", r"\sin(x^2)", r"2x\cos(x^2)")
+
+    v = await verificar_ejercicio(ej, _ParseCorrupto(runner=_RUNNER), [])
+
+    assert not v.verificado
+    assert v.checks[0].nombre == "bien_planteado"
+    assert "error interno" in v.checks[0].detalle

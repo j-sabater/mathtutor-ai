@@ -21,10 +21,12 @@ _SEED_LATEX = sorted(
 )
 
 
+#: Una sola herramienta (y un solo proceso de SymPy) para todo el módulo.
+_TOOL = Latex2SymPyTool(timeout_seconds=10.0)
+
+
 async def _parse(latex: str) -> sp.Expr:
-    result = await Latex2SymPyTool(timeout_seconds=10.0).parse_latex(
-        ParseLatexRequest(latex=latex, variables={})
-    )
+    result = await _TOOL.parse_latex(ParseLatexRequest(latex=latex, variables={}))
     assert isinstance(result, Success), result
     return sp.sympify(result.unwrap().expr_serialized)
 
