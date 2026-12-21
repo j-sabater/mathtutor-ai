@@ -5,10 +5,12 @@ Lee conjuntos (``(a, b) \\cup [c, +\\infty)``, ``\\mathbb{R} \\setminus \\{1\\}`
 (``0 < x \\le 20``). La convención completa está en el docstring de ``verification``.
 
 Aquí solo se trocea el texto y se interpretan los números con el oráculo (que parsea en
-el proceso aparte). Nada de lo que viene del LLM se compara, expande ni ordena en este
-proceso: los conjuntos se devuelven como ``Conjunto``, una descripción de datos planos
-que ``sympy_ops.construir_conjunto`` convierte en un ``Set`` en el proceso de trabajo,
-bajo el timeout. Así una expresión adversaria no puede bloquear el bucle de eventos.
+el proceso aparte). Nada de lo que viene del LLM se compara, expande, ordena ni consulta
+en este proceso (R12): los números son ``Expresion`` (datos planos calculados en el
+proceso de trabajo) y los conjuntos se devuelven como ``Conjunto``, una descripción de
+datos planos que ``sympy_ops.construir_conjunto`` convierte en un ``Set`` en el proceso
+de trabajo, bajo el timeout. Así una expresión adversaria no puede bloquear el bucle de
+eventos.
 """
 
 from __future__ import annotations
@@ -16,12 +18,11 @@ from __future__ import annotations
 import re
 from typing import Any
 
-import sympy as sp
 from returns.result import Failure, Result, Success
 
 from mathtutor.agent.tools import sympy_ops
-from mathtutor.documents.oracle import Oraculo, es_numero_finito
-from mathtutor.domain.value_objects import SymPyExpr
+from mathtutor.agent.tools.sympy_ops import Expresion
+from mathtutor.documents.oracle import Oraculo
 
 #: Descripción de un conjunto en datos planos (``str``, ``bool`` y tuplas), por ejemplo
 #: ``("intervalo", "Integer(0)", "oo", True, True)``; ver ``sympy_ops.construir_conjunto``.
@@ -37,8 +38,8 @@ _RELACION = re.compile(r"(\\(?:leqslant|geqslant|leq|geq|le|ge|lt|gt)(?![A-Za-z]
 _MENOR = {"<": "<", r"\lt": "<", r"\le": "<=", r"\leq": "<=", r"\leqslant": "<="}
 _MAYOR = {">": ">", r"\gt": ">", r"\ge": ">=", r"\geq": ">=", r"\geqslant": ">="}
 
-_MAS_INFINITO = str(sp.srepr(sp.oo))
-_MENOS_INFINITO = str(sp.srepr(-sp.oo))
+_MAS_INFINITO = "oo"  # ``srepr(oo)``
+_MENOS_INFINITO = "-oo"  # ``srepr(-oo)``
 
 
 def limpiar(latex: str) -> str:
@@ -78,7 +79,7 @@ def igualdad(latex: str) -> tuple[str, str] | None:
     return partes[0].strip(), partes[1].strip()
 
 
-async def leer_numero(o: Oraculo, latex: str, *, infinito: bool = False) -> Result[SymPyExpr, str]:
+async def leer_numero(o: Oraculo, latex: str, *, infinito: bool = False) -> Result[Expresion, str]:
     """Número real (``±\\infty`` solo si ``infinito``)."""
     s = latex.strip().removeprefix("+").strip()
     if not s or "=" in s:
@@ -87,9 +88,9 @@ async def leer_numero(o: Oraculo, latex: str, *, infinito: bool = False) -> Resu
     if isinstance(r, Failure):
         return r
     v = r.unwrap()
-    if v in (sp.oo, -sp.oo) and infinito:
+    if v.infinito and infinito:
         return Success(v)
-    if not es_numero_finito(v):
+    if not v.numero_finito:
         return Failure(f"no es un número real: {latex!r}")
     return Success(v)
 
@@ -101,7 +102,7 @@ async def _finito(o: Oraculo, latex: str) -> Result[Conjunto, str]:
         n = await leer_numero(o, parte)
         if isinstance(n, Failure):
             return Failure(n.failure())
-        valores.append(str(sp.srepr(n.unwrap())))
+        valores.append(n.unwrap().srepr)
     return Success(("finito", tuple(valores)))
 
 
@@ -117,7 +118,7 @@ async def _intervalo(o: Oraculo, latex: str) -> Result[Conjunto, str]:
         n = await leer_numero(o, parte, infinito=True)
         if isinstance(n, Failure):
             return Failure(n.failure())
-        extremos.append(str(sp.srepr(n.unwrap())))
+        extremos.append(n.unwrap().srepr)
     return Success(("intervalo", extremos[0], extremos[1], latex[0] == "(", latex[-1] == ")"))
 
 
@@ -147,8 +148,8 @@ async def leer_conjunto(o: Oraculo, latex: str) -> Result[Conjunto, str]:
     return Success(("union", tuple(piezas)))
 
 
-async def leer_punto(o: Oraculo, latex: str) -> Result[SymPyExpr, str]:
-    """``(a, b)`` → ``Tuple(a, b)`` con ``a``, ``b`` reales finitos."""
+async def leer_punto(o: Oraculo, latex: str) -> Result[tuple[Expresion, Expresion], str]:
+    """``(a, b)`` → ``(a, b)`` con ``a``, ``b`` reales finitos."""
     s = limpiar(latex)
     partes = partir(s[1:-1]) if s.startswith("(") and s.endswith(")") else []
     if len(partes) != 2:
@@ -157,9 +158,9 @@ async def leer_punto(o: Oraculo, latex: str) -> Result[SymPyExpr, str]:
     for parte in partes:
         n = await leer_numero(o, parte)
         if isinstance(n, Failure):
-            return n
+            return Failure(n.failure())
         coords.append(n.unwrap())
-    return Success(sp.Tuple(*coords))
+    return Success((coords[0], coords[1]))
 
 
 def _semirrecta(izq: str, op: str, der: str, var: str) -> Conjunto:
@@ -174,7 +175,7 @@ def _semirrecta(izq: str, op: str, der: str, var: str) -> Conjunto:
     return ("intervalo", valor, _MAS_INFINITO, estricto, True)
 
 
-async def leer_restriccion(o: Oraculo, latex: str, var: SymPyExpr) -> Result[Conjunto, str]:
+async def leer_restriccion(o: Oraculo, latex: str, var: str) -> Result[Conjunto, str]:
     """Intervalo (``[0, 20]``) o desigualdades (``x > 0``, ``0 < x \\le 20``)."""
     s = limpiar(latex)
     if s[:1] in ("(", "["):
@@ -184,20 +185,20 @@ async def leer_restriccion(o: Oraculo, latex: str, var: SymPyExpr) -> Result[Con
     if len(trozos) not in (3, 5):
         return Failure(f"restricción no reconocida: {latex!r} (usa un intervalo o x > a)")
     ops, terminos = trozos[1::2], trozos[0::2]
-    posiciones = [i for i, t in enumerate(terminos) if t == var.name]
+    posiciones = [i for i, t in enumerate(terminos) if t == var]
     if len(posiciones) != 1 or (len(terminos) == 3 and posiciones != [1]):
-        return Failure(f"restricción no reconocida: {latex!r} (la variable es {var.name})")
+        return Failure(f"restricción no reconocida: {latex!r} (la variable es {var})")
     valores: list[str] = []
     for i, t in enumerate(terminos):
         if i == posiciones[0]:
-            valores.append(var.name)
+            valores.append(var)
             continue
         n = await leer_numero(o, t)
         if isinstance(n, Failure):
             return Failure(f"restricción no reconocida: {n.failure()}")
-        valores.append(str(sp.srepr(n.unwrap())))
+        valores.append(n.unwrap().srepr)
     if len(ops) == 1:
-        return Success(_semirrecta(valores[0], ops[0], valores[1], var.name))
+        return Success(_semirrecta(valores[0], ops[0], valores[1], var))
     # Cadena ``a < x < b`` (o ``a > x > b``): un solo intervalo, cuyo orden comprueba
     # ``construir_conjunto``; ``10 < x < 5`` o ``0 < x > 5`` no son restricciones válidas.
     if (ops[0] in _MENOR) != (ops[1] in _MENOR):
@@ -211,20 +212,23 @@ async def leer_restriccion(o: Oraculo, latex: str, var: SymPyExpr) -> Result[Con
 
 
 async def leer_asintota(
-    o: Oraculo, tipo: str, latex: str, var: SymPyExpr
-) -> Result[SymPyExpr, str]:
-    """``x = a`` (vertical), ``y = b`` (horizontal), ``y = mx + n`` (oblicua, ``m ≠ 0``)."""
+    o: Oraculo, tipo: str, latex: str, var: str
+) -> Result[tuple[str, ...], str]:
+    """``x = a`` (vertical), ``y = b`` (horizontal), ``y = mx + n`` (oblicua, ``m ≠ 0``).
+
+    Devuelve los ``srepr`` de ``(a,)``, ``(b,)`` o ``(m, n)``.
+    """
     partes = igualdad(limpiar(latex))
-    izquierda = var.name if tipo == "asintota_vertical" else "y"
+    izquierda = var if tipo == "asintota_vertical" else "y"
     if partes is None or partes[0] != izquierda:
         return Failure(f"se esperaba '{izquierda} = …': {latex!r}")
     if tipo != "asintota_oblicua":
-        return await leer_numero(o, partes[1])
+        n = await leer_numero(o, partes[1])
+        return n.map(lambda v: (v.srepr,))
     r = await o.parse(partes[1])
     if isinstance(r, Failure):
-        return r
-    mn = await o.local("recta", sympy_ops.recta_oblicua, sp.srepr(r.unwrap()), var.name)
+        return Failure(r.failure())
+    mn = await o.local("recta", sympy_ops.recta_oblicua, r.unwrap().srepr, var)
     if isinstance(mn, Failure):
-        return Failure(f"la recta debe ser m{var.name} + n con m ≠ 0 ({mn.failure()})")
-    m, n = (sp.sympify(s) for s in mn.unwrap())
-    return Success(sp.Tuple(m, n))
+        return Failure(f"la recta debe ser m{var} + n con m ≠ 0 ({mn.failure()})")
+    return Success(tuple(mn.unwrap()))

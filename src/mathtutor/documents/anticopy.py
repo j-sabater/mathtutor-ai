@@ -30,16 +30,15 @@ from __future__ import annotations
 import re
 from difflib import SequenceMatcher
 
-import sympy as sp
 from returns.result import Failure, Result, Success
 
 from mathtutor.agent.tools import sympy_ops
 from mathtutor.agent.tools.protocols import SymPyToolProtocol
+from mathtutor.agent.tools.sympy_ops import Expresion
 from mathtutor.agent.tools.sympy_runner import SymPyProcessRunner
 from mathtutor.documents.models import EjercicioGenerado
-from mathtutor.documents.oracle import CheckResult, Oraculo, con_oraculo
+from mathtutor.documents.oracle import SIN_EVALUAR, CheckResult, Oraculo, con_oraculo
 from mathtutor.domain.entities import Ejercicio
-from mathtutor.domain.value_objects import SymPyExpr
 
 #: Por encima de esta similitud de enunciado, es copia (regla 3).
 UMBRAL_ENUNCIADO = 0.8
@@ -81,13 +80,12 @@ def _expresion_principal(generado: EjercicioGenerado) -> str | None:
     return generado.objetivo_latex
 
 
-async def _equivalentes(o: Oraculo, a: SymPyExpr, b: SymPyExpr) -> Result[bool, str]:
+async def _equivalentes(o: Oraculo, a: Expresion, b: Expresion) -> Result[bool, str]:
     """Regla 1. Límites, integrales y derivadas: mismo "envoltorio" y cuerpo equivalente."""
-    envoltorios = (sp.Limit, sp.Integral, sp.Derivative)
-    if isinstance(a, envoltorios) or isinstance(b, envoltorios):
-        if type(a) is not type(b) or sp.srepr(a.args[1:]) != sp.srepr(b.args[1:]):
+    if a.clase in SIN_EVALUAR or b.clase in SIN_EVALUAR:
+        if a.clase != b.clase or a.cola != b.cola or a.cuerpo is None or b.cuerpo is None:
             return Success(False)
-        return await o.iguales(a.args[0], b.args[0])
+        return await o.iguales(a.cuerpo, b.cuerpo)
     return await o.iguales(a, b)
 
 
@@ -116,7 +114,7 @@ async def comprobar_copia(
             return copia("expresión simbólicamente equivalente")
         estructuras = []
         for expr in (gen.unwrap(), ref.unwrap()):
-            e = await o.local("estructura", sympy_ops.estructura_canonica, sp.srepr(expr))
+            e = await o.local("estructura", sympy_ops.estructura_canonica, expr.srepr)
             if isinstance(e, Failure):
                 return copia(f"no se puede descartar ({e.failure()})")
             estructuras.append(e.unwrap())

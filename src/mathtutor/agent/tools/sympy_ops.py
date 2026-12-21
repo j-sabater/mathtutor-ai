@@ -10,6 +10,7 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
 import latex2sympy2 as l2s
@@ -123,18 +124,98 @@ def _sin_explosion(func: Any, args: tuple[Any, ...]) -> None:
             raise _demasiado_grande()
 
 
+#: Tope del valor absoluto de cualquier exponente (R12): ``\\pi^{10^{9}}`` o
+#: ``\\cos(e^{10^{9}})`` obligarían a una consulta de signo a evaluar con miles de
+#: millones de bits. Se rechaza antes de reconstruir nada.
+TOPE_EXPONENTE = 10**6
+
+_LOG10_TOPE_EXPONENTE = math.log10(TOPE_EXPONENTE)
+
+_LOG10_2 = math.log10(2)
+
+_LOG10_E = math.log10(math.e)
+
+
+def _exponente_demasiado_grande() -> ValueError:
+    return ValueError(f"exponente demasiado grande (más de {TOPE_EXPONENTE} en valor absoluto)")
+
+
+def _cota_exponente(x: Any, memo: dict[Any, float]) -> float:
+    """Cota de ``log10 |x|`` para un exponente; lanza si ``|x|`` puede pasar del tope."""
+    if isinstance(x, sp.Rational):
+        if abs(int(x.p)) > TOPE_EXPONENTE * int(x.q):
+            raise _exponente_demasiado_grande()
+        return math.log10(max(abs(int(x.p)) / int(x.q), 1.0))
+    if isinstance(x, sp.Float):
+        _, mantisa, exponente, bits = x._mpf_
+        if mantisa and (exponente + bits) * _LOG10_2 > _LOG10_TOPE_EXPONENTE:
+            raise _exponente_demasiado_grande()
+        return 0.0 if not mantisa else max((exponente + bits) * _LOG10_2, 0.0)
+    cota = _cota_log10(x, memo)
+    if cota > _LOG10_TOPE_EXPONENTE + 1e-9:  # margen de redondeo: ``10^{6}`` pasa
+        raise _exponente_demasiado_grande()
+    return cota
+
+
+def _cota_log10(e: Any, memo: dict[Any, float]) -> float:
+    """Cota superior de ``log10 max(|e|, 1)`` **sin evaluar** ``e`` (variables: 1).
+
+    Por el camino comprueba cada exponente (``Pow`` y ``exp``) con ``_cota_exponente``.
+    Solo hace aritmética de ``float`` sobre el árbol: nunca pregunta supuestos a SymPy.
+    """
+    if e in memo:
+        return memo[e]
+    cota: float
+    if isinstance(e, sp.Rational):
+        cota = math.log10(max(abs(int(e.p)), int(e.q)))
+    elif isinstance(e, sp.Float):
+        _, mantisa, exponente, bits = e._mpf_
+        cota = abs(exponente + bits) * _LOG10_2 if mantisa else 0.0
+    elif not isinstance(e, sp.Basic) or not e.args:
+        cota = 0.5 if isinstance(e, sp.NumberSymbol) else 0.0  # π, e; variables, ∞, i
+    elif isinstance(e, sp.Pow):
+        base, exp = e.args
+        cota = _cota_log10(base, memo) * 10 ** _cota_exponente(exp, memo)
+    elif isinstance(e, sp.exp):
+        cota = _LOG10_E * 10 ** _cota_exponente(e.args[0], memo)
+    elif isinstance(e, sp.Mul):
+        cota = sum(_cota_log10(a, memo) for a in e.args)
+    elif isinstance(e, (*_COMBINATORIAS_1, sp.binomial, sp.RisingFactorial, sp.FallingFactorial)):
+        n = max(_cota_log10(a, memo) for a in e.args)
+        cota = 10 ** min(n, 300.0) * max(n, 1.0)  # n! ≤ n^n
+    else:
+        cota = max(_cota_log10(a, memo) for a in e.args)
+        if isinstance(e, sp.Add):
+            cota += math.log10(len(e.args))
+    memo[e] = cota
+    return cota
+
+
+def comprobar_exponentes(expr: Any) -> None:
+    """Rechaza ``expr`` si algún exponente puede pasar de ``TOPE_EXPONENTE`` en valor
+    absoluto, sea numérico (``x^{10^{7}}``) o simbólico (``\\pi^{e^{20}}``), también
+    con base simbólica (``\\pi^{10^{9}}``, ``e^{10^{9}}``).
+
+    Raises:
+        ValueError: si hay un exponente demasiado grande.
+    """
+    _cota_log10(expr, {})
+
+
 def _acotar(expr: Any) -> Any:
     """``expr`` reconstruida de abajo arriba **evaluando** lo que ``sympify`` evaluaría
     (potencias enteras, factoriales, binomiales…), rechazando cualquier número de más de
-    ``LIMITE_CIFRAS`` cifras.
+    ``LIMITE_CIFRAS`` cifras y cualquier exponente de más de ``TOPE_EXPONENTE``
+    (``comprobar_exponentes``, antes de reconstruir).
 
     Se ejecuta en el proceso de trabajo, bajo el timeout: si una evaluación se dispara, el
     proceso muere y la comprobación falla (lo seguro). Las constantes simbólicas
-    (``e^{10^{7}}``, ``\\pi``) se quedan como están.
+    (``e^{1000}``, ``\\pi``) se quedan como están.
 
     Raises:
-        ValueError: si hay un número demasiado grande.
+        ValueError: si hay un número o un exponente demasiado grande.
     """
+    comprobar_exponentes(expr)
     hechos: dict[Any, Any] = {}
 
     def visitar(e: Any) -> Any:
@@ -191,6 +272,236 @@ def _variable(expr: SymPyExpr, nombre: str) -> SymPyExpr:
         if s.name == nombre:
             return s
     return sp.Symbol(nombre)
+
+
+# ── Expresiones del LLM descritas para el proceso principal (R12) ─────
+#
+# El proceso principal no hace ninguna consulta de supuestos, signo, comparación ni
+# evaluación sobre expresiones que vienen del LLM: no tiene objetos SymPy, solo el
+# ``srepr`` (que reenvía aquí) y esta descripción en datos planos, calculada aquí bajo
+# el timeout. Toda transformación (raíces impares reales, sustituir, Barrow…) también se
+# hace aquí y vuelve como otra descripción.
+
+#: Operaciones que se quedan sin evaluar (``\\lim``, ``\\int``, ``d/dx``).
+SIN_EVALUAR = (sp.Limit, sp.Integral, sp.Derivative)
+
+#: Expresiones que solo son iguales "a trozos": se comparan en ``x > 0`` y en ``x < 0``.
+_A_TROZOS = (sp.Abs, sp.sign, sp.Piecewise)
+
+#: Nombres que ``latex2sympy2`` usa como dirección de ``Limit`` (no son variables).
+_DIRECCIONES = frozenset({"+", "-", "+-"})
+
+
+@dataclass(frozen=True)
+class Expresion:
+    """Una expresión del LLM tal como la ve el proceso principal: datos planos.
+
+    ``srepr`` solo sirve para devolverla a este proceso; el resto son respuestas ya
+    calculadas aquí. ``cuerpo`` y ``cola`` (``srepr`` de ``args[1:]``) describen un
+    ``Limit``, ``Integral`` o ``Derivative``; ``variable``, ``punto`` y ``direccion``, un
+    ``Limit``; ``variable``, ``limites`` (extremos del primer límite) y ``forma_limites``
+    (longitud de cada límite: 1 indefinida, 3 definida), una ``Integral``.
+    """
+
+    srepr: str
+    texto: str
+    libres: frozenset[str]
+    clase: str
+    sin_evaluar: frozenset[str]
+    funciones: frozenset[str]
+    indefinidas: bool
+    numero_finito: bool
+    infinito: int
+    raro: bool
+    invalido: bool
+    a_trozos: bool
+    cuerpo: Expresion | None = None
+    cola: str = ""
+    variable: str = ""
+    punto: Expresion | None = None
+    direccion: str = ""
+    limites: tuple[Expresion, ...] = ()
+    forma_limites: tuple[int, ...] = ()
+
+
+def es_numero_finito(expr: SymPyExpr) -> bool:
+    """Número real finito (sin variables, infinitos ni operaciones pendientes)."""
+    return bool(
+        isinstance(expr, sp.Expr)
+        and not expr.free_symbols
+        and not expr.has(sp.nan, sp.zoo, sp.oo, -sp.oo, sp.AccumBounds, *SIN_EVALUAR)
+        and expr.is_finite is True
+        and expr.is_real is True
+    )
+
+
+def _describir(expr: SymPyExpr) -> Expresion:
+    """Descripción de ``expr`` acotada (``_acotar``: números y exponentes).
+
+    Raises:
+        ValueError: si hay un número o un exponente demasiado grande.
+    """
+    e = _acotar(expr)
+    funciones = {type(f).__name__ for f in e.atoms(sp.Function)}
+    if e.has(sp.Piecewise):
+        funciones.add("Piecewise")
+    extra: dict[str, Any] = {}
+    if isinstance(e, SIN_EVALUAR):
+        extra["cuerpo"] = _describir(e.args[0])
+        extra["cola"] = str(sp.srepr(e.args[1:]))
+    if isinstance(e, sp.Limit):
+        extra["variable"] = e.args[1].name
+        extra["punto"] = _describir(e.args[2])
+        extra["direccion"] = str(e.args[3])
+    elif isinstance(e, sp.Integral):
+        extra["variable"] = e.limits[0][0].name
+        extra["limites"] = tuple(_describir(x) for x in e.limits[0][1:])
+        extra["forma_limites"] = tuple(len(lim) for lim in e.limits)
+    return Expresion(
+        srepr=str(sp.srepr(e)),
+        texto=sp.sstr(e),
+        libres=frozenset(s.name for s in e.free_symbols),
+        clase=type(e).__name__,
+        sin_evaluar=frozenset(t.__name__ for t in SIN_EVALUAR if e.has(t)),
+        funciones=frozenset(funciones),
+        indefinidas=bool(e.atoms(sp.core.function.AppliedUndef)),
+        numero_finito=es_numero_finito(e),
+        infinito=1 if e == sp.oo else -1 if e == -sp.oo else 0,
+        raro=bool(e.has(sp.oo, -sp.oo, sp.zoo, sp.nan, sp.AccumBounds)),
+        invalido=bool(e.has(sp.nan, sp.zoo, sp.AccumBounds)),
+        a_trozos=bool(e.has(*_A_TROZOS)),
+        **extra,
+    )
+
+
+def _realizar(expr: SymPyExpr) -> SymPyExpr:
+    """Todas las variables pasan a ser reales (también las ligadas de ``\\int``/``\\lim``)."""
+    reales = {
+        s: sp.Symbol(s.name, real=True) for s in expr.atoms(sp.Symbol) if s.name not in _DIRECCIONES
+    }
+    return expr.xreplace(reales)
+
+
+def _es_raiz_impar(e: SymPyExpr) -> bool:
+    return bool(
+        e.is_Pow
+        and e.exp.is_Rational
+        and e.exp.q > 1
+        and e.exp.q % 2 == 1
+        and e.base.is_nonnegative is not True
+    )
+
+
+def raices_impares_reales(expr: SymPyExpr) -> SymPyExpr:
+    """``x^{p/q}`` con ``q`` impar → raíz real (SymPy usa la raíz compleja principal)."""
+    return expr.replace(_es_raiz_impar, lambda e: sp.real_root(e.base, e.exp.q) ** e.exp.p)
+
+
+def _direccion(signo: str | None, punto: SymPyExpr) -> str:
+    if punto == sp.oo:
+        return "-"
+    if punto == -sp.oo:
+        return "+"
+    if signo in ("+", "-"):
+        return signo
+    return "+-"
+
+
+def preparar(srepr: str, signo: str | None, raices_reales: bool) -> Expresion | str:
+    """Lo que ``Oraculo.parse`` hace tras ``parse_latex``: variables reales, lateralidad
+    ``signo`` (``None`` = bilateral) en los ``\\lim`` y, si ``raices_reales``, raíces de
+    índice impar reales.
+
+    Returns:
+        La descripción, ``"corrupto"`` si ``srepr`` no se puede leer o ``"no_expr"`` si
+        no es una expresión (una igualdad, un conjunto…).
+    """
+    try:
+        expr = sp.sympify(srepr)
+    except Exception:  # respuesta de ``parse_latex`` ilegible
+        return "corrupto"
+    if not isinstance(expr, sp.Expr):
+        return "no_expr"
+    expr = _realizar(expr)
+    if expr.has(sp.Limit):
+        expr = expr.replace(
+            lambda e: isinstance(e, sp.Limit),
+            lambda e: sp.Limit(e.args[0], e.args[1], e.args[2], dir=_direccion(signo, e.args[2])),
+        )
+    if raices_reales:
+        expr = raices_impares_reales(expr)
+    return _describir(expr)
+
+
+def describir(srepr: str) -> Expresion:
+    """Descripción de una expresión ya serializada (resultado de otra operación)."""
+    return _describir(sp.sympify(srepr))
+
+
+def raices_reales(srepr: str) -> Expresion:
+    """La expresión con las raíces de índice impar reales."""
+    return _describir(raices_impares_reales(sp.sympify(srepr)))
+
+
+def sustituir(srepr: str, variable: str, valor_srepr: str) -> Expresion:
+    """``expr`` con ``variable`` sustituida por ``valor`` (``xreplace``)."""
+    expr = sp.sympify(srepr)
+    return _describir(expr.xreplace({_variable(expr, variable): sp.sympify(valor_srepr)}))
+
+
+def barrow(primitiva_srepr: str, variable: str, a_srepr: str, b_srepr: str) -> Expresion:
+    """``F(b) - F(a)``."""
+    F = sp.sympify(primitiva_srepr)
+    var = _variable(F, variable)
+    a, b = sp.sympify(a_srepr), sp.sympify(b_srepr)
+    return _describir(F.xreplace({var: b}) - F.xreplace({var: a}))
+
+
+def cociente(srepr: str, variable: str) -> Expresion:
+    """``f / x``."""
+    expr = sp.sympify(srepr)
+    return _describir(expr / _variable(expr, variable))
+
+
+def _sin_abs(expr: SymPyExpr) -> SymPyExpr:
+    return expr.replace(sp.Abs, lambda v: v)
+
+
+def _log_abs_a_log(expr: SymPyExpr) -> SymPyExpr:
+    """``\\ln|u|`` → ``\\ln u`` para derivar: ``(\\ln|u|)' = u'/u`` donde ``u ≠ 0``.
+
+    Solo si el argumento es ``|u|`` entero (``|a|/|b|`` cuenta como ``|a/b|``); en
+    ``\\ln(1 + |x|)`` el valor absoluto no se toca. Los saltos los vigila la continuidad.
+    """
+
+    def es_log_de_abs(t: SymPyExpr) -> bool:
+        if not isinstance(t, sp.log):
+            return False
+        arg = t.args[0]
+        return bool(arg.has(sp.Abs) and sp.Abs(_sin_abs(arg)) == arg)
+
+    return expr.replace(es_log_de_abs, lambda t: sp.log(_sin_abs(t.args[0])))
+
+
+def para_derivar(srepr: str) -> Expresion:
+    """Candidata a primitiva lista para derivar: raíces impares reales y ``\\ln|u|`` →
+    ``\\ln u``."""
+    return _describir(_log_abs_a_log(raices_impares_reales(sp.sympify(srepr))))
+
+
+def por_signo(a_srepr: str, b_srepr: str) -> list[tuple[str, str]]:
+    """``(a, b)`` con su única variable ``v`` sustituida por ``t`` y por ``-t`` (``t > 0``).
+
+    Raises:
+        ValueError: si no hay exactamente una variable.
+    """
+    a, b = sp.sympify(a_srepr), sp.sympify(b_srepr)
+    variables = a.free_symbols | b.free_symbols
+    if len(variables) != 1:
+        raise ValueError("se esperaba una sola variable")
+    (v,) = variables
+    t = sp.Symbol(f"{v.name}_t", positive=True)
+    return [(_serializar(a.xreplace({v: s})), _serializar(b.xreplace({v: s}))) for s in (t, -t)]
 
 
 def parse_latex(req: ParseLatexRequest) -> ParseLatexResponse:
@@ -578,7 +889,7 @@ def _es_finito(v: SymPyExpr) -> bool:
 
 def extremo_absoluto(
     f_serialized: str, variable: str, dominio_desc: tuple[Any, ...], buscar: str
-) -> tuple[str, str, list[str], list[str]]:
+) -> tuple[Expresion, Expresion, list[Expresion], list[str]]:
     """Extremo absoluto (``buscar`` = ``"max"`` o ``"min"``) de ``f`` en un intervalo.
 
     Puntos críticos con ``solve(f' = 0)`` en el interior; el extremo se decide comparando
@@ -586,7 +897,8 @@ def extremo_absoluto(
     extremos abiertos o infinitos (criterio de los extremos).
 
     Returns:
-        ``(x*, f(x*), [f, f', f''], números notables)`` serializados. Los números
+        ``(x*, f(x*), [f, f', f''], números notables)``: descritos los tres primeros,
+        en ``srepr`` los números. Los números
         notables son los que un paso puede citar: puntos críticos, ``f`` en cada
         candidato, ``f''`` en los críticos y los límites finitos en los extremos.
 
@@ -645,14 +957,16 @@ def extremo_absoluto(
         + [lim for lim in limites if _es_finito(lim)]
     )
     return (
-        _serializar(x_opt),
-        _serializar(v_opt),
-        [_serializar(f), _serializar(f1), _serializar(f2)],
+        _describir(x_opt),
+        _describir(v_opt),
+        [_describir(f), _describir(f1), _describir(f2)],
         [_serializar(n) for n in numeros],
     )
 
 
-def analizar_funcion(f_serialized: str, variable: str) -> dict[str, str]:
+def analizar_funcion(
+    f_serialized: str, variable: str
+) -> tuple[dict[str, str], list[Expresion], list[str]]:
     """Estudio completo de ``f`` (dominio, cortes, asíntotas, monotonía, curvatura).
 
     Exige que ``f``, ``f'`` y ``f''`` sean continuas en todo el dominio, que el dominio
@@ -664,8 +978,9 @@ def analizar_funcion(f_serialized: str, variable: str) -> dict[str, str]:
         Diccionario de ``srepr``: ``dominio``, ``f``, ``f1``, ``f2``, ``cortes_x`` (ceros
         de ``f``), ``corte_y``, ``f1_pos``, ``f1_neg``, ``f1_ceros``, ``f2_pos``,
         ``f2_neg``, ``f2_ceros``, ``maximos``, ``minimos``, ``inflexiones``,
-        ``asintotas_v``, ``asintotas_h``, ``asintotas_o`` (pares ``(m, n)``) y
-        ``numeros`` (los que un paso puede citar).
+        ``asintotas_v``, ``asintotas_h`` y ``asintotas_o`` (pares ``(m, n)``); ``f``,
+        ``f'`` y ``f''`` descritas; y los ``srepr`` de los números que un paso puede
+        citar.
 
     Raises:
         ValueError: si algo de lo anterior no se puede calcular.
@@ -740,7 +1055,7 @@ def analizar_funcion(f_serialized: str, variable: str) -> dict[str, str]:
     def numeros_srepr(ns: list[SymPyExpr]) -> str:
         return _serializar(sp.Tuple(*ns))
 
-    return {
+    analisis = {
         "dominio": _serializar(dominio),
         "f": _serializar(f),
         "f1": _serializar(f1),
@@ -759,8 +1074,12 @@ def analizar_funcion(f_serialized: str, variable: str) -> dict[str, str]:
         "asintotas_v": numeros_srepr(verticales),
         "asintotas_h": numeros_srepr(horizontales),
         "asintotas_o": puntos(oblicuas),
-        "numeros": numeros_srepr(numeros),
     }
+    return (
+        analisis,
+        [_describir(f), _describir(f1), _describir(f2)],
+        [_serializar(n) for n in numeros],
+    )
 
 
 def _mismos_puntos(afirmados: Any, reales: Any) -> bool:
@@ -816,7 +1135,7 @@ _PUNTOS = {
 }
 
 
-def comprobar_afirmacion(analisis: dict[str, str], tipo: str, afirmado: Any) -> bool:
+def comprobar_afirmacion(analisis: dict[str, str], tipo: str, afirmado: tuple[Any, ...]) -> bool:
     """¿Es ``afirmado`` la respuesta completa y correcta para ``tipo``?
 
     * ``dominio``: el mismo conjunto.
@@ -824,13 +1143,17 @@ def comprobar_afirmacion(analisis: dict[str, str], tipo: str, afirmado: Any) -> 
       tiene el signo estricto y ``Z`` sus ceros: se admiten extremos cerrados.
     * Puntos y asíntotas: el mismo conjunto, coordenada a coordenada.
 
+    ``afirmado`` es un ``Conjunto`` (``construir_conjunto``) en los tipos de conjunto y,
+    en los de puntos y asíntotas, una tupla de puntos, cada uno una tupla de ``srepr``
+    (``(a, b)``, ``(a,)`` o ``(m, n)``).
+
     Raises:
         ValueError: si el tipo no existe o SymPy no puede decidir.
     """
-    if isinstance(afirmado, tuple):
-        afirmado = construir_conjunto(afirmado)
-    else:
-        afirmado = sp.sympify(afirmado)
+    if tipo in _PUNTOS:
+        puntos = [sp.Tuple(*(sp.sympify(s) for s in p)) for p in afirmado]
+        return _mismos_puntos(puntos, sp.sympify(analisis[_PUNTOS[tipo]]))
+    afirmado = construir_conjunto(afirmado)
     if tipo == "dominio":
         dominio = sp.sympify(analisis["dominio"])
         return _subconjunto(afirmado, dominio) and _subconjunto(dominio, afirmado)
@@ -839,8 +1162,6 @@ def comprobar_afirmacion(analisis: dict[str, str], tipo: str, afirmado: Any) -> 
         return _subconjunto(estricto, afirmado) and _subconjunto(
             afirmado, sp.Union(estricto, ceros)
         )
-    if tipo in _PUNTOS:
-        return _mismos_puntos(afirmado, sp.sympify(analisis[_PUNTOS[tipo]]))
     raise ValueError(f"tipo de afirmación desconocido: {tipo}")
 
 

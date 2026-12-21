@@ -6,8 +6,10 @@ en el docstring de ``mathtutor.documents.verification``.
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import time
+from pathlib import Path
 
 import pytest
 
@@ -345,6 +347,18 @@ async def test_error_tipico_mal_planteado_falla(error: str, correccion: str, mot
         ("crecimiento", r"(0, 2^{500!})"),
         ("crecimiento", r"(0, (500!)^{10^{7}})"),
         ("asintota_vertical", "x = " + "7" * 5000),  # srepr no escribe >4300 cifras
+        # Constantes simbólicas con exponente enorme: una consulta de signo (``is_*``,
+        # ``Abs``, ``Interval``) evaluaría con miles de millones de bits (R12).
+        ("asintota_vertical", r"x = \sqrt[3]{\sin(\pi^{10^{9}})}"),
+        ("maximo", r"(\sqrt[3]{\sin(\pi^{10^{9}})}, 1)"),
+        ("crecimiento", r"(\sqrt[3]{\sin(\pi^{10^{9}})}, 1)"),
+        ("asintota_vertical", r"x = \sqrt[3]{\cos(e^{10^{9}})}"),
+        ("maximo", r"(\sqrt[3]{\cos(e^{10^{9}})}, 1)"),
+        ("crecimiento", r"(\sqrt[3]{\cos(e^{10^{9}})}, 1)"),
+        # Por debajo del tope de exponentes: lo para el timeout del proceso de trabajo,
+        # nunca una consulta en el proceso principal.
+        ("asintota_vertical", r"x = \sqrt[3]{\sin(\pi^{10^{6}})}"),
+        ("crecimiento", r"(\sqrt[3]{\cos(e^{10^{6}})}, 1)"),
     ],
 )
 async def test_afirmacion_adversaria_no_bloquea_el_bucle(tipo: str, latex: str) -> None:
@@ -373,3 +387,22 @@ async def test_afirmacion_adversaria_no_bloquea_el_bucle(tipo: str, latex: str) 
     assert not any("error interno" in c.detalle for c in v.checks), v.checks
     assert transcurrido < 12, transcurrido
     assert hueco_max < 1.0, hueco_max  # el bucle nunca se bloqueó
+
+
+@pytest.mark.parametrize("modulo", ["oracle", "notation", "verification", "anticopy"])
+async def test_proceso_principal_sin_sympy(modulo: str) -> None:
+    # R12: estos módulos corren en el bucle de eventos y no tocan SymPy; todo lo que
+    # pregunta algo a una expresión del LLM va al proceso de trabajo (``sympy_ops``).
+    ruta = Path(__file__).parents[3] / "src" / "mathtutor" / "documents" / f"{modulo}.py"
+    arbol = ast.parse(ruta.read_text(encoding="utf-8"))
+    importados = {
+        n.name.split(".")[0]
+        for nodo in ast.walk(arbol)
+        if isinstance(nodo, ast.Import)
+        for n in nodo.names
+    } | {
+        (nodo.module or "").split(".")[0]
+        for nodo in ast.walk(arbol)
+        if isinstance(nodo, ast.ImportFrom)
+    }
+    assert "sympy" not in importados

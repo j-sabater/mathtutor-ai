@@ -75,7 +75,8 @@ async def test_parse_normalizes_handwriting_ocr_variants(latex: str, equivalent:
         (r"5!", sp.Integer(120)),
         (r"\binom{100}{50}", sp.binomial(100, 50)),
         (r"(1+\sqrt{2})^{40}", (1 + sp.sqrt(2)) ** 40),
-        (r"e^{10^{7}}", sp.exp(10**7)),  # constante simbólica: se queda simbólica
+        (r"e^{10^{6}}", sp.exp(10**6)),  # constante simbólica: se queda simbólica
+        (r"x^{10^{6}}", sp.Symbol("x") ** 10**6),  # exponente justo en el tope (R12)
     ],
 )
 async def test_numeros_legitimos_pasan(latex: str, esperado: sp.Expr) -> None:
@@ -98,6 +99,15 @@ async def test_numeros_legitimos_pasan(latex: str, esperado: sp.Expr) -> None:
         r"\frac{10^{40}}{3}",
         r"1.5^{10^{7}}",
         "0." + "1" * 5000,
+        # Exponentes de más de 10^6 (R12), aunque la base sea simbólica.
+        r"e^{10^{7}}",
+        r"x^{10^{7}}",
+        r"\pi^{10^{9}}",
+        r"\sin(\pi^{10^{9}})",
+        r"\sqrt[3]{\cos(e^{10^{9}})}",
+        r"2^{-10^{7}}",
+        r"\pi^{e^{20}}",
+        r"x^{10^{7} x}",
     ],
 )
 async def test_numeros_enormes_se_rechazan(latex: str) -> None:
