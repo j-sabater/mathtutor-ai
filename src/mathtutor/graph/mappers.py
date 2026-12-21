@@ -275,6 +275,11 @@ def map_record_to_documento_listado(row: dict[str, Any]) -> DocumentoListado:
             for a in json.loads(row["archivos_json"])
         ],
         valoraciones=list(row.get("valoraciones") or []),
+        verificacion=(
+            VerificacionDocumento.model_validate(json.loads(row["verificacion_json"]))
+            if row.get("verificacion_json")
+            else None
+        ),
     )
 
 

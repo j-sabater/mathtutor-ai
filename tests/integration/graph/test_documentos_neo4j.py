@@ -223,6 +223,28 @@ async def test_list_by_type_and_text_most_recent_first(migrated_driver: AsyncDri
 
 
 @pytest.mark.asyncio
+async def test_list_by_source_conversation(migrated_driver: AsyncDriver) -> None:
+    """R27 / spec 05 §8.2: solo los documentos que generó la conversación (``:GENERO``)."""
+    repo = await _setup(migrated_driver)
+    otra = Conversacion(id="c2", titulo="T", estado="activa", created_at=AHORA, updated_at=AHORA)
+    assert isinstance(await repo.create_conversacion(otra), Success)
+    await repo.create_documento(_doc("d1", "Serie A"), "c1", ["DER-03"], [], None)
+    await asyncio.sleep(0.01)
+    await repo.create_documento(_doc("d2", "Serie B"), "c2", ["DER-03"], [], None)
+    await asyncio.sleep(0.01)
+    await repo.create_documento(_doc("d3", "Serie C", "apuntes"), "c1", ["DER-03"], [], None)
+
+    c1 = (await repo.list_documentos(None, None, 10, "c1")).unwrap()
+    assert [d.id for d in c1] == ["d3", "d1"]
+    assert c1[0].verificacion == _doc().verificacion
+    assert [d.id for d in (await repo.list_documentos(None, None, 10, "c2")).unwrap()] == ["d2"]
+    assert (await repo.list_documentos(None, None, 10, "nope")).unwrap() == []
+    solo = (await repo.list_documentos("serie_ejercicios", "serie", 10, "c1")).unwrap()
+    assert [d.id for d in solo] == ["d1"]
+    assert len((await repo.list_documentos(None, None, 10)).unwrap()) == 3
+
+
+@pytest.mark.asyncio
 async def test_list_searches_concepts_and_returns_concepts_and_files(
     migrated_driver: AsyncDriver,
 ) -> None:

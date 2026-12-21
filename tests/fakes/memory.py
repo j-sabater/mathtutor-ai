@@ -511,7 +511,11 @@ class InMemoryMemoryRepository:
         return Success(detalle)
 
     async def list_documentos(
-        self, tipo: str | None, texto: str | None, limite: int
+        self,
+        tipo: str | None,
+        texto: str | None,
+        limite: int,
+        conversacion_id: str | None = None,
     ) -> Result[list[DocumentoListado], GraphError]:
         aguja = texto.strip().lower() if texto else ""
 
@@ -524,6 +528,8 @@ class InMemoryMemoryRepository:
 
         encontrados = [d for d in self.detalles.values() if (tipo is None or d.tipo == tipo)]
         encontrados = [d for d in encontrados if coincide(d)]
+        if conversacion_id is not None:
+            encontrados = [d for d in encontrados if d.conversacion_id == conversacion_id]
         encontrados.sort(key=lambda d: (d.created_at, d.id), reverse=True)
         return Success(
             [
@@ -543,6 +549,7 @@ class InMemoryMemoryRepository:
                     valoraciones=[
                         {"positiva": v.positiva, "motivo": v.motivo} for v in d.valoraciones
                     ],
+                    verificacion=d.verificacion,
                 )
                 for d in encontrados[: max(1, min(limite, 200))]
             ]

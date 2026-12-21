@@ -271,6 +271,8 @@ class DocumentoListado(_Frozen):
     conceptos: list[ConceptoDocumento] = Field(default_factory=list)
     archivos: list[ArchivoResumen] = Field(default_factory=list)
     valoraciones: list[dict[str, Any]] = Field(default_factory=list)
+    #: Resumen de verificación (tarjeta restaurada al reabrir la conversación, spec 05 §8.2).
+    verificacion: VerificacionDocumento | None = None
 
 
 class DocumentoEnRaiz(_Frozen):

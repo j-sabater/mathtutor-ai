@@ -136,9 +136,11 @@ async def listar_documentos(
     tipo: TipoDocumentoGrafo | None = None,
     q: Annotated[str | None, Query(max_length=200)] = None,
     limite: Annotated[int, Query(ge=1, le=200)] = LIMITE_POR_DEFECTO,
+    conversation_id: Annotated[str | None, Query(max_length=200)] = None,
 ) -> list[DocumentoListaOut]:
-    """Documentos más recientes primero, filtrados por tipo y por texto del título."""
-    res = await repo.list_documentos(tipo, q, limite)
+    """Documentos más recientes primero, filtrados por tipo, por texto del título o de un
+    concepto, y por conversación de origen (para restaurar sus tarjetas, spec 05 §8.2)."""
+    res = await repo.list_documentos(tipo, q, limite, conversation_id)
     if isinstance(res, Failure):
         raise _graph_to_api(res.failure())
     return [
@@ -151,6 +153,7 @@ async def listar_documentos(
             conceptos=d.conceptos,
             archivos=d.archivos,
             valoraciones=[_valoracion_resumen(v) for v in d.valoraciones],
+            verificacion=d.verificacion,
         )
         for d in res.unwrap()
     ]

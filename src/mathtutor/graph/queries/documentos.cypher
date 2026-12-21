@@ -39,6 +39,8 @@ RETURN d.id AS id, d.tipo AS tipo, d.titulo AS titulo, d.version AS version,
        conv.id AS conversacion_id, prev.id AS version_de,
        conceptos, patrones, ejercicios_ids, valoraciones
 
+// $tipo, $texto y $conversacion_id pueden ser null (sin filtro). $conversacion_id deja solo los
+// documentos que generó esa conversación (:GENERO), para restaurar sus tarjetas (spec 05 §8.2).
 // $tipo y $texto pueden ser null (sin filtro). $texto se busca con CONTAINS, en minúsculas, sobre
 // el título y sobre el código y el nombre de los conceptos (:TRABAJA): nunca como regex ni como
 // consulta de texto completo. Columnas: id, titulo, tipo, version, fecha, archivos_json,
@@ -47,6 +49,8 @@ RETURN d.id AS id, d.tipo AS tipo, d.titulo AS titulo, d.version AS version,
 -- name: list_documentos
 MATCH (d:Documento)
 WHERE ($tipo IS NULL OR d.tipo = $tipo)
+  AND ($conversacion_id IS NULL
+       OR EXISTS { MATCH (:Conversacion {id: $conversacion_id})-[:GENERO]->(d) })
   AND ($texto IS NULL
        OR toLower(d.titulo) CONTAINS toLower($texto)
        OR EXISTS {
@@ -68,7 +72,8 @@ CALL (d) {
                         ELSE {positiva: v.positiva, motivo: v.motivo} END) AS valoraciones
 }
 RETURN d.id AS id, d.titulo AS titulo, d.tipo AS tipo, d.version AS version,
-       d.created_at AS fecha, d.archivos_json AS archivos_json, conceptos, valoraciones
+       d.created_at AS fecha, d.archivos_json AS archivos_json,
+       d.verificacion_json AS verificacion_json, conceptos, valoraciones
 ORDER BY fecha DESC, id DESC
 
 // Documentos de la app cuya raíz es $raiz, con sus archivos (mover la carpeta, R26). Columnas:

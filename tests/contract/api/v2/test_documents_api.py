@@ -132,10 +132,38 @@ def test_lista_y_filtra(tmp_path: Path) -> None:
         "conceptos",
         "archivos",
         "valoraciones",
+        "verificacion",
     }
     assert [d["id"] for d in apuntes.json()] == ["doc-apuntes"]
     assert [d["id"] for d in cadena.json()] == ["doc-serie"]
     assert malo.status_code == 422
+
+
+def test_lista_por_conversacion_de_origen_con_verificacion(tmp_path: Path) -> None:
+    """R27 / spec 05 §8.2: al reabrir una conversación la UI redibuja sus tarjetas."""
+    env, raiz = _env(tmp_path)
+    env.repo.conversaciones["conv-2"] = Conversacion(
+        id="conv-2", titulo="Otro", estado="activa", created_at=AHORA, updated_at=AHORA
+    )
+    otro = env.repo.detalles["doc-apuntes"].model_copy(
+        update={"id": "doc-otro", "conversacion_id": "conv-2"}
+    )
+    env.repo.detalles["doc-otro"] = otro
+    with TestClient(env.app) as client:
+        conv1 = client.get("/api/v2/documents", params={"conversation_id": "conv-1"})
+        conv2 = client.get("/api/v2/documents", params={"conversation_id": "conv-2"})
+        ninguna = client.get("/api/v2/documents", params={"conversation_id": "no-existe"})
+        con_tipo = client.get(
+            "/api/v2/documents", params={"conversation_id": "conv-1", "tipo": "apuntes"}
+        )
+    assert conv1.status_code == 200, conv1.text
+    assert [d["id"] for d in conv1.json()] == ["doc-apuntes", "doc-serie"]
+    assert [d["id"] for d in conv2.json()] == ["doc-otro"]
+    assert ninguna.json() == []
+    assert [d["id"] for d in con_tipo.json()] == ["doc-apuntes"]
+    serie = conv1.json()[1]
+    assert serie["verificacion"] == {"total": 6, "verificados": 5, "descartados": []}
+    assert str(raiz) not in conv1.text
 
 
 def test_lista_lleva_conceptos_y_archivos_y_busca_por_concepto(tmp_path: Path) -> None:

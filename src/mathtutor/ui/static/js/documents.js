@@ -24,6 +24,12 @@
     ["poco_estilo_evau", "poco estilo EvAU"],
     ["otro", "otro…"],
   ];
+  /** Texto para el tutor en la tarjeta de error: el ``mensaje`` del evento es el que ve el
+   *  modelo (p. ej. "Dile al tutor que…"), así que estos códigos llevan su propia redacción. */
+  const TEXTO_ERROR = {
+    NO_FOLDER: "No hay carpeta de documentos: elígela en Ajustes y vuelve a pedir el documento.",
+    LLM: "El modelo no pudo producir el documento. Puedes volver a pedirlo.",
+  };
   const OCULTOS_KEY = "mathtutor.archivoOcultos";
   const VIEWER_W_KEY = "mathtutor.viewerW";
   const MIN_SCALE = 0.25;
@@ -135,13 +141,16 @@
     const el = h("div", { class: "card doc-card", dataset: { documentoId: d.documento_id } });
 
     const titulo = mathText(h("span", { class: "card-title" }), d.titulo || "Documento");
-    const sub = d.tipo === "serie_ejercicios"
+    const conCuenta = typeof d.verificados === "number" && typeof d.total === "number";
+    const sub = d.tipo === "serie_ejercicios" && conCuenta
       ? d.verificados + (d.verificados === 1 ? " ejercicio" : " ejercicios")
       : etiquetaTipo(d.tipo);
     el.appendChild(h("div", { class: "card-head" },
       h("span", { class: "doc-head" }, h("span", { "aria-hidden": "true" }, "📄"), titulo, h("span", { class: "muted" }, "· " + sub)),
-      h("span", { class: "badge verified", title: "Cada resultado matemático está comprobado con SymPy" },
-        "✓ " + d.verificados + "/" + d.total + " verificados")));
+      conCuenta
+        ? h("span", { class: "badge verified", title: "Cada resultado matemático está comprobado con SymPy" },
+          "✓ " + d.verificados + "/" + d.total + " verificados")
+        : null));
 
     el.appendChild(h("div", { class: "doc-files muted" }, archivos.map(nombreArchivo).join(" · ")));
     if (d.por_que) el.appendChild(mathText(h("div", { class: "doc-why" }), d.por_que));
@@ -165,6 +174,22 @@
     return el;
   }
 
+  /** Tarjeta restaurada desde ``GET /api/v2/documents?conversation_id=`` (spec 05 §8.2).
+   *  El "por qué" no se guarda en el grafo: la tarjeta restaurada no lo lleva. */
+  function cardFromListado(d) {
+    const v = d.verificacion;
+    return card({
+      documento_id: d.id,
+      titulo: d.titulo,
+      tipo: d.tipo,
+      archivos: d.archivos || [],
+      verificados: v ? v.verificados : undefined,
+      total: v ? v.total : undefined,
+      descartados: v ? (v.descartados || []).map(function (x) { return x.motivo; }) : [],
+      por_que: "",
+    });
+  }
+
   /** Error de ``generar_documento`` (spec 05 §13): mensaje, log plegable y ``.tex``. */
   function errorCard(err) {
     err = err || {};
@@ -172,7 +197,7 @@
     el.appendChild(h("div", { class: "card-head" },
       h("span", { class: "card-title" }, h("span", { class: "icon", "aria-hidden": "true" }, "⚠ "), "No se pudo generar el documento"),
       err.codigo ? h("span", { class: "code" }, err.codigo) : null));
-    el.appendChild(h("div", {}, err.mensaje || "La generación ha fallado."));
+    el.appendChild(h("div", {}, TEXTO_ERROR[err.codigo] || err.mensaje || "La generación ha fallado."));
     if (err.codigo === "NO_FOLDER") {
       const b = h("button", { class: "btn btn-small", type: "button" }, "Elegir carpeta en Ajustes");
       b.addEventListener("click", function () { A().openSettings("documentos"); });
@@ -505,11 +530,13 @@
 
     /** Sin PDF.js: el PDF se abre en otra pestaña (y queda un enlace en el panel). */
     fallback: function (doc, variante, url) {
-      const w = window.open(url, "_blank", "noopener");
+      // Con "noopener", window.open devuelve null aunque abra la pestaña: no se puede saber si
+      // el navegador la bloqueó, así que el texto vale para los dos casos.
+      window.open(url, "_blank", "noopener");
       this.doc = doc;
       this.variante = variante;
       this.build();
-      this.mostrarMensaje(w ? "El visor no está disponible: el PDF se ha abierto en otra pestaña." : "El visor no está disponible.", url);
+      this.mostrarMensaje("El visor no está disponible: el PDF se abre en otra pestaña. Si no se ha abierto, usa este enlace.", url);
     },
 
     build: function () {
@@ -871,6 +898,7 @@
   window.Documents = {
     init: function () { Archive.init(); Viewer.init(); },
     card: card,
+    cardFromListado: cardFromListado,
     errorCard: errorCard,
     showArchive: function () { Archive.show(); },
     reloadArchive: function () { if (Archive.loaded) Archive.reload(); },

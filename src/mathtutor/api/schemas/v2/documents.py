@@ -52,6 +52,8 @@ class DocumentoListaOut(_Frozen):
     conceptos: list[ConceptoDocumento] = Field(default_factory=list)
     archivos: list[ArchivoResumen] = Field(default_factory=list)
     valoraciones: list[ValoracionResumenOut] = Field(default_factory=list)
+    #: ``✓ verificados/total`` y descartados, para redibujar la tarjeta del chat (spec 05 §8.2).
+    verificacion: VerificacionDocumento | None = None
 
 
 class ArchivoOut(_Frozen):

@@ -94,3 +94,13 @@ def test_documents_js_se_sirve() -> None:
         resp = client.get("/static/js/documents.js")
     assert resp.status_code == 200
     assert "window.Documents" in resp.text
+
+
+def test_app_js_restaura_las_tarjetas_de_documento_al_reabrir() -> None:
+    """Spec 05 §8.2 (R27): el historial pide los documentos de la conversación y los redibuja."""
+    env = build_v2_env()
+    with TestClient(env.app) as client:
+        app_js = client.get("/static/js/app.js").text
+        docs_js = client.get("/static/js/documents.js").text
+    assert "/api/v2/documents?conversation_id=" in app_js
+    assert "cardFromListado" in app_js and "cardFromListado: cardFromListado" in docs_js

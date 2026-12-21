@@ -12,7 +12,7 @@ pytestmark = pytest.mark.contract
 
 EXPECTED_PARAMS: dict[str, set[str]] = {
     "get_documento": {"id"},
-    "list_documentos": {"tipo", "texto", "limite"},
+    "list_documentos": {"tipo", "texto", "limite", "conversacion_id"},
     "documentos_en_raiz": {"raiz"},
     "actualizar_raiz_documentos": {"ids", "nueva"},
     "crear_documento": {
@@ -96,6 +96,14 @@ def test_text_search_also_matches_concept_code_and_name() -> None:
     assert 'toLower(coalesce(c.nombre, "")) CONTAINS toLower($texto)' in code
     assert "d.archivos_json AS archivos_json" in code
     assert "AS conceptos" in code
+
+
+def test_list_filters_by_source_conversation_through_genero() -> None:
+    """Spec 05 §8.2 (R27): las tarjetas de una conversación salen de ``:GENERO``, por parámetro."""
+    code = _code(CYPHER_QUERIES["documentos"]["list_documentos"])
+    assert "$conversacion_id IS NULL" in code
+    assert "(:Conversacion {id: $conversacion_id})-[:GENERO]->(d)" in code
+    assert "d.verificacion_json AS verificacion_json" in code
 
 
 def test_update_root_only_touches_the_given_ids() -> None:

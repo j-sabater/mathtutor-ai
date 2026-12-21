@@ -243,7 +243,7 @@
     try {
       const msgs = await api("GET", "/api/v2/conversations/" + id + "/messages");
       if (S.current !== id) return;
-      await renderHistory(msgs);
+      await renderHistory(msgs, id);
     } catch (err) {
       m.textContent = "";
       m.appendChild(errorBox("No se pudo cargar el historial: " + err.message, null, function () { selectConversation(id); S.ws = S.ws; }));
@@ -251,8 +251,12 @@
     refreshStatus();
   }
 
-  async function renderHistory(msgs) {
+  async function renderHistory(msgs, id) {
     const m = $("#messages");
+    // Documentos de la conversación, en paralelo con el render del historial (spec 05 §8.2).
+    const docsPromise = id
+      ? api("GET", "/api/v2/documents?conversation_id=" + encodeURIComponent(id)).catch(function () { return []; })
+      : Promise.resolve([]);
     m.textContent = "";
     if (!msgs.length) {
       m.appendChild(h("div", { class: "empty-state" },
@@ -264,6 +268,7 @@
     let htmls = [];
     try { htmls = await renderHtml(asist.map(function (x) { return x.texto; })); } catch (_e) { htmls = []; }
     let j = 0;
+    const burbujas = [];  // { fecha, cards } de cada respuesta del tutor IA, en orden
     msgs.forEach(function (x) {
       if (x.rol === "tutor") {
         m.appendChild(tutorBubble(x.texto));
@@ -274,9 +279,25 @@
         else window.MathRender.setMathText(b.body, x.texto);
         (x.propuestas || []).forEach(function (p) { b.cards.appendChild(proposalCard(p)); });
         m.appendChild(b.wrap);
+        burbujas.push({ fecha: x.created_at ? Date.parse(x.created_at) : NaN, cards: b.cards });
       }
     });
+    const docs = await docsPromise;
+    if (S.current === id) restoreDocumentCards(docs, burbujas);
     scrollToBottom(true);
+  }
+
+  /** Tarjetas de documento al reabrir: cada una en la primera respuesta guardada después de
+   *  crearse el documento (el mensaje del turno se guarda al terminarlo); si no hay fechas,
+   *  al final de la conversación. */
+  function restoreDocumentCards(docs, burbujas) {
+    if (!docs || !docs.length || !burbujas.length) return;
+    docs.slice().reverse().forEach(function (d) {  // la API da los más recientes primero
+      const t = Date.parse(d.fecha);
+      const destino = burbujas.find(function (b) { return !isNaN(b.fecha) && !isNaN(t) && b.fecha >= t; })
+        || burbujas[burbujas.length - 1];
+      destino.cards.appendChild(window.Documents.cardFromListado(d));
+    });
   }
 
   // ── Burbujas ──────────────────────────────────────────────────────────

@@ -823,7 +823,11 @@ class Neo4jMemoryRepository:
         return await self._guard("get_documento", _go)
 
     async def list_documentos(
-        self, tipo: str | None, texto: str | None, limite: int
+        self,
+        tipo: str | None,
+        texto: str | None,
+        limite: int,
+        conversacion_id: str | None = None,
     ) -> Result[list[DocumentoListado], GraphError]:
         async def _go() -> Result[list[DocumentoListado], GraphError]:
             rows = await self._read(
@@ -833,6 +837,7 @@ class Neo4jMemoryRepository:
                     "tipo": tipo,
                     "texto": (texto.strip() or None) if texto is not None else None,
                     "limite": max(1, min(limite, MAX_DOCUMENTOS)),
+                    "conversacion_id": conversacion_id,
                 },
             )
             return Success([map_record_to_documento_listado(r) for r in rows])

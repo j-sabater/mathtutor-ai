@@ -124,11 +124,17 @@ class MemoryRepository(Protocol):
 
     async def get_documento(self, id: str) -> Result[DocumentoDetalle, GraphError]: ...
     async def list_documentos(
-        self, tipo: str | None, texto: str | None, limite: int
+        self,
+        tipo: str | None,
+        texto: str | None,
+        limite: int,
+        conversacion_id: str | None = None,
     ) -> Result[list[DocumentoListado], GraphError]:
         """Más recientes primero. ``texto`` filtra por título o por código/nombre de un concepto
         trabajado (subcadena literal, sin distinguir mayúsculas); ``limite`` se acota a 1..200.
-        Cada elemento trae sus conceptos y las variantes de sus archivos (sin N+1)."""
+        ``conversacion_id`` deja solo los que generó esa conversación (``:GENERO``, spec 05 §8.2).
+        Cada elemento trae sus conceptos, la verificación y las variantes de sus archivos (sin
+        N+1)."""
 
     async def list_documentos_en_raiz(self, raiz: str) -> Result[list[DocumentoEnRaiz], GraphError]:
         """Documentos cuya ``raiz_documentos`` es ``raiz``, con sus archivos (R26)."""
