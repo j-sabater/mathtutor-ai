@@ -142,8 +142,6 @@ _SIN_EVALUAR = (sp.Limit, sp.Integral, sp.Derivative)
 #: Expresiones que solo son iguales "a trozos": se comparan en ``x > 0`` y en ``x < 0``.
 _A_TROZOS = (sp.Abs, sp.sign, sp.Piecewise)
 
-#: Funciones que pueden dar saltos, invisibles para la derivada (que es 0 a cada lado).
-_SALTOS = (sp.Abs, sp.sign, sp.Piecewise, sp.floor, sp.ceiling, sp.frac, sp.Heaviside)
 
 #: Nombres que ``latex2sympy2`` usa como dirección de ``Limit`` (no son variables).
 _DIRECCIONES = frozenset({"+", "-", "+-"})
@@ -223,6 +221,26 @@ def _es_raiz_impar(e: SymPyExpr) -> bool:
 def _raices_reales(expr: SymPyExpr) -> SymPyExpr:
     """``x^{p/q}`` con ``q`` impar → raíz real (SymPy usa la raíz compleja principal)."""
     return expr.replace(_es_raiz_impar, lambda e: sp.real_root(e.base, e.exp.q) ** e.exp.p)
+
+
+def _log_abs_a_log(expr: SymPyExpr) -> SymPyExpr:
+    """``\\ln|u|`` → ``\\ln u`` para derivar: ``(\\ln|u|)' = u'/u`` donde ``u ≠ 0``.
+
+    Solo si el argumento es ``|u|`` entero (``|a|/|b|`` cuenta como ``|a/b|``); en
+    ``\\ln(1 + |x|)`` el valor absoluto no se toca. Los saltos los vigila la continuidad.
+    """
+
+    def es_log_de_abs(t: SymPyExpr) -> bool:
+        if not isinstance(t, sp.log):
+            return False
+        arg = t.args[0]
+        return bool(arg.has(sp.Abs) and sp.Abs(_sin_abs(arg)) == arg)
+
+    return expr.replace(es_log_de_abs, lambda t: sp.log(_sin_abs(t.args[0])))
+
+
+def _sin_abs(expr: SymPyExpr) -> SymPyExpr:
+    return expr.replace(sp.Abs, lambda v: v)
 
 
 def _direccion(signo: str | None, punto: SymPyExpr) -> Direccion:
@@ -585,30 +603,29 @@ class _Integrando:
 async def _es_primitiva(o: _Oraculo, crudo: SymPyExpr, g: _Integrando) -> Result[None, str]:
     """``d/dx F ≡ integrando`` (salvo constante ``C``) y ``F`` sin saltos.
 
-    ``crudo`` es la candidata sin transformar raíces impares. Si puede tener saltos
-    (``|x|``, ``sign``, trozos…), se exige que sea continua donde lo es el integrando:
-    ``x^2 + |x|/x`` tiene derivada ``2x`` a ambos lados de 0, pero no es primitiva de
-    ``2x``; ``\\ln|x|`` sí lo es de ``1/x``, que tampoco es continua en 0.
+    ``crudo`` es la candidata sin transformar raíces impares. Siempre se exige que sea
+    continua donde lo es el integrando: ``x^2 + |x|/x``, ``-\\arctan(1/x)`` o
+    ``x^2 + \\frac{x^2-1}{x-1} - x`` tienen la derivada correcta fuera de un punto, pero
+    no son primitivas; ``\\ln|x|`` sí lo es de ``1/x``, que tampoco es continua en 0.
     """
     expr = _raices_reales(crudo)
     permitido = _variables_permitidas(expr, {g.var.name, "C"})
     if isinstance(permitido, Failure):
         return permitido
-    if crudo.has(*_SALTOS):
-        limites = (sp.srepr(g.limites[0]), sp.srepr(g.limites[1])) if g.limites else (None, None)
-        cubre = await o.local(
-            "continuous_domain",
-            sympy_ops.continuidad_cubre,
-            sp.srepr(crudo),
-            sp.srepr(g.principal),
-            g.var.name,
-            *limites,
-        )
-        if isinstance(cubre, Failure):
-            return Failure(cubre.failure())
-        if not cubre.unwrap():
-            return Failure("la primitiva tiene saltos donde el integrando es continuo")
-    d = await o.diff(expr, g.var)
+    limites = (sp.srepr(g.limites[0]), sp.srepr(g.limites[1])) if g.limites else (None, None)
+    cubre = await o.local(
+        "continuous_domain",
+        sympy_ops.continuidad_cubre,
+        sp.srepr(crudo),
+        sp.srepr(g.principal),
+        g.var.name,
+        *limites,
+    )
+    if isinstance(cubre, Failure):
+        return Failure(f"no se puede decidir si la primitiva es continua ({cubre.failure()})")
+    if not cubre.unwrap():
+        return Failure("la primitiva tiene saltos o huecos donde el integrando es continuo")
+    d = await o.diff(_log_abs_a_log(expr), g.var)
     if isinstance(d, Failure):
         return Failure(d.failure())
     return await _comparar(o, d.unwrap(), g.real, "su derivada no es el integrando")

@@ -413,3 +413,72 @@ async def test_integral_definida_paso_primitiva_con_salto_falla() -> None:
     assert not v.verificado
     fallidos = [c for c in _checks(v.checks, "paso") if not c.ok]
     assert [c.paso_indice for c in fallidos] == [0]
+
+
+# ── Continuidad de la primitiva siempre, y \ln|u| (fix round 3) ───────
+
+
+@pytest.mark.parametrize(
+    ("objetivo", "solucion"),
+    [
+        (r"\int \frac{1}{1+x^2} dx", r"-\arctan\left(\frac{1}{x}\right) + C"),
+        (r"\int 2x dx", r"x^2 + \frac{x^2-1}{x-1} - x"),
+    ],
+)
+async def test_primitiva_discontinua_sin_valor_absoluto_no_verifica(
+    objetivo: str, solucion: str
+) -> None:
+    v = await verificar_ejercicio(_ej("calcular_integral", objetivo, solucion), _tool(), [])
+
+    assert not v.verificado
+    sol = _checks(v.checks, "solucion")[0]
+    assert not sol.ok
+    assert "saltos o huecos" in sol.detalle
+
+
+async def test_integral_definida_paso_arctan_de_inverso_falla() -> None:
+    ej = _ej(
+        "integral_definida",
+        r"\int_{-1}^{1} \frac{1}{1+x^2} dx",
+        r"\frac{\pi}{2}",
+        [r"-\arctan\left(\frac{1}{x}\right)"],
+    )
+
+    v = await verificar_ejercicio(ej, _tool(), [])
+
+    assert not v.verificado
+    assert _checks(v.checks, "solucion")[0].ok
+    fallidos = [c for c in _checks(v.checks, "paso") if not c.ok]
+    assert [c.paso_indice for c in fallidos] == [0]
+
+
+@pytest.mark.parametrize(
+    ("objetivo", "solucion"),
+    [
+        (r"\int \frac{1}{x-1} dx", r"\ln|x-1| + C"),
+        (r"\int \frac{2x}{x^2-1} dx", r"\ln|x^2-1| + C"),
+        (r"\int \frac{1}{x^2-4} dx", r"\frac{1}{4}\ln\left|\frac{x-2}{x+2}\right| + C"),
+        (r"\int \tan(x) dx", r"-\ln|\cos(x)| + C"),
+    ],
+)
+async def test_primitivas_con_logaritmo_de_valor_absoluto_verifican(
+    objetivo: str, solucion: str
+) -> None:
+    ej = _ej("calcular_integral", objetivo, solucion, [solucion])
+
+    v = await verificar_ejercicio(ej, _tool(), [])
+
+    assert v.verificado, v.checks
+
+
+async def test_integral_definida_tangente_con_paso_logaritmico() -> None:
+    ej = _ej(
+        "integral_definida",
+        r"\int_{0}^{\frac{\pi}{3}} \tan(x) dx",
+        r"\ln(2)",
+        [r"-\ln|\cos(x)|", r"-\ln\left(\frac{1}{2}\right)", r"\ln(2)"],
+    )
+
+    v = await verificar_ejercicio(ej, _tool(), [])
+
+    assert v.verificado, v.checks

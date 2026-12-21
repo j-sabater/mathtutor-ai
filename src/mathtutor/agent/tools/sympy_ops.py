@@ -182,6 +182,34 @@ def continuo_en_intervalo(
     return bool(continuous_domain(expr, _variable(expr, variable), intervalo) == intervalo)
 
 
+#: Si en toda la recta no se puede decidir (singularidades periódicas, como las de
+#: ``\ln|\cos x|``), se comprueba en ``[-VENTANA, VENTANA]``.
+VENTANA_CONTINUIDAD = 10
+
+
+def _sin_log_abs(expr: SymPyExpr) -> SymPyExpr:
+    """``\\ln|u|`` → ``1/u``: ambas son continuas justo donde ``u`` es continua y no nula.
+
+    ``continuous_domain`` no sabe resolver ``|u| > 0`` con ``u`` periódica.
+    """
+    return expr.replace(
+        lambda t: isinstance(t, sp.log) and isinstance(t.args[0], sp.Abs),
+        lambda t: 1 / t.args[0].args[0],
+    )
+
+
+def _cubre(candidata: SymPyExpr, referencia: SymPyExpr, variable: str, intervalo: Any) -> Any:
+    """``True``/``False``, o ``None`` si SymPy no sabe comparar los dominios."""
+    dominio_ref = continuous_domain(referencia, _variable(referencia, variable), intervalo)
+    dominio_cand = continuous_domain(candidata, _variable(candidata, variable), intervalo)
+    if dominio_ref == dominio_cand:
+        return True
+    decision = dominio_ref.is_subset(dominio_cand)
+    if decision is None:  # p. ej. ℝ ⊆ (-∞, 0) ∪ (0, ∞): mejor mirar qué sobra
+        decision = sp.Complement(dominio_ref, dominio_cand).is_empty
+    return decision
+
+
 def continuidad_cubre(
     candidata_serialized: str,
     referencia_serialized: str,
@@ -191,17 +219,28 @@ def continuidad_cubre(
 ) -> bool:
     """¿Es ``candidata`` continua allí donde lo es ``referencia``?
 
-    En el intervalo cerrado entre ``a`` y ``b``, o en toda la recta si no se dan.
-    Sirve para descartar primitivas con saltos (``|x|/x``), cuya derivada coincide con
-    el integrando a ambos lados del salto.
+    En el intervalo cerrado entre ``a`` y ``b``; si no se dan, en toda la recta y, si
+    eso no se puede decidir, en ``[-VENTANA_CONTINUIDAD, VENTANA_CONTINUIDAD]``.
+    Descarta primitivas con saltos (``|x|/x``, ``-\\arctan(1/x)``) o huecos
+    (``\\frac{x^2-1}{x-1}``), cuya derivada coincide con el integrando fuera de ellos.
+
+    Raises:
+        ValueError: si SymPy no puede decidirlo.
     """
-    candidata = sp.sympify(candidata_serialized)
+    candidata = _sin_log_abs(sp.sympify(candidata_serialized).doit())
     referencia = sp.sympify(referencia_serialized)
     if a_serialized is None or b_serialized is None:
-        intervalo = sp.S.Reals
+        try:
+            decision = _cubre(candidata, referencia, variable, sp.S.Reals)
+        except NotImplementedError:
+            decision = None
+        if decision is not None:
+            return bool(decision)
+        intervalo = sp.Interval(-VENTANA_CONTINUIDAD, VENTANA_CONTINUIDAD)
     else:
         a, b = sp.sympify(a_serialized), sp.sympify(b_serialized)
         intervalo = sp.Interval(sp.Min(a, b), sp.Max(a, b))
-    dominio_ref = continuous_domain(referencia, _variable(referencia, variable), intervalo)
-    dominio_cand = continuous_domain(candidata, _variable(candidata, variable), intervalo)
-    return bool(dominio_ref.is_subset(dominio_cand) is True)
+    decision = _cubre(candidata, referencia, variable, intervalo)
+    if decision is None:
+        raise ValueError("SymPy no sabe comparar los dominios de continuidad")
+    return bool(decision)
