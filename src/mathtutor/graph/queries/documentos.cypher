@@ -56,7 +56,7 @@ CALL (d) {
 RETURN d.id AS id, d.titulo AS titulo, d.tipo AS tipo, d.created_at AS fecha, valoraciones
 ORDER BY fecha DESC, id DESC
 
-// Crea el nodo y :GENERO. Sin filas: la conversación no existe.
+// Crea el nodo y :GENERO; devuelve id y created_at (fijado por la BD). Sin filas: la conversación no existe.
 -- name: crear_documento
 MATCH (conv:Conversacion {id: $conversacion_id})
 CREATE (d:Documento {id: $id, tipo: $tipo, titulo: $titulo, version: $version,
@@ -64,7 +64,7 @@ CREATE (d:Documento {id: $id, tipo: $tipo, titulo: $titulo, version: $version,
                      plantilla_version: $plantilla_version, prompt_version: $prompt_version,
                      verificacion_json: $verificacion_json, created_at: datetime()})
 CREATE (conv)-[:GENERO]->(d)
-RETURN d.id AS id
+RETURN d.id AS id, d.created_at AS created_at
 
 // Sin filas: la versión anterior no existe.
 -- name: enlazar_version

@@ -51,6 +51,7 @@ from mathtutor.domain.proposals import (
 from mathtutor.graph.curriculum_repository import CypherExecutor
 from mathtutor.graph.mappers import (
     map_record_to_conversacion,
+    map_record_to_created_at,
     map_record_to_documento_detalle,
     map_record_to_documento_resumen,
     map_record_to_ejercicio,
@@ -713,7 +714,10 @@ class Neo4jMemoryRepository:
             return Failure(_err("INVALID", "Los ejercicios de un documento son generados", op))
         base = {"id": d.id}
 
+        created_at: list[datetime] = []
+
         async def _work(run: CypherExecutor) -> None:
+            created_at.clear()  # la transacción gestionada puede reintentarse
             creado = await self._tx_rows(
                 run,
                 "documentos",
@@ -733,6 +737,7 @@ class Neo4jMemoryRepository:
             )
             if not creado:
                 raise _Abort(_err("NOT_FOUND", f"Conversación {conversacion_id} no existe", op))
+            created_at.append(map_record_to_created_at(creado[0]))
             if version_de is not None and not await self._tx_rows(
                 run, "documentos", "enlazar_version", {**base, "version_de": version_de}
             ):
@@ -760,10 +765,7 @@ class Neo4jMemoryRepository:
             escrito = await self._write(op, _work)
             if isinstance(escrito, Failure):
                 return Failure(escrito.failure())
-            leido = await self.get_documento(d.id)
-            if isinstance(leido, Failure):
-                return Failure(leido.failure())
-            return Success(d.model_copy(update={"created_at": leido.unwrap().created_at}))
+            return Success(d.model_copy(update={"created_at": created_at[0]}))
 
         return await self._guard(op, _go)
 

@@ -273,3 +273,8 @@ def map_record_to_ejercicio(row: dict[str, Any]) -> Ejercicio:
         created_at=_dt(row["created_at"]),
         updated_at=_dt(row["updated_at"]),
     )
+
+
+def map_record_to_created_at(row: dict[str, Any]) -> datetime:
+    """``created_at`` de la fila devuelta por una creación (instante fijado por la BD)."""
+    return _dt(row["created_at"])
