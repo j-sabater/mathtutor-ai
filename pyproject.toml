@@ -133,4 +133,4 @@ where = ["src"]
 include = ["mathtutor*"]
 
 [tool.setuptools.package-data]
-mathtutor = ["py.typed", "graph/queries/*.cypher", "agent/prompts/v2/**/*.j2", "llm/assets/*.png", "ui/templates/*.html", "ui/static/**/*"]
+mathtutor = ["py.typed", "graph/queries/*.cypher", "agent/prompts/v2/**/*.j2", "documents/templates/v1/*.j2", "llm/assets/*.png", "ui/templates/*.html", "ui/static/**/*"]

@@ -1,0 +1,13 @@
+\BLOCK{ extends "_base.tex.j2" }
+\BLOCK{ import "_macros.tex.j2" as m }
+\BLOCK{ block cuerpo }
+\textbf{Soluciones.} Cada resultado matemático ha sido comprobado con SymPy.
+
+\BLOCK{ for ej in ejercicios }
+\VAR{ m.resolucion(ej, true) }
+
+\BLOCK{ endfor }
+\BLOCK{ if por_que }
+\textbf{Por qué esta serie.} \VAR{ m.prosa(por_que) }
+\BLOCK{ endif }
+\BLOCK{ endblock }

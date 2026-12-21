@@ -1,0 +1,32 @@
+\#{ Macros comunes v1. Todo valor que llega aquí ya está escapado o validado por render.py }
+\BLOCK{ macro prosa(texto) }\VAR{ texto } \textit{(texto explicativo no verificado)}\BLOCK{ endmacro }
+\BLOCK{ macro enunciado(ej) }
+\textbf{Ejercicio \VAR{ ej.num }.} \VAR{ ej.enunciado }
+\BLOCK{ if ej.objetivo }
+\[ \VAR{ ej.objetivo } \]
+\BLOCK{ endif }
+\BLOCK{ endmacro }
+\BLOCK{ macro resolucion(ej, con_dificultad) }
+\textbf{Ejercicio \VAR{ ej.num }.}\BLOCK{ if con_dificultad } \textit{(dificultad \VAR{ ej.dificultad }/5)}\BLOCK{ endif } \VAR{ ej.enunciado }
+\BLOCK{ if ej.objetivo }
+\[ \VAR{ ej.objetivo } \]
+\BLOCK{ endif }
+\BLOCK{ for p in ej.planteamiento }
+\[ \VAR{ p } \]
+\BLOCK{ endfor }
+\BLOCK{ for paso in ej.pasos }
+\BLOCK{ if paso.latex }
+\[ \VAR{ paso.latex } \]
+\BLOCK{ endif }
+\BLOCK{ if not paso.verificado }
+\textit{(paso no verificado por SymPy)}
+\BLOCK{ endif }
+\BLOCK{ if paso.explicacion }
+
+\VAR{ prosa(paso.explicacion) }
+\BLOCK{ endif }
+\BLOCK{ endfor }
+\BLOCK{ if ej.solucion }
+\textbf{Solución:} \[ \VAR{ ej.solucion } \]
+\BLOCK{ endif }
+\BLOCK{ endmacro }
