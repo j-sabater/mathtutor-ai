@@ -1,0 +1,319 @@
+"""Almacén de documentos en disco (spec 03 §A6, Fase 4 Task 6).
+
+Las rutas que se guardan y devuelven son relativas a la raíz (``Ejercicios/<nombre>.pdf``) y
+nunca pueden salir de ella. Toda E/S es síncrona y se ejecuta con ``asyncio.to_thread``; ningún
+método lanza por problemas de disco: devuelven ``Result`` con ``StoreError``.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import os
+import shutil
+import tempfile
+from datetime import date
+from pathlib import Path, PurePosixPath, PureWindowsPath
+from typing import Literal, Protocol, cast, get_args
+
+import structlog
+from pydantic import BaseModel, ConfigDict
+from returns.result import Failure, Result, Success
+
+from mathtutor.documents.compiler import CompiledPdf
+from mathtutor.documents.models import TipoDocumento
+from mathtutor.domain.rules import safe_document_filename
+
+logger = structlog.get_logger(__name__)
+
+Variante = Literal["enunciados", "soluciones", "unico"]
+_VARIANTES: tuple[str, ...] = get_args(Variante)
+_MAX_NOMBRE = 120
+_SUBCARPETAS: dict[str, str] = {
+    "serie_ejercicios": "Ejercicios",
+    "apuntes": "Apuntes",
+    "ejemplo_resuelto": "Ejemplos",
+}
+
+
+class StoredFile(BaseModel):
+    """Un PDF guardado: ruta relativa a la raíz, SHA-256 (RN-13) y páginas."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    variante: Variante
+    ruta_relativa: str
+    sha256: str
+    paginas: int
+
+
+class StoreError(BaseModel):
+    """Fallo del almacén."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    code: Literal["NO_ROOT", "NOT_WRITABLE", "IO"]
+    message: str = ""
+
+
+class DocumentStore(Protocol):
+    """Contrato de spec 03 §A6."""
+
+    def root(self) -> Path | None: ...
+
+    async def save(
+        self, tipo: TipoDocumento, titulo: str, fecha: date, pdfs: dict[str, CompiledPdf]
+    ) -> Result[list[StoredFile], StoreError]: ...
+
+    def resolve(self, f: StoredFile, raiz: str) -> Path: ...
+
+    async def check(
+        self, f: StoredFile, raiz: str
+    ) -> Literal["ok", "no_encontrado", "modificado"]: ...
+
+    async def move_root(self, nueva: Path, mover_existentes: bool) -> Result[int, StoreError]: ...
+
+
+def _io(exc: Exception) -> StoreError:
+    return StoreError(code="IO", message=f"{type(exc).__name__}: {exc}")
+
+
+def _sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for bloque in iter(lambda: fh.read(1 << 20), b""):
+            h.update(bloque)
+    return h.hexdigest()
+
+
+def _dentro_de(raiz: Path, ruta_relativa: str) -> Path | None:
+    """``raiz / ruta_relativa`` si es relativa y no sale de la raíz; si no, ``None``."""
+    if not ruta_relativa or "\x00" in ruta_relativa:
+        return None
+    if PurePosixPath(ruta_relativa).is_absolute() or PureWindowsPath(ruta_relativa).anchor:
+        return None
+    base = raiz.resolve()
+    destino = (base / ruta_relativa).resolve()
+    if destino == base or not destino.is_relative_to(base):
+        return None
+    return destino
+
+
+def _nombre_unico(fecha: date, titulo: str, variante: str | None, n: int) -> str:
+    """Nombre RV-09 con sufijo `` (n)``, recortando el título para no pasar de 120."""
+    nombre = safe_document_filename(fecha, titulo, variante)
+    if n == 1:
+        return nombre
+    sufijo = f" ({n})"
+    recorte = titulo
+    while len(nombre) + len(sufijo) > _MAX_NOMBRE and len(recorte) > 1:
+        exceso = len(nombre) + len(sufijo) - _MAX_NOMBRE
+        recorte = recorte[: max(1, len(recorte) - exceso)]
+        nombre = safe_document_filename(fecha, recorte, variante)
+    return nombre[: -len(".pdf")] + sufijo + ".pdf"
+
+
+def _escribir_atomico(destino: Path, datos: bytes) -> None:
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=destino.parent, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(datos)
+        os.replace(tmp, destino)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+class FileDocumentStore:
+    """Implementación en disco de ``DocumentStore`` + ``save_tex``/``remove`` para la saga."""
+
+    def __init__(self, root: Path | None, tex_dir: Path) -> None:
+        self._root = root
+        self._tex_dir = tex_dir
+
+    def root(self) -> Path | None:
+        return self._root
+
+    # ── PDFs ────────────────────────────────────────────────────────────
+    async def save(
+        self, tipo: TipoDocumento, titulo: str, fecha: date, pdfs: dict[str, CompiledPdf]
+    ) -> Result[list[StoredFile], StoreError]:
+        if self._root is None:
+            return Failure(StoreError(code="NO_ROOT", message="No hay carpeta de documentos"))
+        desconocidas = [k for k in pdfs if k not in _VARIANTES]
+        if desconocidas or not pdfs:
+            return Failure(StoreError(code="IO", message=f"Variantes no válidas: {desconocidas}"))
+        return await asyncio.to_thread(self._save_sync, self._root, tipo, titulo, fecha, pdfs)
+
+    def _save_sync(
+        self,
+        root: Path,
+        tipo: TipoDocumento,
+        titulo: str,
+        fecha: date,
+        pdfs: dict[str, CompiledPdf],
+    ) -> Result[list[StoredFile], StoreError]:
+        carpeta = root / _SUBCARPETAS[tipo]
+        escritos: list[Path] = []
+        try:
+            carpeta.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            return Failure(StoreError(code="NOT_WRITABLE", message=f"{type(exc).__name__}: {exc}"))
+        try:
+            n = 1
+            while True:
+                nombres = {
+                    v: _nombre_unico(fecha, titulo, None if v == "unico" else v, n) for v in pdfs
+                }
+                if not any((carpeta / nombre).exists() for nombre in nombres.values()):
+                    break
+                n += 1
+            guardados: list[StoredFile] = []
+            for variante, compilado in pdfs.items():
+                destino = carpeta / nombres[variante]
+                _escribir_atomico(destino, compilado.pdf)
+                escritos.append(destino)
+                guardados.append(
+                    StoredFile(
+                        variante=cast(Variante, variante),
+                        ruta_relativa=f"{_SUBCARPETAS[tipo]}/{destino.name}",
+                        sha256=hashlib.sha256(compilado.pdf).hexdigest(),
+                        paginas=compilado.paginas,
+                    )
+                )
+        except OSError as exc:
+            for ruta in escritos:
+                ruta.unlink(missing_ok=True)
+            return Failure(_io(exc))
+        return Success(guardados)
+
+    def resolve(self, f: StoredFile, raiz: str) -> Path:
+        """Ruta absoluta del fichero; ``ValueError`` si la ruta relativa sale de la raíz."""
+        destino = _dentro_de(Path(raiz), f.ruta_relativa)
+        if destino is None:
+            raise ValueError(f"Ruta fuera de la raíz: {f.ruta_relativa!r}")
+        return Path(raiz) / PurePosixPath(f.ruta_relativa)
+
+    async def check(self, f: StoredFile, raiz: str) -> Literal["ok", "no_encontrado", "modificado"]:
+        return await asyncio.to_thread(self._check_sync, f, raiz)
+
+    @staticmethod
+    def _check_sync(f: StoredFile, raiz: str) -> Literal["ok", "no_encontrado", "modificado"]:
+        try:
+            destino = _dentro_de(Path(raiz), f.ruta_relativa)
+            if destino is None or not destino.is_file():
+                return "no_encontrado"
+            return "ok" if _sha256(destino) == f.sha256 else "modificado"
+        except OSError:
+            return "no_encontrado"
+
+    async def remove(self, files: list[StoredFile]) -> Result[int, StoreError]:
+        """Borra los PDFs indicados (saga); idempotente. Devuelve cuántos existían."""
+        if not files:
+            return Success(0)
+        if self._root is None:
+            return Failure(StoreError(code="NO_ROOT", message="No hay carpeta de documentos"))
+        return await asyncio.to_thread(self._remove_sync, self._root, files)
+
+    @staticmethod
+    def _remove_sync(root: Path, files: list[StoredFile]) -> Result[int, StoreError]:
+        destinos: list[Path] = []
+        for f in files:
+            destino = _dentro_de(root, f.ruta_relativa)
+            if destino is None:
+                return Failure(
+                    StoreError(code="IO", message=f"Ruta fuera de la raíz: {f.ruta_relativa!r}")
+                )
+            destinos.append(destino)
+        borrados = 0
+        try:
+            for destino in destinos:
+                if destino.is_file():
+                    destino.unlink()
+                    borrados += 1
+        except OSError as exc:
+            return Failure(_io(exc))
+        return Success(borrados)
+
+    async def move_root(self, nueva: Path, mover_existentes: bool) -> Result[int, StoreError]:
+        antigua = self._root
+        resultado = await asyncio.to_thread(self._move_sync, antigua, nueva, mover_existentes)
+        if isinstance(resultado, Success):
+            self._root = nueva
+        return resultado
+
+    @staticmethod
+    def _move_sync(
+        antigua: Path | None, nueva: Path, mover_existentes: bool
+    ) -> Result[int, StoreError]:
+        try:
+            nueva.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            return Failure(StoreError(code="NOT_WRITABLE", message=f"{type(exc).__name__}: {exc}"))
+        if not mover_existentes or antigua is None or not antigua.is_dir():
+            return Success(0)
+        if antigua.resolve() == nueva.resolve():
+            return Success(0)
+        try:
+            origenes = [
+                p
+                for carpeta in _SUBCARPETAS.values()
+                for p in sorted((antigua / carpeta).glob("*.pdf"))
+                if p.is_file()
+            ]
+            pares = [(p, nueva / p.parent.name / p.name) for p in origenes]
+            existentes = [d.name for _, d in pares if d.exists()]
+            if existentes:
+                return Failure(
+                    StoreError(code="IO", message=f"Ya existen en destino: {existentes}")
+                )
+            for origen, destino in pares:
+                destino.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(origen, destino)
+        except (OSError, shutil.Error) as exc:
+            return Failure(_io(exc))
+        return Success(len(pares))
+
+    # ── .tex ────────────────────────────────────────────────────────────
+    async def save_tex(
+        self, documento_id: str, tex: dict[str, str]
+    ) -> Result[list[str], StoreError]:
+        """Guarda ``{variante}.tex`` en ``tex_dir/{documento_id}/``; devuelve los nombres."""
+        return await asyncio.to_thread(self._save_tex_sync, documento_id, tex)
+
+    def _save_tex_sync(
+        self, documento_id: str, tex: dict[str, str]
+    ) -> Result[list[str], StoreError]:
+        nombres = [documento_id, *tex]
+        if not tex or any(not _es_componente(n) for n in nombres):
+            return Failure(StoreError(code="IO", message="Identificador o variante no válidos"))
+        try:
+            datos = {k: v.encode("utf-8") for k, v in tex.items()}
+        except UnicodeEncodeError as exc:
+            return Failure(_io(exc))
+        carpeta = self._tex_dir / documento_id
+        try:
+            for clave, contenido in datos.items():
+                _escribir_atomico(carpeta / f"{clave}.tex", contenido)
+        except OSError as exc:
+            shutil.rmtree(carpeta, ignore_errors=True)
+            return Failure(_io(exc))
+        return Success([f"{k}.tex" for k in datos])
+
+    async def remove_tex(self, documento_id: str) -> Result[None, StoreError]:
+        """Borra el directorio de ``.tex`` de un documento (saga)."""
+        if not _es_componente(documento_id):
+            return Failure(StoreError(code="IO", message="Identificador no válido"))
+        await asyncio.to_thread(shutil.rmtree, self._tex_dir / documento_id, True)
+        return Success(None)
+
+
+def _es_componente(nombre: str) -> bool:
+    """Un único componente de ruta, sin separadores, ``..`` ni unidades."""
+    return (
+        bool(nombre)
+        and nombre not in {".", ".."}
+        and "\x00" not in nombre
+        and not any(c in nombre for c in "/\\:")
+    )
