@@ -26,6 +26,14 @@
 \VAR{ prosa(paso.explicacion) }
 \BLOCK{ endif }
 \BLOCK{ endfor }
+\BLOCK{ if ej.afirmaciones }
+\textbf{Resultados verificados:}
+\begin{itemize}
+\BLOCK{ for a in ej.afirmaciones }
+\item \VAR{ a.tipo }: $\VAR{ a.latex }$
+\BLOCK{ endfor }
+\end{itemize}
+\BLOCK{ endif }
 \BLOCK{ if ej.solucion }
 \textbf{Solución:} \[ \VAR{ ej.solucion } \]
 \BLOCK{ endif }

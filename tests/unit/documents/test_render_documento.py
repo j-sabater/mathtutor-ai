@@ -8,6 +8,7 @@ import pytest
 from returns.result import Failure, Success
 
 from mathtutor.documents.models import (
+    Afirmacion,
     Apuntes,
     EjemploResuelto,
     EjercicioGenerado,
@@ -109,12 +110,44 @@ def _apuntes() -> Apuntes:
 def test_error_tipico_marcado_con_cruz() -> None:
     base = [_ver()] * 5
     ok = _tex(render_documento(_apuntes(), [*base, _ver()], FECHA), "unico")
-    assert "\\checkmark" in ok
-    assert "\\times" not in ok
-    mal = _tex(render_documento(_apuntes(), [*base, _ver(ok=False)], FECHA), "unico")
-    assert "\\times" in mal
-    assert "no verificado por SymPy" in mal
-    assert "\\checkmark" not in mal
+    assert "Incorrecto \\ensuremath{\\times}" in ok
+    assert "Correcto \\ensuremath{\\checkmark}" in ok
+    # Un error típico que SymPy no confirma no entra en el PDF (RN-10).
+    mal = render_documento(_apuntes(), [*base, _ver(ok=False)], FECHA)
+    assert isinstance(mal, Failure)
+    assert "errores_tipicos[0]" in mal.failure()
+
+
+def test_apuntes_practica_con_soluciones_al_final() -> None:
+    t = _tex(render_documento(_apuntes(), [_ver()] * 6, FECHA), "unico")
+    assert "Soluciones de los ejercicios de práctica" in t
+    assert t.index("Para practicar") < t.index("Soluciones de los ejercicios de práctica")
+    assert t.count("2x\\cos") >= 5  # 2 ejemplos + 3 prácticas con solución
+
+
+def test_afirmaciones_en_soluciones() -> None:
+    ej = _ej(
+        tipo="estudio_funcion",
+        afirmaciones=[Afirmacion(tipo="asintota_vertical", latex="x=2")],
+    )
+    t = _tex(render_documento(_serie(ejercicios=[ej]), [_ver()], FECHA), "soluciones")
+    assert "Asintota vertical" in t
+    assert "$x=2$" in t
+    assert "Asintota vertical" not in _tex(
+        render_documento(_serie(ejercicios=[ej]), [_ver()], FECHA), "enunciados"
+    )
+
+
+def test_notacion_espanola() -> None:
+    ej = _ej(solucion_latex="2.5\\sin x", pasos=[PasoSolucion(latex="\\arctan(x)+\\tan x")])
+    t = _tex(render_documento(_serie(ejercicios=[ej]), [_ver(paso=False)], FECHA), "soluciones")
+    assert "2{,}5\\operatorname{sen} x" in t
+    assert "\\operatorname{arctg}(x)+\\operatorname{tg} x" in t
+    assert "\\sin" not in t.replace("\\operatorname{sen}", "")
+    ej2 = _ej(solucion_latex="(-\\infty, 3) \\cup \\{1, 5\\}")
+    assert "(-\\infty, 3) \\cup \\{1, 5\\}" in _tex(
+        render_documento(_serie(ejercicios=[ej2]), [_ver()], FECHA), "soluciones"
+    )
 
 
 def test_ejemplo_resuelto_unico() -> None:
@@ -185,6 +218,78 @@ def test_inyeccion_input_rechazada() -> None:
 )
 def test_fragmentos_peligrosos_rechazados(frag: str) -> None:
     assert isinstance(fragmento_matematico_seguro(frag), Failure)
+
+
+@pytest.mark.parametrize(
+    "frag",
+    [
+        "\\begin{input}{/etc/passwd}",
+        "\\UseName{input}{/etc/passwd}",
+        "\\InputIfFileExists{/etc/passwd}{}{}",
+        "\\scantokens\\expandafter{\\string\\inpu t{/etc/passwd}}",
+        "\\ExplSyntaxOn \\use:c{input}{/etc/passwd}",
+        "\\loop\\iftrue\\repeat",
+        "\\romannumeral 999999999",
+        "\\end{document}",
+        "\\begin{verbatim}",
+        "\\futurelet\\frac\\relax x",
+        "\\chardef\\frac=1",
+        "\\global\\mathcode`x=1",
+        "\\lccode`x=92",
+        "\\newenvironment{a}{b}{c}",
+        "\\providecommand{\\a}{b}",
+        '\\XeTeXpdffile "/etc/x.pdf"',
+        "\\output{}",
+        "\\endinput",
+        "\\href{run:calc}{x}",
+        "\\expandafter x",
+        "\\jobname",
+        "\\operatorname{input}",
+        "\\text{\\input{a}}",
+        "\\begin{pmatrix} 1",
+        "\\begin{pmatrix} 1 \\end{cases}",
+        "a & b",
+        "\uff3cinput{a}",
+        "\u2216input{a}",
+        "a~b",
+        "x\\\\% fin",
+        "x\\% fin",
+        "x" * 2001,
+        "{" * 51 + "}" * 51,
+        "x \\ y\\",
+    ],
+)
+def test_bypasses_rechazados(frag: str) -> None:
+    assert isinstance(fragmento_matematico_seguro(frag), Failure)
+    assert isinstance(texto_con_formulas(f"a ${frag}$ b"), Failure)
+
+
+def test_entornos_y_funciones_admitidos() -> None:
+    ok = "\\begin{pmatrix} 1 & 2 \\\\ 3 & 4 \\end{pmatrix}"
+    assert isinstance(fragmento_matematico_seguro(ok), Success)
+    assert isinstance(fragmento_matematico_seguro("\\text{si } x>0"), Success)
+    assert isinstance(fragmento_matematico_seguro("\\left( \\frac{a}{b} \\right)"), Success)
+    assert isinstance(fragmento_matematico_seguro("{" * 50 + "}" * 50), Success)
+
+
+def test_caracteres_prosa_de_babel() -> None:
+    assert escape_latex('a "b" <c>') == (
+        "a \\textquotedbl{}b\\textquotedbl{} \\textless{}c\\textgreater{}"
+    )
+
+
+def test_fragmento_peligroso_en_cada_campo_se_rechaza() -> None:
+    mal = "\\begin{input}{/etc/passwd}"
+    for campo in ("objetivo_latex", "solucion_latex"):
+        r = render_documento(_serie(ejercicios=[_ej(**{campo: mal})]), [_ver()], FECHA)
+        assert isinstance(r, Failure)
+        assert campo in r.failure()
+    r = render_documento(_serie(ejercicios=[_ej(planteamiento_latex=[mal])]), [_ver()], FECHA)
+    assert isinstance(r, Failure)
+    assert "planteamiento_latex[0]" in r.failure()
+    r = render_documento(_serie(titulo=f"T ${mal}$"), [_ver(), _ver()], FECHA)
+    assert isinstance(r, Failure)
+    assert "titulo" in r.failure()
 
 
 def test_comando_se_compara_por_token() -> None:

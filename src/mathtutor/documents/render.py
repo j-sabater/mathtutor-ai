@@ -3,8 +3,9 @@
 Todo texto que viene del LLM pasa por aquí antes de llegar al ``.tex``:
 
 * la prosa se escapa (``escape_latex``): ``\\write18`` queda como texto inofensivo;
-* cada fragmento matemático pasa RV-04 (``validate_latex_parseable``) y una lista de
-  comandos prohibidos (``fragmento_matematico_seguro``); si no, se rechaza (no se escapa);
+* cada fragmento matemático pasa por el tokenizador con lista blanca de ``latex_safe`` (sin
+  ``latex2sympy``: los pasos ya los leyó el proceso de SymPy) y sale en notación española
+  (spec 03 §A2); si no, se rechaza (no se escapa);
 * las plantillas ``.j2`` solo reciben cadenas ya seguras.
 
 Orden de ``verificaciones`` en ``render_documento`` (una por elemento, en este orden):
@@ -15,13 +16,13 @@ práctica y, al final, un ``VerificacionEjercicio`` por error típico (checks de
 
 from __future__ import annotations
 
-import re
 from datetime import date
 from typing import Any, Final
 
 from jinja2 import Environment, PackageLoader, StrictUndefined
 from returns.result import Failure, Result, Success
 
+from mathtutor.documents.latex_safe import sanear_fragmento
 from mathtutor.documents.models import (
     Apuntes,
     EjemploResuelto,
@@ -30,7 +31,6 @@ from mathtutor.documents.models import (
     SerieEjercicios,
 )
 from mathtutor.documents.verification import VerificacionEjercicio
-from mathtutor.domain.rules import validate_latex_parseable
 
 PLANTILLA_VERSION: Final = "v1"
 
@@ -62,37 +62,10 @@ _ESCAPES: Final = {
     "$": r"\$",
     "~": r"\textasciitilde{}",
     "^": r"\textasciicircum{}",
+    '"': r"\textquotedbl{}",
+    "<": r"\textless{}",
+    ">": r"\textgreater{}",
 }
-
-_PROHIBIDOS: Final = frozenset(
-    {
-        "input",
-        "include",
-        "write",
-        "write18",
-        "openout",
-        "openin",
-        "read",
-        "catcode",
-        "def",
-        "edef",
-        "gdef",
-        "xdef",
-        "let",
-        "csname",
-        "endcsname",
-        "newcommand",
-        "renewcommand",
-        "usepackage",
-        "immediate",
-        "special",
-        "directlua",
-        "makeatletter",
-    }
-)
-
-# Nombre de control: letras y '@' (``\foo@bar``), o un único carácter no letra.
-_COMANDO: Final = re.compile(r"\\([A-Za-z@]+|.)", re.DOTALL)
 
 
 def escape_latex(texto: str) -> str:
@@ -100,54 +73,13 @@ def escape_latex(texto: str) -> str:
     return "".join(_ESCAPES.get(c, c) for c in texto)
 
 
-def _llaves_equilibradas(latex: str) -> bool:
-    nivel = 0
-    i = 0
-    while i < len(latex):
-        c = latex[i]
-        if c == "\\":
-            i += 2
-            continue
-        if c == "{":
-            nivel += 1
-        elif c == "}":
-            nivel -= 1
-            if nivel < 0:
-                return False
-        i += 1
-    return nivel == 0
-
-
-def _fragmento(latex: str, *, rv04: bool) -> Result[str, str]:
-    """Lista de comandos prohibidos y sintaxis; RV-04 (``latex2sympy``) si ``rv04``."""
-    frag = latex.strip()
-    if not frag:
-        return Failure("fragmento vacío")
-    if "^^" in frag:
-        return Failure("secuencia '^^' no permitida")
-    if "$" in frag:
-        return Failure("'$' no permitido dentro de un fragmento")
-    if re.search(r"(?<!\\)%", frag):
-        return Failure("'%' sin escapar no permitido")
-    for m in _COMANDO.finditer(frag):
-        nombre = m.group(1)
-        if nombre in _PROHIBIDOS or "@" in nombre:
-            return Failure(f"comando prohibido: \\{nombre}")
-    if not _llaves_equilibradas(frag):
-        return Failure("llaves desequilibradas")
-    if rv04 and isinstance(validate_latex_parseable(frag), Failure):
-        return Failure(f"LaTeX no válido (RV-04): {frag}")
-    return Success(frag)
-
-
 def fragmento_matematico_seguro(latex: str) -> Result[str, str]:
-    """Valida una expresión matemática: RV-04 más la lista de comandos prohibidos.
+    """Valida un fragmento matemático con lista blanca (``latex_safe``); notación española.
 
-    Returns:
-        El fragmento sin espacios de borde, o ``Failure`` con el motivo. Un fragmento
-        inseguro se rechaza; nunca se escapa.
+    Sin ``latex2sympy``: es trabajo acotado de cadenas. Un fragmento inseguro se rechaza; nunca
+    se escapa.
     """
-    return _fragmento(latex, rv04=True)
+    return sanear_fragmento(latex)
 
 
 def texto_con_formulas(texto: str) -> Result[str, str]:
@@ -165,7 +97,7 @@ def texto_con_formulas(texto: str) -> Result[str, str]:
         if i % 2 == 0:
             salida.append(escape_latex(parte))
             continue
-        frag = _fragmento(parte, rv04=False)
+        frag = fragmento_matematico_seguro(parte)
         if isinstance(frag, Failure):
             return Failure(frag.failure())
         salida.append(f"${frag.unwrap()}$")
@@ -188,10 +120,10 @@ class _Saneador:
     def texto(self, campo: str, valor: str) -> str:
         return self._anotar(campo, texto_con_formulas(valor))
 
-    def mate(self, campo: str, valor: str, *, opcional: bool = False, rv04: bool = False) -> str:
+    def mate(self, campo: str, valor: str, *, opcional: bool = False) -> str:
         if opcional and not valor.strip():
             return ""
-        return self._anotar(campo, _fragmento(valor, rv04=rv04))
+        return self._anotar(campo, fragmento_matematico_seguro(valor))
 
     def fallo(self, mensaje: str) -> None:
         if self.error is None:
@@ -209,7 +141,7 @@ def _ejercicio(
         s.fallo(f"{campo}: ejercicio no verificado por SymPy (RN-10)")
     pasos = [
         {
-            "latex": s.mate(f"{campo}.pasos[{i}].latex", p.latex, rv04=True),
+            "latex": s.mate(f"{campo}.pasos[{i}].latex", p.latex),
             "explicacion": s.texto(f"{campo}.pasos[{i}].explicacion", p.explicacion),
             "verificado": _paso_verificado(v, i),
         }
@@ -225,7 +157,14 @@ def _ejercicio(
             for i, p in enumerate(ej.planteamiento_latex)
         ],
         "pasos": pasos,
-        "solucion": s.mate(f"{campo}.solucion_latex", ej.solucion_latex, opcional=True, rv04=True),
+        "afirmaciones": [
+            {
+                "tipo": a.tipo.replace("_", " ").capitalize(),
+                "latex": s.mate(f"{campo}.afirmaciones[{i}].latex", a.latex),
+            }
+            for i, a in enumerate(ej.afirmaciones)
+        ],
+        "solucion": s.mate(f"{campo}.solucion_latex", ej.solucion_latex, opcional=True),
     }
 
 
@@ -261,6 +200,8 @@ def _contexto(
     n_pr = len(doc.practica)
     errores = []
     for i, (e, v) in enumerate(zip(doc.errores_tipicos, ver[n_ej + n_pr :], strict=True)):
+        if not v.verificado:
+            s.fallo(f"errores_tipicos[{i}]: error típico no verificado por SymPy (RN-10)")
         errores.append(
             {
                 "num": i + 1,
@@ -269,7 +210,6 @@ def _contexto(
                     f"errores_tipicos[{i}].ejemplo_error_latex", e.ejemplo_error_latex
                 ),
                 "correccion": s.mate(f"errores_tipicos[{i}].correccion_latex", e.correccion_latex),
-                "verificado": v.verificado,
             }
         )
     return {

@@ -18,14 +18,9 @@
 \section*{Errores típicos}
 \BLOCK{ for e in errores_tipicos }
 \textbf{\VAR{ e.num }.} \VAR{ m.prosa(e.descripcion) }
-\BLOCK{ if e.verificado }
 
-Incorrecto: \[ \VAR{ e.ejemplo } \]
+Incorrecto \ensuremath{\times}: \[ \VAR{ e.ejemplo } \]
 Correcto \ensuremath{\checkmark}: \[ \VAR{ e.correccion } \]
-\BLOCK{ else }
-
-\ensuremath{\times}\ \textbf{Error típico no verificado por SymPy.}
-\BLOCK{ endif }
 
 \BLOCK{ endfor }
 \section*{Ejemplos resueltos}
@@ -36,6 +31,11 @@ Correcto \ensuremath{\checkmark}: \[ \VAR{ e.correccion } \]
 \section*{Para practicar}
 \BLOCK{ for ej in practica }
 \VAR{ m.enunciado(ej) }
+
+\BLOCK{ endfor }
+\section*{Soluciones de los ejercicios de práctica}
+\BLOCK{ for ej in practica }
+\VAR{ m.resolucion(ej, false) }
 
 \BLOCK{ endfor }
 \BLOCK{ if por_que }
