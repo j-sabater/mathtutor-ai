@@ -6,7 +6,9 @@ la app funcione sin red.
 | Librería | Versión | Licencia | Contenido |
 |----------|---------|----------|-----------|
 | KaTeX    | 0.16.22 | MIT      | `katex/katex.min.js`, `katex/katex.min.css`, `katex/fonts/*.woff2`, `katex/LICENSE` |
+| PDF.js (`pdfjs-dist`) | 6.5.438 | Apache-2.0 | `pdfjs/pdf.min.mjs`, `pdfjs/pdf.worker.min.mjs`, `pdfjs/LICENSE` |
 
-Para actualizar KaTeX: `python scripts/vendor_ui_assets.py --version X.Y.Z` (descarga el tarball
-oficial del registro npm y comprueba su integridad SHA-512 antes de extraer). Sin estos archivos la
-interfaz sigue funcionando y muestra las fórmulas como código LaTeX.
+Para actualizar: `python scripts/vendor_ui_assets.py [--version X.Y.Z] [--pdfjs-version A.B.C] [--solo katex|pdfjs]` (descarga el tarball
+oficial del registro npm y comprueba su integridad SHA-512 antes de extraer). Sin KaTeX la
+interfaz sigue funcionando y muestra las fórmulas como código LaTeX; sin PDF.js el visor ofrece
+abrir el PDF en el visor del sistema.

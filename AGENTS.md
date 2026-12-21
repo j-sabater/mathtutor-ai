@@ -160,7 +160,7 @@ mathtutor llm models   # lista modelos del proveedor LLM_PROVIDER (GET /models)
 mathtutor llm probe [--provider P] [--model M]   # sondea tools, json_schema, visión, contexto
 mathtutor migrate [VERSION]   # aplica migraciones Cypher versionadas
 make seed              # migrate + python scripts/seed_graph.py (currículo base)
-python scripts/vendor_ui_assets.py  # empaqueta KaTeX para la UI (opcional; necesita red)
+python scripts/vendor_ui_assets.py  # empaqueta KaTeX y PDF.js para la UI (opcional; necesita red)
 # Tectonic (PDF, fase 4; WSL): descargar el release x86_64-unknown-linux-musl de github.com/tectonic-typesetting/tectonic y dejar `tectonic` en ~/.local/bin (el primer compile descarga paquetes, ~90 s)
 
 # ── CI Local (simula GitHub Actions) ───────────────────────────────────
