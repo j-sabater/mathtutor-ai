@@ -392,22 +392,7 @@ class FileDocumentStore:
         """
         if self._root is None:
             return Failure(StoreError(code="NO_ROOT", message="No hay carpeta de documentos"))
-        return await asyncio.to_thread(self._check_writable_sync, self._root)
-
-    @staticmethod
-    def _check_writable_sync(root: Path) -> Result[None, StoreError]:
-        if not root.is_dir():
-            return Failure(StoreError(code="NOT_WRITABLE", message=f"No existe la carpeta {root}"))
-        try:
-            fd, nombre = tempfile.mkstemp(prefix=".mathtutor-prueba-", dir=root)
-        except OSError as exc:
-            error = _error_os(exc)
-            return Failure(StoreError(code="NOT_WRITABLE", message=error.message))
-        try:
-            os.close(fd)
-        finally:
-            _borrar_mejor_esfuerzo([Path(nombre)])
-        return Success(None)
+        return await probe_writable(self._root)
 
     async def remove_tex(self, documento_id: str) -> Result[None, StoreError]:
         """Borra el directorio de ``.tex`` de un documento (saga)."""
@@ -415,6 +400,31 @@ class FileDocumentStore:
             return Failure(StoreError(code="IO", message="Identificador no válido"))
         await asyncio.to_thread(shutil.rmtree, self._tex_dir / documento_id, True)
         return Success(None)
+
+
+async def probe_writable(carpeta: Path) -> Result[None, StoreError]:
+    """Sonda real de escritura de ``carpeta`` (fuera del bucle de eventos).
+
+    Crea y borra un archivo temporal: es la única comprobación fiable en Windows (``os.access``
+    ignora las ACL). ``NOT_WRITABLE`` si no existe, no es carpeta o no admite escritura. La usan
+    ``check_writable`` y Ajustes, antes de aceptar una carpeta nueva.
+    """
+    return await asyncio.to_thread(_probe_writable_sync, carpeta)
+
+
+def _probe_writable_sync(root: Path) -> Result[None, StoreError]:
+    if not root.is_dir():
+        return Failure(StoreError(code="NOT_WRITABLE", message=f"No existe la carpeta {root}"))
+    try:
+        fd, nombre = tempfile.mkstemp(prefix=".mathtutor-prueba-", dir=root)
+    except OSError as exc:
+        error = _error_os(exc)
+        return Failure(StoreError(code="NOT_WRITABLE", message=error.message))
+    try:
+        os.close(fd)
+    finally:
+        _borrar_mejor_esfuerzo([Path(nombre)])
+    return Success(None)
 
 
 def _es_componente(nombre: str) -> bool:

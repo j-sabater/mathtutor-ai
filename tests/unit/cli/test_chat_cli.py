@@ -65,6 +65,8 @@ def _services(fake: FakeAgentLLM, proveedor: str) -> V2Services:
         conversations=service,
         settings=settings,
         llm_factory=factory,
+        documents=cast(Any, None),
+        generation=cast(Any, None),
     )
 
 

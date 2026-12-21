@@ -15,6 +15,7 @@ from mathtutor.agent.services.proposals import ProposalService
 from mathtutor.core.clock import Clock
 from mathtutor.core.config import Settings
 from mathtutor.core.user_config import SecretStore, select_secret_store
+from mathtutor.documents.store import DocumentStoreSaga
 from mathtutor.graph.repositories import MemoryRepository
 from mathtutor.llm.agent_factory import AgentLLMFactory
 
@@ -68,4 +69,10 @@ def get_secret_store(conn: HTTPConnection) -> SecretStore:
         settings: Settings = conn.app.state.settings
         store = select_secret_store(settings.app_data_dir)
         conn.app.state.secret_store = store
+    return store
+
+
+def get_document_store(conn: HTTPConnection) -> DocumentStoreSaga:
+    """Almacén de documentos compartido con ``generar_documento`` (carpeta en caliente)."""
+    store: DocumentStoreSaga = conn.app.state.document_store
     return store

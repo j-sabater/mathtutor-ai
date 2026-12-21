@@ -282,6 +282,56 @@ def _emitir(ctx: ToolContext, tipo: str, data: dict[str, Any]) -> None:
         logger.exception("tool_event_failed", event_type=tipo)
 
 
+NOMBRE_GENERAR_DOCUMENTO = "generar_documento"
+ETIQUETA_GENERAR_DOCUMENTO = _ETIQUETA_DOCUMENTO
+
+
+async def generar_documento_con_eventos(
+    documents: DocumentGenerator, encargo: Encargo, ctx: ToolContext
+) -> Result[DocumentoCreadoOutput, ToolFailure]:
+    """Ejecuta el subflujo emitiendo ``tool.progress`` y ``document.created`` por ``ctx``.
+
+    Lo comparten la herramienta ``generar_documento`` y la regeneración desde el Archivo
+    (``ConversationService.regenerar_documento``), para que ambas emitan los mismos eventos.
+    """
+
+    async def progreso(texto: str) -> None:
+        _emitir(
+            ctx,
+            "tool.progress",
+            {
+                "nombre": NOMBRE_GENERAR_DOCUMENTO,
+                "etiqueta": _ETIQUETA_DOCUMENTO,
+                "tool_call_id": ctx.tool_call_id,
+                "texto": texto,
+            },
+        )
+
+    res = await documents.run(encargo, ctx.conversacion_id, progreso)
+    if isinstance(res, Failure):
+        return Failure(_fallo_documento(res.failure()))
+    r = res.unwrap()
+    _emitir(ctx, "document.created", _payload_documento(r))
+    return Success(
+        DocumentoCreadoOutput(
+            documento_id=r.documento.id,
+            resumen=_resumen_documento(r),
+            verificados=r.verificados,
+            descartados=_descartados(r),
+        )
+    )
+
+
+def error_de_herramienta(f: ToolFailure) -> dict[str, Any]:
+    """``error`` de ``tool.finished`` para la tarjeta: ``{codigo, mensaje[, tex_id][, log]}``."""
+    info: dict[str, Any] = {"codigo": f.code, "mensaje": f.message}
+    if f.tex_id:
+        info["tex_id"] = f.tex_id
+    if f.log:
+        info["log"] = f.log
+    return info
+
+
 def build_tools(
     memory: MemoryRepository,
     proposals: ProposalService,
@@ -361,32 +411,10 @@ def build_tools(
             patrones=inp.patrones,
             n_ejercicios=inp.n_ejercicios,
         )
-
-        async def progreso(texto: str) -> None:
-            _emitir(
-                ctx,
-                "tool.progress",
-                {
-                    "nombre": "generar_documento",
-                    "etiqueta": _ETIQUETA_DOCUMENTO,
-                    "tool_call_id": ctx.tool_call_id,
-                    "texto": texto,
-                },
-            )
-
-        res = await documents.run(encargo, ctx.conversacion_id, progreso)
+        res = await generar_documento_con_eventos(documents, encargo, ctx)
         if isinstance(res, Failure):
-            return Failure(_fallo_documento(res.failure()))
-        r = res.unwrap()
-        _emitir(ctx, "document.created", _payload_documento(r))
-        return Success(
-            DocumentoCreadoOutput(
-                documento_id=r.documento.id,
-                resumen=_resumen_documento(r),
-                verificados=r.verificados,
-                descartados=_descartados(r),
-            )
-        )
+            return Failure(res.failure())
+        return Success(res.unwrap())
 
     lectura = "Consultando memoria…"
     creacion = "Creando propuesta…"
@@ -453,7 +481,7 @@ def build_tools(
     if documents is not None:
         herramientas.append(
             ToolDefinition(
-                "generar_documento",
+                NOMBRE_GENERAR_DOCUMENTO,
                 "Genera un PDF (serie de ejercicios, apuntes o ejemplo resuelto) verificado "
                 "por SymPy y lo guarda en la carpeta de documentos. Tarda minutos. Devuelve el "
                 "resumen; la tarjeta con los PDFs se muestra sola al tutor.",

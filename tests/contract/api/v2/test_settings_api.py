@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 import json
+import os
+from pathlib import Path
 
 import httpx
 import pytest
 import respx
 from fastapi.testclient import TestClient
-from tests.fakes.api_v2 import build_v2_env
+from tests.fakes.api_v2 import V2Env, build_v2_env
 
-from mathtutor.core.user_config import CONFIG_FILE, NVIDIA_API_KEY
+from mathtutor.core.user_config import CONFIG_FILE, NVIDIA_API_KEY, UserConfig, save_user_config
+from mathtutor.documents.store import FileDocumentStore
 
 pytestmark = pytest.mark.contract
 
@@ -133,3 +136,140 @@ def test_probar_vision_sin_modelo() -> None:
         body = client.post("/api/v2/settings/llm/test?role=vision").json()
     assert body["ok"] is False
     assert body["error"]["code"] == "NOT_CONFIGURED"
+
+
+# ── Carpeta de documentos (spec 05 §8.4, §9.6) ──────────────────────────────
+def _env_con_carpeta(tmp_path: Path) -> tuple[V2Env, Path]:
+    vieja = tmp_path / "vieja"
+    vieja.mkdir()
+    env = build_v2_env(store=FileDocumentStore(vieja, tmp_path / "tex"))
+    save_user_config(env.settings.app_data_dir, UserConfig(documents_root=str(vieja)))
+    return env, vieja
+
+
+def _config(env: V2Env) -> dict[str, object]:
+    leido: dict[str, object] = json.loads(
+        (env.settings.app_data_dir / CONFIG_FILE).read_text(encoding="utf-8")
+    )
+    return leido
+
+
+def test_guardar_otros_ajustes_conserva_la_carpeta(tmp_path: Path) -> None:
+    env, vieja = _env_con_carpeta(tmp_path)
+    with TestClient(env.app) as client:
+        resp = client.put("/api/v2/settings", json=_GUARDAR)
+        leido = client.get("/api/v2/settings").json()
+    assert resp.status_code == 200, resp.text
+    assert _config(env)["documents_root"] == str(vieja)
+    assert leido["documents_root"] == str(vieja)
+    assert env.store.root() == vieja
+
+
+def test_carpeta_nueva_se_aplica_en_caliente_sin_mover(tmp_path: Path) -> None:
+    env, vieja = _env_con_carpeta(tmp_path)
+    (vieja / "Ejercicios").mkdir()
+    (vieja / "Ejercicios" / "a.pdf").write_bytes(b"%PDF")
+    nueva = tmp_path / "nueva"
+    nueva.mkdir()
+    with TestClient(env.app) as client:
+        resp = client.put(
+            "/api/v2/settings",
+            json={**_GUARDAR, "documents_root": str(nueva), "mover_documentos": False},
+        )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["documents_root"] == str(nueva)
+    assert env.store.root() == nueva  # la generación y la API usan ya la carpeta nueva
+    assert _config(env)["documents_root"] == str(nueva)
+    assert (vieja / "Ejercicios" / "a.pdf").is_file()
+    assert not (nueva / "Ejercicios").exists()
+
+
+def test_carpeta_nueva_moviendo_documentos(tmp_path: Path) -> None:
+    env, vieja = _env_con_carpeta(tmp_path)
+    (vieja / "Ejercicios").mkdir()
+    (vieja / "Ejercicios" / "a.pdf").write_bytes(b"%PDF")
+    nueva = tmp_path / "nueva"
+    nueva.mkdir()
+    with TestClient(env.app) as client:
+        resp = client.put(
+            "/api/v2/settings",
+            json={**_GUARDAR, "documents_root": str(nueva), "mover_documentos": True},
+        )
+    assert resp.status_code == 200, resp.text
+    assert env.store.root() == nueva
+    assert (nueva / "Ejercicios" / "a.pdf").is_file()
+    assert not (vieja / "Ejercicios" / "a.pdf").exists()
+
+
+def test_fallo_al_mover_conserva_la_carpeta_vieja(tmp_path: Path) -> None:
+    env, vieja = _env_con_carpeta(tmp_path)
+    (vieja / "Ejercicios").mkdir()
+    (vieja / "Ejercicios" / "a.pdf").write_bytes(b"%PDF vieja")
+    nueva = tmp_path / "nueva"
+    (nueva / "Ejercicios").mkdir(parents=True)
+    (nueva / "Ejercicios" / "a.pdf").write_bytes(b"%PDF ya estaba")
+    with TestClient(env.app) as client:
+        resp = client.put(
+            "/api/v2/settings",
+            json={
+                **_GUARDAR,
+                "documents_root": str(nueva),
+                "mover_documentos": True,
+                "nvidia_api_key": "nvapi-no-se-guarda",
+            },
+        )
+    assert resp.status_code == 409, resp.text
+    assert "mover" in resp.json()["detail"].lower()
+    assert env.store.root() == vieja
+    assert _config(env)["documents_root"] == str(vieja)
+    assert (vieja / "Ejercicios" / "a.pdf").read_bytes() == b"%PDF vieja"
+    assert env.app.state.secret_store.get(NVIDIA_API_KEY) is None
+
+
+@pytest.mark.parametrize("caso", ["no_existe", "es_archivo", "relativa", "vacia"])
+def test_carpeta_invalida_es_422(tmp_path: Path, caso: str) -> None:
+    env, vieja = _env_con_carpeta(tmp_path)
+    (tmp_path / "archivo.txt").write_text("x", encoding="utf-8")
+    ruta = {
+        "no_existe": str(tmp_path / "no-existe"),
+        "es_archivo": str(tmp_path / "archivo.txt"),
+        "relativa": "docs/relativa",
+        "vacia": "   ",
+    }[caso]
+    with TestClient(env.app) as client:
+        resp = client.put("/api/v2/settings", json={**_GUARDAR, "documents_root": ruta})
+    assert resp.status_code == 422, resp.text
+    assert env.store.root() == vieja
+    assert _config(env)["documents_root"] == str(vieja)
+    assert not (tmp_path / "no-existe").exists()
+
+
+@pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() == 0,
+    reason="los permisos POSIX solo se comprueban sin root",
+)
+def test_carpeta_no_escribible_es_422(tmp_path: Path) -> None:
+    env, vieja = _env_con_carpeta(tmp_path)
+    solo_lectura = tmp_path / "solo-lectura"
+    solo_lectura.mkdir()
+    solo_lectura.chmod(0o500)
+    try:
+        with TestClient(env.app) as client:
+            resp = client.put(
+                "/api/v2/settings", json={**_GUARDAR, "documents_root": str(solo_lectura)}
+            )
+    finally:
+        solo_lectura.chmod(0o700)
+    assert resp.status_code == 422, resp.text
+    assert env.store.root() == vieja
+
+
+def test_misma_carpeta_no_se_vuelve_a_validar_ni_mover(tmp_path: Path) -> None:
+    env, vieja = _env_con_carpeta(tmp_path)
+    with TestClient(env.app) as client:
+        resp = client.put(
+            "/api/v2/settings",
+            json={**_GUARDAR, "documents_root": str(vieja), "mover_documentos": True},
+        )
+    assert resp.status_code == 200, resp.text
+    assert env.store.root() == vieja

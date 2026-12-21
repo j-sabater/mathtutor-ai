@@ -12,6 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from mathtutor.agent.wiring import build_v2_services
 from mathtutor.api.routes.v2 import (
     conversations_router,
+    documents_router,
     graph_router,
     proposals_router,
     settings_router,
@@ -45,6 +46,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             app.state.settings = services.settings
             app.state.llm_factory = services.llm_factory
             app.state.secret_store = store
+            app.state.document_store = services.documents
             logger.info("app_started")
             yield
     finally:
@@ -77,6 +79,7 @@ def create_app() -> FastAPI:
     app.include_router(proposals_router)
     app.include_router(student_router)
     app.include_router(graph_router)
+    app.include_router(documents_router)
     app.include_router(settings_router)
     app.include_router(ws_router)
 

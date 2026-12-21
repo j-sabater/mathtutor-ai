@@ -81,3 +81,19 @@ def test_builds_real_components_under_app_data_dir(tmp_path: Path) -> None:
     gen._resolver_runner()[0].close()  # noqa: SLF001
     # Nada se crea al construir: ni en la carpeta de documentos ni en datos.
     assert not docs.exists()
+
+
+def test_generation_shares_the_given_store(tmp_path: Path) -> None:
+    """La API y ``generar_documento`` usan el mismo almacén: cambiar la carpeta es en caliente."""
+    s = _settings(tmp_path)
+    store = FileDocumentStore(None, tmp_path / "tex")
+    gen = build_document_generation(
+        s,
+        llm_factory=AgentLLMFactory(s, _fake={OVERRIDE: FakeAgentLLM()}),
+        memory=InMemoryMemoryRepository(),
+        clock=SystemClock(),
+        templates=PromptTemplatesV2(),
+        store=store,
+    )
+    assert gen._store is store  # noqa: SLF001
+    gen._resolver_runner()[0].close()  # noqa: SLF001

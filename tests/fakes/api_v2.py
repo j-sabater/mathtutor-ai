@@ -26,6 +26,7 @@ from mathtutor.api.main import create_app
 from mathtutor.core.clock import FixedClock
 from mathtutor.core.config import Settings
 from mathtutor.core.user_config import SECRETS_FILE, FileSecretStore
+from mathtutor.documents.store import DocumentStoreSaga, FileDocumentStore
 from mathtutor.llm.agent_factory import AgentLLMFactory
 from tests.fakes.llm import FakeAgentLLM
 from tests.fakes.memory import InMemoryMemoryRepository
@@ -52,6 +53,7 @@ class V2Env:
     proposals: ProposalService
     service: ConversationService
     settings: Settings
+    store: DocumentStoreSaga
 
 
 @asynccontextmanager
@@ -60,9 +62,16 @@ async def _sin_lifespan(_: FastAPI) -> AsyncIterator[None]:
 
 
 def build_v2_env(
-    *, llm: FakeAgentLLM | None = None, documents: DocumentGenerator | None = None
+    *,
+    llm: FakeAgentLLM | None = None,
+    documents: DocumentGenerator | None = None,
+    store: DocumentStoreSaga | None = None,
 ) -> V2Env:
-    """Construye la app con el lifespan sustituido (sin Neo4j) y ``app.state`` poblado."""
+    """Construye la app con el lifespan sustituido (sin Neo4j) y ``app.state`` poblado.
+
+    ``store``: almacén de documentos compartido por la API y Ajustes; por defecto uno real sin
+    carpeta elegida (``.tex`` en la carpeta temporal de datos).
+    """
     repo = InMemoryMemoryRepository()
     repo.add_concepto("DER-01", "Derivada en un punto", 0.5)
     repo.add_concepto("DER-02", "Regla de la cadena")
@@ -96,7 +105,9 @@ def build_v2_env(
         bus,
         clock,
         proveedor="nvidia",
+        documents=documents,
     )
+    store = store or FileDocumentStore(None, settings.app_data_dir / "tex")
     app = create_app()
     app.router.lifespan_context = _sin_lifespan
     app.state.clock = clock
@@ -107,4 +118,5 @@ def build_v2_env(
     app.state.settings = settings
     app.state.llm_factory = factory
     app.state.secret_store = FileSecretStore(settings.app_data_dir / SECRETS_FILE)
-    return V2Env(app, repo, llm, bus, clock, proposals, service, settings)
+    app.state.document_store = store
+    return V2Env(app, repo, llm, bus, clock, proposals, service, settings, store)
