@@ -7,11 +7,17 @@ Es copia si se cumple **cualquiera** de las reglas:
    del ejercicio; ``expresion_principal_latex`` llega en la fase 6). Para el generado,
    ``objetivo_latex`` (en ``optimizacion``, ``planteamiento_latex[0]``). Dos límites (o
    integrales, o derivadas) solo se comparan si van al mismo punto (límites, variable).
-2. Misma estructura salvo constantes: ``srepr`` con cada ``Integer``, ``Rational`` y
-   ``Float`` sustituido por un comodín, idéntico (``x^2+3x`` y ``x^2+5x``).
-3. Similitud de enunciado > 0.8: ``difflib.SequenceMatcher`` sobre el texto normalizado
-   (minúsculas, sin LaTeX, sin números, espacios colapsados) del ``enunciado`` generado y
-   el ``enunciado_texto`` de la referencia.
+2. Misma estructura salvo constantes: árbol canónico idéntico
+   (``sympy_ops.estructura_canonica``): expandido, cada número y coeficiente, con su
+   signo y también el ``1`` implícito, es un comodín; variables renombradas; sin
+   lateralidad en los límites. ``x^2+3x`` es copia de ``x^2-5x``, ``2x^2+x`` y ``t^2+3t``.
+3. Similitud de enunciado > 0.8 (``difflib.SequenceMatcher``) entre la **prosa** del
+   ``enunciado`` generado y la del ``enunciado_texto`` de la referencia (decisión R9 del
+   controlador sobre A9): se quitan las fórmulas ``$…$`` y toda palabra con un dígito, un
+   operador, ``^`` o de una sola letra; minúsculas y espacios colapsados. Solo se aplica
+   si a la prosa generada le quedan al menos ``MIN_PALABRAS_ENUNCIADO`` palabras: los
+   enunciados de fórmula ("Calcula la integral indefinida de $5x^3-2x$") se parecen todos
+   y de ellos se encargan las reglas 1 y 2.
 
 Si la expresión de la referencia no se puede interpretar, se omiten las reglas 1 y 2 (la
 2 también necesita el árbol de la referencia) y se aplica la 3. Si la del generado no se
@@ -31,21 +37,37 @@ from mathtutor.agent.tools import sympy_ops
 from mathtutor.agent.tools.protocols import SymPyToolProtocol
 from mathtutor.agent.tools.sympy_runner import SymPyProcessRunner
 from mathtutor.documents.models import EjercicioGenerado
-from mathtutor.documents.verification import CheckResult, _con_oraculo, _Oraculo
+from mathtutor.documents.oracle import CheckResult, Oraculo, con_oraculo
 from mathtutor.domain.entities import Ejercicio
 from mathtutor.domain.value_objects import SymPyExpr
 
 #: Por encima de esta similitud de enunciado, es copia (regla 3).
 UMBRAL_ENUNCIADO = 0.8
 
-_COMANDO_LATEX = re.compile(r"\\[A-Za-z]+")
-_NO_LETRA = re.compile(r"[^\w\s]|[\d_]")
+#: Palabras de prosa que debe conservar el enunciado generado para aplicar la regla 3.
+MIN_PALABRAS_ENUNCIADO = 8
+
+_FORMULA = re.compile(r"\$[^$]*\$")
+_OPERADORES = frozenset("+-*/=^_<>\\{}|()[]")
+_BORDE = ".,;:¿?¡!()[]\"'«»"
+_NO_LETRA = re.compile(r"[^\w]|[\d_]")
 
 
 def normalizar_enunciado(texto: str) -> str:
-    """Minúsculas, sin comandos ni símbolos de LaTeX, sin números, espacios colapsados."""
-    s = _NO_LETRA.sub(" ", _COMANDO_LATEX.sub(" ", texto.lower()))
-    return " ".join(s.split())
+    """Prosa del enunciado: sin ``$…$`` ni palabras-fórmula, en minúsculas.
+
+    Se descarta toda palabra con un dígito, un operador (``+ - * / = ^ _ < > \\ { } |``,
+    o paréntesis por dentro, como ``f(x)``) o con una sola letra (``x``, ``y``).
+    """
+    palabras = []
+    for token in _FORMULA.sub(" ", texto.lower()).split():
+        t = token.strip(_BORDE)
+        if any(c.isdigit() or c in _OPERADORES for c in t):
+            continue
+        t = _NO_LETRA.sub("", t)
+        if len(t) > 1:
+            palabras.append(t)
+    return " ".join(palabras)
 
 
 def similitud_enunciado(a: str, b: str) -> float:
@@ -59,7 +81,7 @@ def _expresion_principal(generado: EjercicioGenerado) -> str | None:
     return generado.objetivo_latex
 
 
-async def _equivalentes(o: _Oraculo, a: SymPyExpr, b: SymPyExpr) -> Result[bool, str]:
+async def _equivalentes(o: Oraculo, a: SymPyExpr, b: SymPyExpr) -> Result[bool, str]:
     """Regla 1. Límites, integrales y derivadas: mismo "envoltorio" y cuerpo equivalente."""
     envoltorios = (sp.Limit, sp.Integral, sp.Derivative)
     if isinstance(a, envoltorios) or isinstance(b, envoltorios):
@@ -70,7 +92,7 @@ async def _equivalentes(o: _Oraculo, a: SymPyExpr, b: SymPyExpr) -> Result[bool,
 
 
 async def comprobar_copia(
-    o: _Oraculo, generado: EjercicioGenerado, referencia: Ejercicio
+    o: Oraculo, generado: EjercicioGenerado, referencia: Ejercicio
 ) -> CheckResult:
     """Las 3 reglas de A9 con un oráculo ya preparado (lo usa ``verificar_ejercicio``)."""
 
@@ -94,13 +116,16 @@ async def comprobar_copia(
             return copia("expresión simbólicamente equivalente")
         estructuras = []
         for expr in (gen.unwrap(), ref.unwrap()):
-            e = await o.local("estructura", sympy_ops.estructura_sin_numeros, sp.srepr(expr))
+            e = await o.local("estructura", sympy_ops.estructura_canonica, sp.srepr(expr))
             if isinstance(e, Failure):
                 return copia(f"no se puede descartar ({e.failure()})")
             estructuras.append(e.unwrap())
         if estructuras[0] == estructuras[1]:
             return copia("misma estructura, solo cambian las constantes")
 
+    prosa = normalizar_enunciado(generado.enunciado)
+    if len(prosa.split()) < MIN_PALABRAS_ENUNCIADO:
+        return CheckResult(nombre="anticopia", ok=True)
     similitud = similitud_enunciado(generado.enunciado, referencia.enunciado_texto)
     if similitud > UMBRAL_ENUNCIADO:
         return copia(f"enunciado demasiado parecido (similitud {similitud:.2f})")
@@ -120,10 +145,10 @@ async def es_copia(
     Nunca lanza: un error inesperado es un check fallido.
     """
 
-    async def comprobar(o: _Oraculo) -> list[CheckResult]:
+    async def comprobar(o: Oraculo) -> list[CheckResult]:
         return [await comprobar_copia(o, generado, referencia)]
 
-    (check,) = await _con_oraculo(sympy, timeout_s, runner, comprobar, "anticopia")
-    if check.nombre != "anticopia":  # error interno: ``_con_oraculo`` da ``bien_planteado``
+    (check,) = await con_oraculo(sympy, timeout_s, runner, comprobar, "anticopia")
+    if check.nombre != "anticopia":  # error interno: ``con_oraculo`` da ``bien_planteado``
         return CheckResult(nombre="anticopia", ok=False, detalle=check.detalle)
     return check

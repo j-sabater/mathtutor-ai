@@ -6,6 +6,9 @@ en el docstring de ``mathtutor.documents.verification``.
 
 from __future__ import annotations
 
+import asyncio
+import time
+
 import pytest
 
 from mathtutor.agent.tools.sympy_runner import SymPyProcessRunner
@@ -319,3 +322,36 @@ async def test_error_tipico_mal_planteado_falla(error: str, correccion: str, mot
 
     fallidos = [c for c in checks if not c.ok]
     assert fallidos and fallidos[0].nombre == motivo, checks
+
+
+# ── Entradas adversarias: nada pesado en el bucle de eventos ───────────
+
+
+@pytest.mark.parametrize(
+    ("tipo", "latex"),
+    [
+        ("asintota_oblicua", "y = (x+1)^{3000}"),  # expandir: decenas de segundos
+        ("crecimiento", r"(-\infty, \sin(10^{20}) - (1+\sqrt{2})^{900})"),
+    ],
+)
+async def test_afirmacion_adversaria_no_bloquea_el_bucle(tipo: str, latex: str) -> None:
+    latidos = 0
+
+    async def latido() -> None:
+        nonlocal latidos
+        while True:
+            await asyncio.sleep(0.05)
+            latidos += 1
+
+    tarea = asyncio.create_task(latido())
+    inicio = time.monotonic()
+    ej = _estudio(r"\frac{x^{2}}{x-1}", [(tipo, latex)])
+    try:
+        v = await verificar_ejercicio(ej, _TOOL, [], timeout_s=2.0)
+    finally:
+        tarea.cancel()
+    transcurrido = time.monotonic() - inicio
+
+    assert not v.verificado
+    assert transcurrido < 12, transcurrido
+    assert latidos >= transcurrido / 0.05 * 0.5  # el bucle siguió vivo

@@ -24,7 +24,7 @@ from mathtutor.agent.tools.sympy_tool import Latex2SymPyTool
 from mathtutor.documents.models import EjercicioGenerado, PasoSolucion, TipoEjercicioDoc
 from mathtutor.documents.verification import (
     CheckResult,
-    _es_numero_finito,
+    es_numero_finito,
     verificar_ejercicio,
 )
 
@@ -360,9 +360,9 @@ async def test_integral_definida_raiz_cubica_real() -> None:
 
 
 async def test_valor_complejo_no_es_numero_finito() -> None:
-    assert not _es_numero_finito(sp.I)
-    assert not _es_numero_finito(1 + 2 * sp.I)
-    assert _es_numero_finito(sp.Rational(14, 3))
+    assert not es_numero_finito(sp.I)
+    assert not es_numero_finito(1 + 2 * sp.I)
+    assert es_numero_finito(sp.Rational(14, 3))
 
 
 # ── Nunca lanza ────────────────────────────────────────────────────────

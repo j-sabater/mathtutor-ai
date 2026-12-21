@@ -84,11 +84,8 @@ fallido con "timeout" en el detalle, nunca una excepción ni un turno colgado.
 
 from __future__ import annotations
 
-import asyncio
 import re
-from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any, Literal, TypeVar
 
 import structlog
 import sympy as sp
@@ -96,37 +93,42 @@ from pydantic import BaseModel, ConfigDict
 from returns.result import Failure, Result, Success
 
 from mathtutor.agent.tools import sympy_ops
-from mathtutor.agent.tools.protocols import (
-    DiffRequest,
-    EqualsRequest,
-    IntegrateRequest,
-    LimitRequest,
-    ParseLatexRequest,
-    ParseLatexResponse,
-    SimplifyRequest,
-    SymPyError,
-    SymPyToolProtocol,
-)
+from mathtutor.agent.tools.protocols import SymPyToolProtocol
 from mathtutor.agent.tools.sympy_runner import SymPyProcessRunner
+from mathtutor.documents.anticopy import comprobar_copia
 from mathtutor.documents.models import EjercicioGenerado, ErrorTipico
+from mathtutor.documents.notation import (
+    Conjunto,
+    es_vacio,
+    igualdad,
+    leer_asintota,
+    leer_conjunto,
+    leer_punto,
+    leer_restriccion,
+)
+from mathtutor.documents.oracle import (
+    SIN_EVALUAR,
+    CheckResult,
+    Direccion,
+    NombreCheck,
+    Oraculo,
+    con_oraculo,
+    es_numero_finito,
+    mal_planteado,
+    raices_impares_reales,
+)
 from mathtutor.domain.entities import Ejercicio
 from mathtutor.domain.value_objects import SymPyExpr
 
+__all__ = [
+    "CheckResult",
+    "VerificacionEjercicio",
+    "es_numero_finito",
+    "verificar_ejercicio",
+    "verificar_error_tipico",
+]
+
 logger = structlog.get_logger(__name__)
-
-T = TypeVar("T")
-
-NombreCheck = Literal["bien_planteado", "solucion", "paso", "metodo_bachillerato", "anticopia"]
-Direccion = Literal["+", "-", "+-"]
-
-
-class CheckResult(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    nombre: NombreCheck
-    ok: bool
-    detalle: str = ""
-    paso_indice: int | None = None
 
 
 class VerificacionEjercicio(BaseModel):
@@ -180,20 +182,6 @@ _NO_DERIVABLES = frozenset(
     | {"Max", "Min"}
 )
 
-_SIN_EVALUAR = (sp.Limit, sp.Integral, sp.Derivative)
-
-#: Expresiones que solo son iguales "a trozos": se comparan en ``x > 0`` y en ``x < 0``.
-_A_TROZOS = (sp.Abs, sp.sign, sp.Piecewise)
-
-
-#: Nombres que ``latex2sympy2`` usa como dirección de ``Limit`` (no son variables).
-_DIRECCIONES = frozenset({"+", "-", "+-"})
-
-#: ``\lim_{x \to 0^+}`` → ``\lim_{x \to 0^{+}}`` (``latex2sympy2`` solo acepta la forma con llaves).
-_SIGNO_SIN_LLAVES = re.compile(r"\^\s*([+-])(?=\s*(?:\}|\\|$))")
-_SUBINDICE_LIM = re.compile(r"\\lim(?:\\limits)?\s*_\s*\{((?:[^{}]|\{[^{}]*\})*)\}")
-_SIGNO_LATERAL = re.compile(r"\^\s*\{?\s*([+-])\s*\}?\s*$")
-
 
 # ── Resultados de check ────────────────────────────────────────────────
 
@@ -208,10 +196,6 @@ def _check(
     return CheckResult(nombre=nombre, ok=True, paso_indice=paso_indice)
 
 
-def _mal_planteado(detalle: str) -> list[CheckResult]:
-    return [CheckResult(nombre="bien_planteado", ok=False, detalle=detalle)]
-
-
 # ── Utilidades simbólicas locales (baratas, sin cálculo pesado) ───────
 
 
@@ -222,48 +206,10 @@ def _funciones(expr: SymPyExpr) -> set[str]:
     return nombres
 
 
-def _es_numero_finito(expr: SymPyExpr) -> bool:
-    """Número real finito (sin variables, infinitos ni operaciones pendientes)."""
-    return bool(
-        isinstance(expr, sp.Expr)
-        and not expr.free_symbols
-        and not expr.has(sp.nan, sp.zoo, sp.oo, -sp.oo, sp.AccumBounds, *_SIN_EVALUAR)
-        and expr.is_finite is True
-        and expr.is_real is True
-    )
-
-
 def _valor_de_limite_valido(expr: SymPyExpr) -> bool:
     if expr in (sp.oo, -sp.oo):
         return True
-    return _es_numero_finito(expr)
-
-
-def _es_infinito_o_raro(expr: SymPyExpr) -> bool:
-    return bool(expr.has(sp.oo, -sp.oo, sp.zoo, sp.nan, sp.AccumBounds))
-
-
-def _realizar(expr: SymPyExpr) -> SymPyExpr:
-    """Todas las variables pasan a ser reales (también las ligadas de ``\\int``/``\\lim``)."""
-    reales = {
-        s: sp.Symbol(s.name, real=True) for s in expr.atoms(sp.Symbol) if s.name not in _DIRECCIONES
-    }
-    return expr.xreplace(reales)
-
-
-def _es_raiz_impar(e: SymPyExpr) -> bool:
-    return bool(
-        e.is_Pow
-        and e.exp.is_Rational
-        and e.exp.q > 1
-        and e.exp.q % 2 == 1
-        and e.base.is_nonnegative is not True
-    )
-
-
-def _raices_reales(expr: SymPyExpr) -> SymPyExpr:
-    """``x^{p/q}`` con ``q`` impar → raíz real (SymPy usa la raíz compleja principal)."""
-    return expr.replace(_es_raiz_impar, lambda e: sp.real_root(e.base, e.exp.q) ** e.exp.p)
+    return es_numero_finito(expr)
 
 
 def _log_abs_a_log(expr: SymPyExpr) -> SymPyExpr:
@@ -286,45 +232,6 @@ def _sin_abs(expr: SymPyExpr) -> SymPyExpr:
     return expr.replace(sp.Abs, lambda v: v)
 
 
-def _direccion(signo: str | None, punto: SymPyExpr) -> Direccion:
-    if punto == sp.oo:
-        return "-"
-    if punto == -sp.oo:
-        return "+"
-    if signo == "+":
-        return "+"
-    if signo == "-":
-        return "-"
-    return "+-"
-
-
-def _signo_lateral(latex: str) -> Result[str | None, str]:
-    """Signo lateral común a todos los ``\\lim`` del LaTeX (``None`` = bilateral)."""
-    signos: set[str | None] = set()
-    for sub in _SUBINDICE_LIM.findall(_SIGNO_SIN_LLAVES.sub(r"^{\1}", latex)):
-        m = _SIGNO_LATERAL.search(sub)
-        signos.add(m.group(1) if m else None)
-    if len(signos) > 1:
-        return Failure("límites con lateralidades distintas en la misma expresión")
-    return Success(next(iter(signos), None))
-
-
-def _fijar_direccion(expr: SymPyExpr, latex: str) -> Result[SymPyExpr, str]:
-    """Sustituye la dirección que pone ``latex2sympy2`` (siempre ``+``) por la del LaTeX."""
-    if not expr.has(sp.Limit):
-        return Success(expr)
-    signo = _signo_lateral(latex)
-    if isinstance(signo, Failure):
-        return Failure(signo.failure())
-    s = signo.unwrap()
-    return Success(
-        expr.replace(
-            lambda e: isinstance(e, sp.Limit),
-            lambda e: sp.Limit(e.args[0], e.args[1], e.args[2], dir=_direccion(s, e.args[2])),
-        )
-    )
-
-
 def _variables_permitidas(expr: SymPyExpr, permitidas: set[str]) -> Result[None, str]:
     extra = {s.name for s in expr.free_symbols} - permitidas
     if extra:
@@ -334,7 +241,7 @@ def _variables_permitidas(expr: SymPyExpr, permitidas: set[str]) -> Result[None,
 
 def _resultado_cerrado(expr: SymPyExpr) -> Result[None, str]:
     """La solución no puede ser el propio enunciado: nada de ``\\lim``/``\\int``/``d/dx``."""
-    if expr.has(*_SIN_EVALUAR):
+    if expr.has(*SIN_EVALUAR):
         return Failure("la solución deja límites, derivadas o integrales sin resolver")
     return Success(None)
 
@@ -342,147 +249,7 @@ def _resultado_cerrado(expr: SymPyExpr) -> Result[None, str]:
 # ── Oráculo con timeout ────────────────────────────────────────────────
 
 
-class _Oraculo:
-    """Envuelve ``SymPyToolProtocol``: timeout por llamada y errores como texto."""
-
-    def __init__(
-        self, sympy: SymPyToolProtocol, timeout_s: float, runner: SymPyProcessRunner
-    ) -> None:
-        self._sympy = sympy
-        self._timeout = timeout_s
-        self._runner = runner
-
-    def _timeout_msg(self, op: str) -> str:
-        return f"timeout de SymPy ({self._timeout:g} s) en {op}"
-
-    async def _preparar(self) -> Result[None, str]:
-        """Arranca el proceso de SymPy fuera del timeout de cada operación."""
-        try:
-            await self._runner.iniciar()
-        except Exception as e:
-            return Failure(f"no arranca el proceso de SymPy: {e}")
-        return Success(None)
-
-    async def _llamar(
-        self, op: str, llamada: Callable[[], Awaitable[Result[T, SymPyError]]]
-    ) -> Result[T, str]:
-        listo = await self._preparar()
-        if isinstance(listo, Failure):
-            return Failure(listo.failure())
-        try:
-            resultado = await asyncio.wait_for(llamada(), self._timeout)
-        except TimeoutError:
-            logger.warning("sympy_timeout", operacion=op, timeout_s=self._timeout)
-            return Failure(self._timeout_msg(op))
-        if isinstance(resultado, Failure):
-            err = resultado.failure()
-            if err.code == "TIMEOUT":
-                return Failure(self._timeout_msg(op))
-            return Failure(f"{op}: {err.message}")
-        return Success(resultado.unwrap())
-
-    async def local(self, op: str, fn: Callable[..., T], *args: Any) -> Result[T, str]:
-        """Operación de ``sympy_ops`` fuera del protocolo, en el mismo proceso aparte."""
-        listo = await self._preparar()
-        if isinstance(listo, Failure):
-            return Failure(listo.failure())
-        try:
-            ok, valor = await self._runner.run(
-                sympy_ops.capturar, fn, *args, timeout_s=self._timeout
-            )
-        except TimeoutError:
-            logger.warning("sympy_timeout", operacion=op, timeout_s=self._timeout)
-            return Failure(self._timeout_msg(op))
-        except Exception as e:  # proceso de trabajo roto
-            return Failure(f"{op}: {e}")
-        if not ok:
-            return Failure(f"{op}: {valor}")
-        return Success(valor)
-
-    async def _expr(
-        self, op: str, llamada: Callable[[], Awaitable[Result[ParseLatexResponse, SymPyError]]]
-    ) -> Result[SymPyExpr, str]:
-        r = await self._llamar(op, llamada)
-        if isinstance(r, Failure):
-            return Failure(r.failure())
-        return Success(sp.sympify(r.unwrap().expr_serialized))
-
-    async def parse(self, latex: str, *, raices_reales: bool = True) -> Result[SymPyExpr, str]:
-        normalizado = _SIGNO_SIN_LLAVES.sub(r"^{\1}", latex)
-        req = ParseLatexRequest(latex=normalizado)
-        r = await self._expr("parse_latex", lambda: self._sympy.parse_latex(req))
-        if isinstance(r, Failure):
-            return Failure(f"LaTeX no interpretable ({latex!r}): {r.failure()}")
-        expr = r.unwrap()
-        if not isinstance(expr, sp.Expr):
-            return Failure(f"no es una expresión (¿un '=' o un conjunto?): {latex!r}")
-        fijada = _fijar_direccion(_realizar(expr), normalizado)
-        if isinstance(fijada, Failure) or not raices_reales:
-            return fijada
-        return Success(_raices_reales(fijada.unwrap()))
-
-    async def diff(self, expr: SymPyExpr, var: SymPyExpr) -> Result[SymPyExpr, str]:
-        req = DiffRequest(expr_serialized=sp.srepr(expr), variable=var.name)
-        return await self._expr("diff", lambda: self._sympy.diff(req))
-
-    async def integrate(
-        self,
-        expr: SymPyExpr,
-        var: SymPyExpr,
-        limites: tuple[SymPyExpr, SymPyExpr] | None = None,
-    ) -> Result[SymPyExpr, str]:
-        req = IntegrateRequest(
-            expr_serialized=sp.srepr(expr),
-            variable=var.name,
-            limits=(sp.srepr(limites[0]), sp.srepr(limites[1])) if limites else None,
-        )
-        return await self._expr("integrate", lambda: self._sympy.integrate(req))
-
-    async def limit(
-        self, expr: SymPyExpr, var: SymPyExpr, punto: SymPyExpr, direccion: Direccion
-    ) -> Result[SymPyExpr, str]:
-        req = LimitRequest(
-            expr_serialized=sp.srepr(expr),
-            variable=var.name,
-            point=sp.srepr(punto),
-            dir=direccion,
-        )
-        return await self._expr("limit", lambda: self._sympy.limit(req))
-
-    async def simplify(self, expr: SymPyExpr) -> Result[SymPyExpr, str]:
-        req = SimplifyRequest(expr_serialized=sp.srepr(expr))
-        return await self._expr("simplify", lambda: self._sympy.simplify(req))
-
-    async def _equals(self, a: SymPyExpr, b: SymPyExpr) -> Result[bool, str]:
-        req = EqualsRequest(
-            expr1_serialized=sp.srepr(a), expr2_serialized=sp.srepr(b), method="symbolic"
-        )
-        r = await self._llamar("equals", lambda: self._sympy.equals(req))
-        if isinstance(r, Failure):
-            return Failure(r.failure())
-        return Success(r.unwrap().are_equal)
-
-    async def iguales(self, a: SymPyExpr, b: SymPyExpr) -> Result[bool, str]:
-        """``a ≡ b``. Con infinitos o valores raros, solo igualdad estructural.
-
-        Con ``|x|``, ``sign`` o trozos, ``simplify`` no basta (``sign(x)/|x| - 1/x`` no da 0):
-        se comprueba por separado en ``x > 0`` y en ``x < 0``.
-        """
-        if _es_infinito_o_raro(a) or _es_infinito_o_raro(b):
-            return Success(bool(a == b) and not a.has(sp.nan, sp.zoo, sp.AccumBounds))
-        variables = a.free_symbols | b.free_symbols
-        if len(variables) == 1 and (a.has(*_A_TROZOS) or b.has(*_A_TROZOS)):
-            (v,) = variables
-            t = sp.Symbol(f"{v.name}_t", positive=True)
-            for sustituto in (t, -t):
-                r = await self._equals(a.xreplace({v: sustituto}), b.xreplace({v: sustituto}))
-                if isinstance(r, Failure) or not r.unwrap():
-                    return r
-            return Success(True)
-        return await self._equals(a, b)
-
-
-async def _comparar(o: _Oraculo, a: SymPyExpr, b: SymPyExpr, que: str) -> Result[None, str]:
+async def _comparar(o: Oraculo, a: SymPyExpr, b: SymPyExpr, que: str) -> Result[None, str]:
     r = await o.iguales(a, b)
     if isinstance(r, Failure):
         return Failure(r.failure())
@@ -495,7 +262,7 @@ async def _comparar(o: _Oraculo, a: SymPyExpr, b: SymPyExpr, que: str) -> Result
 
 
 async def _paso_limite(
-    o: _Oraculo, latex: str, var: SymPyExpr, punto: SymPyExpr, d: Direccion, valor: SymPyExpr
+    o: Oraculo, latex: str, var: SymPyExpr, punto: SymPyExpr, d: Direccion, valor: SymPyExpr
 ) -> Result[None, str]:
     r = await o.parse(latex)
     if isinstance(r, Failure):
@@ -510,7 +277,7 @@ async def _paso_limite(
     return await _comparar(o, v.unwrap(), valor, "el paso no tiene el mismo límite")
 
 
-async def _solucion_limite(o: _Oraculo, latex: str, valor: SymPyExpr) -> Result[None, str]:
+async def _solucion_limite(o: Oraculo, latex: str, valor: SymPyExpr) -> Result[None, str]:
     r = await o.parse(latex)
     if isinstance(r, Failure):
         return Failure(r.failure())
@@ -524,30 +291,30 @@ async def _solucion_limite(o: _Oraculo, latex: str, valor: SymPyExpr) -> Result[
     return await _comparar(o, s, valor, "la solución no es el límite")
 
 
-async def _verificar_limite(ej: EjercicioGenerado, o: _Oraculo) -> list[CheckResult]:
+async def _verificar_limite(ej: EjercicioGenerado, o: Oraculo) -> list[CheckResult]:
     r = await o.parse(ej.objetivo_latex)
     if isinstance(r, Failure):
-        return _mal_planteado(r.failure())
+        return mal_planteado(r.failure())
     obj = r.unwrap()
     if not isinstance(obj, sp.Limit):
-        return _mal_planteado("el objetivo debe ser \\lim_{x \\to a} f(x)")
+        return mal_planteado("el objetivo debe ser \\lim_{x \\to a} f(x)")
     f, var, punto, d = obj.args[0], obj.args[1], obj.args[2], str(obj.args[3])
     direccion: Direccion = "+" if d == "+" else "-" if d == "-" else "+-"
-    if f.free_symbols != {var} or f.has(*_SIN_EVALUAR):
-        return _mal_planteado(f"f(x) debe depender solo de {var} y no anidar límites/integrales")
-    if punto.free_symbols or not (_es_numero_finito(punto) or punto in (sp.oo, -sp.oo)):
-        return _mal_planteado(f"punto del límite no válido: {sp.sstr(punto)}")
+    if f.free_symbols != {var} or f.has(*SIN_EVALUAR):
+        return mal_planteado(f"f(x) debe depender solo de {var} y no anidar límites/integrales")
+    if punto.free_symbols or not (es_numero_finito(punto) or punto in (sp.oo, -sp.oo)):
+        return mal_planteado(f"punto del límite no válido: {sp.sstr(punto)}")
 
     valor_r = await o.limit(f, var, punto, direccion)
     if isinstance(valor_r, Failure):
-        return _mal_planteado(f"el límite no se puede calcular: {valor_r.failure()}")
+        return mal_planteado(f"el límite no se puede calcular: {valor_r.failure()}")
     valor = valor_r.unwrap()
     if not _valor_de_limite_valido(valor):
-        return _mal_planteado(f"el límite no existe (SymPy da {sp.sstr(valor)})")
+        return mal_planteado(f"el límite no existe (SymPy da {sp.sstr(valor)})")
 
     sustituido = f.xreplace({var: punto})
-    if _es_numero_finito(sustituido):
-        return _mal_planteado(
+    if es_numero_finito(sustituido):
+        return mal_planteado(
             f"sustitución directa da {sp.sstr(sustituido)}: no hay indeterminación que resolver"
         )
 
@@ -564,7 +331,7 @@ async def _verificar_limite(ej: EjercicioGenerado, o: _Oraculo) -> list[CheckRes
 
 
 async def _equivale_a(
-    o: _Oraculo,
+    o: Oraculo,
     latex: str,
     objetivo: SymPyExpr,
     var: SymPyExpr,
@@ -586,27 +353,27 @@ async def _equivale_a(
     return await _comparar(o, expr, objetivo, que)
 
 
-async def _verificar_derivada(ej: EjercicioGenerado, o: _Oraculo) -> list[CheckResult]:
+async def _verificar_derivada(ej: EjercicioGenerado, o: Oraculo) -> list[CheckResult]:
     r = await o.parse(ej.objetivo_latex)
     if isinstance(r, Failure):
-        return _mal_planteado(r.failure())
+        return mal_planteado(r.failure())
     f = r.unwrap()
-    if f.has(*_SIN_EVALUAR) or f.atoms(sp.core.function.AppliedUndef):
-        return _mal_planteado("el objetivo debe ser la función a derivar, sin d/dx ni f(x) =")
+    if f.has(*SIN_EVALUAR) or f.atoms(sp.core.function.AppliedUndef):
+        return mal_planteado("el objetivo debe ser la función a derivar, sin d/dx ni f(x) =")
     if len(f.free_symbols) != 1:
-        return _mal_planteado("la función debe tener exactamente una variable")
+        return mal_planteado("la función debe tener exactamente una variable")
     (var,) = f.free_symbols
     no_derivables = _funciones(f) & _NO_DERIVABLES
     if no_derivables:
-        return _mal_planteado(
+        return mal_planteado(
             f"función con puntos no derivables: {', '.join(sorted(no_derivables))}"
         )
     d = await o.diff(f, var)
     if isinstance(d, Failure):
-        return _mal_planteado(d.failure())
+        return mal_planteado(d.failure())
     derivada = d.unwrap()
     if derivada.has(sp.Derivative):
-        return _mal_planteado("SymPy no puede derivar la función")
+        return mal_planteado("SymPy no puede derivar la función")
 
     checks = [CheckResult(nombre="bien_planteado", ok=True)]
     checks.append(
@@ -643,7 +410,7 @@ class _Integrando:
     limites: tuple[SymPyExpr, SymPyExpr] | None = None  # None = toda la recta
 
 
-async def _es_primitiva(o: _Oraculo, crudo: SymPyExpr, g: _Integrando) -> Result[None, str]:
+async def _es_primitiva(o: Oraculo, crudo: SymPyExpr, g: _Integrando) -> Result[None, str]:
     """``d/dx F ≡ integrando`` (salvo constante ``C``) y ``F`` sin saltos.
 
     ``crudo`` es la candidata sin transformar raíces impares. Siempre se exige que sea
@@ -651,7 +418,7 @@ async def _es_primitiva(o: _Oraculo, crudo: SymPyExpr, g: _Integrando) -> Result
     ``x^2 + \\frac{x^2-1}{x-1} - x`` tienen la derivada correcta fuera de un punto, pero
     no son primitivas; ``\\ln|x|`` sí lo es de ``1/x``, que tampoco es continua en 0.
     """
-    expr = _raices_reales(crudo)
+    expr = raices_impares_reales(crudo)
     permitido = _variables_permitidas(expr, {g.var.name, "C"})
     if isinstance(permitido, Failure):
         return permitido
@@ -691,26 +458,26 @@ def _integral(obj: SymPyExpr, definida: bool) -> Result[tuple[SymPyExpr, SymPyEx
     if (len(limite) == 3) != definida:
         return Failure(f"el objetivo debe ser {forma}")
     g, var = obj.function, limite[0]
-    if not g.free_symbols <= {var} or g.has(*_SIN_EVALUAR):
+    if not g.free_symbols <= {var} or g.has(*SIN_EVALUAR):
         return Failure(f"el integrando debe depender solo de {var}")
     return Success((g, var))
 
 
-async def _verificar_integral(ej: EjercicioGenerado, o: _Oraculo) -> list[CheckResult]:
+async def _verificar_integral(ej: EjercicioGenerado, o: Oraculo) -> list[CheckResult]:
     r = await o.parse(ej.objetivo_latex, raices_reales=False)
     if isinstance(r, Failure):
-        return _mal_planteado(r.failure())
+        return mal_planteado(r.failure())
     partes = _integral(r.unwrap(), definida=False)
     if isinstance(partes, Failure):
-        return _mal_planteado(partes.failure())
+        return mal_planteado(partes.failure())
     g_principal, var = partes.unwrap()
-    g = _Integrando(real=_raices_reales(g_principal), principal=g_principal, var=var)
+    g = _Integrando(real=raices_impares_reales(g_principal), principal=g_principal, var=var)
     primitiva = await o.integrate(g.real, var)
     if isinstance(primitiva, Failure):
-        return _mal_planteado(primitiva.failure())
+        return mal_planteado(primitiva.failure())
     elemental = _primitiva_elemental(primitiva.unwrap())
     if isinstance(elemental, Failure):
-        return _mal_planteado(elemental.failure())
+        return mal_planteado(elemental.failure())
 
     async def primitiva_de(latex: str, *, es_solucion: bool) -> Result[None, str]:
         p = await o.parse(latex, raices_reales=False)
@@ -731,7 +498,7 @@ async def _verificar_integral(ej: EjercicioGenerado, o: _Oraculo) -> list[CheckR
 
 
 async def _bien_planteada_definida(
-    ej: EjercicioGenerado, o: _Oraculo
+    ej: EjercicioGenerado, o: Oraculo
 ) -> Result[tuple[_Integrando, SymPyExpr], str]:
     """Devuelve (integrando, valor exacto) si la integral está bien planteada."""
     # Sin transformar las raíces impares: ``continuous_domain`` ya las trata como reales
@@ -745,7 +512,7 @@ async def _bien_planteada_definida(
         return Failure(partes.failure())
     g_principal, var = partes.unwrap()
     a, b = obj.limits[0][1], obj.limits[0][2]
-    if not (_es_numero_finito(a) and _es_numero_finito(b)) or a == b:
+    if not (es_numero_finito(a) and es_numero_finito(b)) or a == b:
         return Failure("los límites de integración deben ser números reales finitos distintos")
 
     continua = await o.local(
@@ -761,7 +528,7 @@ async def _bien_planteada_definida(
     if not continua.unwrap():
         return Failure(f"el integrando no es continuo en [{sp.sstr(a)}, {sp.sstr(b)}]")
 
-    g = _raices_reales(g_principal)
+    g = raices_impares_reales(g_principal)
     primitiva = await o.integrate(g, var)
     if isinstance(primitiva, Failure):
         return Failure(primitiva.failure())
@@ -774,7 +541,7 @@ async def _bien_planteada_definida(
     if isinstance(valor_r, Failure):
         return Failure(valor_r.failure())
     valor = valor_r.unwrap()
-    if not _es_numero_finito(valor):
+    if not es_numero_finito(valor):
         return Failure(f"la integral no tiene un valor real finito (SymPy da {sp.sstr(valor)})")
 
     barrow = F.xreplace({var: b}) - F.xreplace({var: a})
@@ -784,10 +551,10 @@ async def _bien_planteada_definida(
     return Success((_Integrando(real=g, principal=g_principal, var=var, limites=(a, b)), valor))
 
 
-async def _verificar_integral_definida(ej: EjercicioGenerado, o: _Oraculo) -> list[CheckResult]:
+async def _verificar_integral_definida(ej: EjercicioGenerado, o: Oraculo) -> list[CheckResult]:
     planteada = await _bien_planteada_definida(ej, o)
     if isinstance(planteada, Failure):
-        return _mal_planteado(planteada.failure())
+        return mal_planteado(planteada.failure())
     g, valor = planteada.unwrap()
 
     async def es_valor(expr: SymPyExpr) -> Result[None, str]:
@@ -812,7 +579,7 @@ async def _verificar_integral_definida(ej: EjercicioGenerado, o: _Oraculo) -> li
         crudo = p.unwrap()
         if g.var in crudo.free_symbols:
             return await _es_primitiva(o, crudo, g)
-        return await es_valor(_raices_reales(crudo))
+        return await es_valor(raices_impares_reales(crudo))
 
     checks = [CheckResult(nombre="bien_planteado", ok=True)]
     checks.append(_check("solucion", await solucion(ej.solucion_latex)))
@@ -821,189 +588,13 @@ async def _verificar_integral_definida(ej: EjercicioGenerado, o: _Oraculo) -> li
     return checks
 
 
-# ── Lectura de notación: conjuntos, puntos, ecuaciones, restricciones ──
-
-
-_DELIMITADORES = re.compile(r"\\(?:left|right|[bB]igg?[lr]?)\s*(?=[()\[\]|]|\\\{|\\\})")
-_ESPACIADOS = re.compile(r"\\(?:[,;:! ]|quad|qquad)")
-_VACIO = re.compile(r"^(?:\\emptyset|\\varnothing|\\\{\s*\\\})$")
-_REALES = r"\\mathbb\s*\{?\s*R\s*\}?"
-_SOLO_REALES = re.compile(rf"^{_REALES}$")
-_REALES_MENOS = re.compile(rf"^{_REALES}\s*(?:\\setminus|\\backslash|-)\s*(\\\{{.*\\\}})$")
-_RELACION = re.compile(r"(\\(?:leqslant|geqslant|leq|geq|le|ge|lt|gt)(?![A-Za-z])|<|>)")
-_MENOR = {"<": "<", r"\lt": "<", r"\le": "<=", r"\leq": "<=", r"\leqslant": "<="}
-_MAYOR = {">": ">", r"\gt": ">", r"\ge": ">=", r"\geq": ">=", r"\geqslant": ">="}
 _OBJETIVO_OPT = re.compile(r"^\\?(max|min)$")
-
-
-def _limpiar(latex: str) -> str:
-    """Quita ``\\left``/``\\right`` y espaciados, y colapsa espacios."""
-    s = _ESPACIADOS.sub(" ", _DELIMITADORES.sub("", latex))
-    return " ".join(s.split())
-
-
-def _partir(s: str, sep: str = ",") -> list[str]:
-    """Parte ``s`` por ``sep`` fuera de paréntesis, corchetes y llaves."""
-    partes: list[str] = []
-    nivel, actual = 0, ""
-    for ch in s:
-        if ch in "([{":
-            nivel += 1
-        elif ch in ")]}":
-            nivel -= 1
-        if ch == sep and nivel == 0:
-            partes.append(actual.strip())
-            actual = ""
-        else:
-            actual += ch
-    partes.append(actual.strip())
-    return partes
-
-
-def _igualdad(latex: str) -> tuple[str, str] | None:
-    """``A = B`` → ``(A, B)``; ``None`` si no hay exactamente un ``=``."""
-    partes = latex.split("=")
-    if len(partes) != 2 or not partes[0].strip() or not partes[1].strip():
-        return None
-    return partes[0].strip(), partes[1].strip()
-
-
-async def _numero(o: _Oraculo, latex: str, *, infinito: bool = False) -> Result[SymPyExpr, str]:
-    """Número real (``±\\infty`` solo si ``infinito``)."""
-    s = latex.strip().removeprefix("+").strip()
-    if not s or "=" in s:
-        return Failure(f"no es un número: {latex!r}")
-    r = await o.parse(s)
-    if isinstance(r, Failure):
-        return r
-    v = r.unwrap()
-    if v in (sp.oo, -sp.oo) and infinito:
-        return Success(v)
-    if not _es_numero_finito(v):
-        return Failure(f"no es un número real: {latex!r}")
-    return Success(v)
-
-
-async def _finito(o: _Oraculo, latex: str) -> Result[SymPyExpr, str]:
-    """``\\{a, b\\}`` → ``FiniteSet(a, b)``."""
-    valores = []
-    for parte in _partir(latex[2:-2]):
-        n = await _numero(o, parte)
-        if isinstance(n, Failure):
-            return n
-        valores.append(n.unwrap())
-    return Success(sp.FiniteSet(*valores))
-
-
-async def _intervalo(o: _Oraculo, latex: str) -> Result[SymPyExpr, str]:
-    """``(a, b)``, ``[a, b]``, ``[a, b)``, ``(a, b]``; extremos ``±\\infty`` abiertos."""
-    if len(latex) < 2 or latex[0] not in "([" or latex[-1] not in ")]":
-        return Failure(f"intervalo no reconocido: {latex!r}")
-    partes = _partir(latex[1:-1])
-    if len(partes) != 2:
-        return Failure(f"intervalo no reconocido: {latex!r}")
-    extremos = []
-    for parte in partes:
-        n = await _numero(o, parte, infinito=True)
-        if isinstance(n, Failure):
-            return n
-        extremos.append(n.unwrap())
-    a, b = extremos
-    abierto_izq, abierto_der = latex[0] == "(", latex[-1] == ")"
-    if (a == -sp.oo and not abierto_izq) or (b == sp.oo and not abierto_der):
-        return Failure(f"un extremo infinito va siempre abierto: {latex!r}")
-    if a in (sp.oo,) or b in (-sp.oo,) or not bool((b - a).is_extended_positive):
-        return Failure(f"intervalo vacío o mal ordenado: {latex!r}")
-    return Success(sp.Interval(a, b, abierto_izq, abierto_der))
-
-
-async def _conjunto(o: _Oraculo, latex: str) -> Result[SymPyExpr, str]:
-    """Unión (``\\cup``) de intervalos y de ``\\{…\\}``; ``\\mathbb{R}``; ``\\emptyset``.
-
-    ``\\mathbb{R} \\setminus \\{…\\}`` es ℝ sin esos puntos.
-    """
-    s = _limpiar(latex)
-    if _VACIO.match(s):
-        return Success(sp.S.EmptySet)
-    piezas = []
-    for parte in (p.strip() for p in re.split(r"\\cup(?![A-Za-z])", s)):
-        menos = _REALES_MENOS.match(parte)
-        if _SOLO_REALES.match(parte):
-            r: Result[SymPyExpr, str] = Success(sp.S.Reals)
-        elif menos:
-            fuera = await _finito(o, menos.group(1))
-            r = fuera.map(lambda f: sp.Complement(sp.S.Reals, f))
-        elif parte.startswith("\\{") and parte.endswith("\\}"):
-            r = await _finito(o, parte)
-        else:
-            r = await _intervalo(o, parte)
-        if isinstance(r, Failure):
-            return r
-        piezas.append(r.unwrap())
-    return Success(sp.Union(*piezas))
-
-
-async def _punto(o: _Oraculo, latex: str) -> Result[SymPyExpr, str]:
-    """``(a, b)`` → ``Tuple(a, b)`` con ``a``, ``b`` reales finitos."""
-    s = _limpiar(latex)
-    partes = _partir(s[1:-1]) if s.startswith("(") and s.endswith(")") else []
-    if len(partes) != 2:
-        return Failure(f"se esperaba un punto (a, b): {latex!r}")
-    coords = []
-    for parte in partes:
-        n = await _numero(o, parte)
-        if isinstance(n, Failure):
-            return n
-        coords.append(n.unwrap())
-    return Success(sp.Tuple(*coords))
-
-
-def _semirrecta(izq: SymPyExpr, op: str, der: SymPyExpr, var: SymPyExpr) -> SymPyExpr:
-    """``izq op der`` con la variable a un lado → intervalo."""
-    estricto = _MENOR.get(op, _MAYOR.get(op)) in ("<", ">")
-    if izq == var:
-        valor, menor = der, op in _MENOR
-    else:
-        valor, menor = izq, op in _MAYOR  # a > x  ⇔  x < a
-    if menor:
-        return sp.Interval(-sp.oo, valor, True, estricto)
-    return sp.Interval(valor, sp.oo, estricto, True)
-
-
-async def _restriccion(o: _Oraculo, latex: str, var: SymPyExpr) -> Result[SymPyExpr, str]:
-    """Intervalo (``[0, 20]``) o desigualdades (``x > 0``, ``0 < x \\le 20``) → ``Interval``."""
-    s = _limpiar(latex)
-    if s[:1] in ("(", "["):
-        intervalo = await _intervalo(o, s)
-        return intervalo.alt(lambda e: f"restricción no reconocida ({e})")
-    trozos = [t.strip() for t in _RELACION.split(s)]
-    if len(trozos) not in (3, 5):
-        return Failure(f"restricción no reconocida: {latex!r} (usa un intervalo o x > a)")
-    ops, terminos = trozos[1::2], trozos[0::2]
-    posiciones = [i for i, t in enumerate(terminos) if t == var.name]
-    if len(posiciones) != 1 or (len(terminos) == 3 and posiciones != [1]):
-        return Failure(f"restricción no reconocida: {latex!r} (la variable es {var.name})")
-    valores: list[SymPyExpr] = []
-    for i, t in enumerate(terminos):
-        if i == posiciones[0]:
-            valores.append(var)
-            continue
-        n = await _numero(o, t)
-        if isinstance(n, Failure):
-            return Failure(f"restricción no reconocida: {n.failure()}")
-        valores.append(n.unwrap())
-    dominio: SymPyExpr = sp.S.Reals
-    for k, op in enumerate(ops):
-        dominio = sp.Intersection(dominio, _semirrecta(valores[k], op, valores[k + 1], var))
-    if not isinstance(dominio, sp.Interval) or not dominio.measure.is_extended_positive:
-        return Failure(f"restricción vacía: {latex!r}")
-    return Success(dominio)
 
 
 # ── Comprobaciones comunes de optimización y estudio ───────────────────
 
 
-async def _funcion_de_una_variable(o: _Oraculo, latex: str) -> Result[SymPyExpr, str]:
+async def _funcion_de_una_variable(o: Oraculo, latex: str) -> Result[SymPyExpr, str]:
     """``f(x)`` a secas, derivable, con exactamente una variable."""
     if "=" in latex:
         return Failure("la función va sin 'f(x) =': solo la expresión")
@@ -1011,7 +602,7 @@ async def _funcion_de_una_variable(o: _Oraculo, latex: str) -> Result[SymPyExpr,
     if isinstance(r, Failure):
         return r
     f = r.unwrap()
-    if f.has(*_SIN_EVALUAR) or f.atoms(sp.core.function.AppliedUndef):
+    if f.has(*SIN_EVALUAR) or f.atoms(sp.core.function.AppliedUndef):
         return Failure("la función no puede llevar límites, derivadas ni integrales")
     if len(f.free_symbols) != 1:
         return Failure("la función debe tener una variable")
@@ -1022,7 +613,7 @@ async def _funcion_de_una_variable(o: _Oraculo, latex: str) -> Result[SymPyExpr,
 
 
 async def _alguna_equivalente(
-    o: _Oraculo, expr: SymPyExpr, candidatas: list[SymPyExpr]
+    o: Oraculo, expr: SymPyExpr, candidatas: list[SymPyExpr]
 ) -> Result[bool, str]:
     for c in candidatas:
         r = await o.iguales(expr, c)
@@ -1034,7 +625,7 @@ async def _alguna_equivalente(
 
 
 async def _paso_de_analisis(
-    o: _Oraculo,
+    o: Oraculo,
     latex: str,
     var: SymPyExpr,
     funciones: list[SymPyExpr],
@@ -1058,7 +649,7 @@ async def _paso_de_analisis(
         if isinstance(hay, Failure):
             return Failure(hay.failure())
         return Success(None) if hay.unwrap() else Failure("el límite no es de la función")
-    if expr.has(*_SIN_EVALUAR):
+    if expr.has(*SIN_EVALUAR):
         return Failure("el paso deja límites, derivadas o integrales sin resolver")
     permitido = _variables_permitidas(expr, {var.name})
     if isinstance(permitido, Failure):
@@ -1080,51 +671,50 @@ async def _paso_de_analisis(
 
 
 async def _dominio_optimizacion(
-    o: _Oraculo, restricciones: list[str], var: SymPyExpr
-) -> Result[SymPyExpr, str]:
-    dominio: SymPyExpr = sp.S.Reals
+    o: Oraculo, restricciones: list[str], var: SymPyExpr
+) -> Result[Conjunto, str]:
+    """Intersección de las restricciones (``extremo_absoluto`` exige que sea un intervalo)."""
+    piezas: list[Conjunto] = [("reales",)]
     for latex in restricciones:
-        r = await _restriccion(o, latex, var)
+        r = await leer_restriccion(o, latex, var)
         if isinstance(r, Failure):
             return r
-        dominio = sp.Intersection(dominio, r.unwrap())
-    if not isinstance(dominio, sp.Interval) or not dominio.measure.is_extended_positive:
-        return Failure("las restricciones no dejan un intervalo")
-    return Success(dominio)
+        piezas.append(r.unwrap())
+    return Success(("interseccion", tuple(piezas)))
 
 
-async def _verificar_optimizacion(ej: EjercicioGenerado, o: _Oraculo) -> list[CheckResult]:
+async def _verificar_optimizacion(ej: EjercicioGenerado, o: Oraculo) -> list[CheckResult]:
     objetivo = _OBJETIVO_OPT.match(ej.objetivo_latex.strip())
     if not objetivo:
-        return _mal_planteado("el objetivo debe ser \\max o \\min")
+        return mal_planteado("el objetivo debe ser \\max o \\min")
     if not ej.planteamiento_latex:
-        return _mal_planteado(
+        return mal_planteado(
             "falta el planteamiento: función objetivo en una variable y restricciones"
         )
     fr = await _funcion_de_una_variable(o, ej.planteamiento_latex[0])
     if isinstance(fr, Failure):
-        return _mal_planteado(f"función objetivo: {fr.failure()}")
+        return mal_planteado(f"función objetivo: {fr.failure()}")
     f = fr.unwrap()
     (var,) = f.free_symbols
     dominio = await _dominio_optimizacion(o, ej.planteamiento_latex[1:], var)
     if isinstance(dominio, Failure):
-        return _mal_planteado(dominio.failure())
+        return mal_planteado(dominio.failure())
     extremo = await o.local(
         "extremo_absoluto",
         sympy_ops.extremo_absoluto,
         sp.srepr(f),
         var.name,
-        sp.srepr(dominio.unwrap()),
+        dominio.unwrap(),
         objetivo.group(1),
     )
     if isinstance(extremo, Failure):
-        return _mal_planteado(extremo.failure())
+        return mal_planteado(extremo.failure())
     x_s, v_s, funciones_s, numeros = extremo.unwrap()
     x_opt, v_opt = sp.sympify(x_s), sp.sympify(v_s)
     funciones = [sp.sympify(s) for s in funciones_s]
 
     async def solucion() -> Result[None, str]:
-        p = await _punto(o, ej.solucion_latex)
+        p = await leer_punto(o, ej.solucion_latex)
         if isinstance(p, Failure):
             return Failure(p.failure())
         x, v = p.unwrap()
@@ -1147,52 +737,34 @@ _TIPOS_CONJUNTO = frozenset({"dominio", "crecimiento", "decrecimiento", "concavi
 _TIPOS_PUNTO = frozenset({"corte_eje_x", "corte_eje_y", "maximo", "minimo", "punto_inflexion"})
 
 
-async def _asintota(o: _Oraculo, tipo: str, latex: str, var: SymPyExpr) -> Result[SymPyExpr, str]:
-    """``x = a`` (vertical), ``y = b`` (horizontal), ``y = mx + n`` (oblicua, ``m ≠ 0``)."""
-    partes = _igualdad(_limpiar(latex))
-    izquierda = var.name if tipo == "asintota_vertical" else "y"
-    if partes is None or partes[0] != izquierda:
-        return Failure(f"se esperaba '{izquierda} = …': {latex!r}")
-    if tipo != "asintota_oblicua":
-        return await _numero(o, partes[1])
-    r = await o.parse(partes[1])
-    if isinstance(r, Failure):
-        return r
-    recta = sp.expand(r.unwrap())
-    if not recta.free_symbols <= {var} or recta.has(*_SIN_EVALUAR):
-        return Failure(f"la recta debe ser m{var.name} + n: {latex!r}")
-    m = recta.diff(var)
-    n = sp.expand(recta - m * var)
-    if not (_es_numero_finito(m) and _es_numero_finito(n)) or m == 0:
-        return Failure(f"la recta debe ser m{var.name} + n con m ≠ 0: {latex!r}")
-    return Success(sp.Tuple(m, n))
-
-
 async def _afirmado(
-    o: _Oraculo, tipo: str, latexs: list[str], var: SymPyExpr
-) -> Result[SymPyExpr, str]:
-    """Une las afirmaciones de un tipo en un conjunto (intervalos) o una tupla (puntos)."""
+    o: Oraculo, tipo: str, latexs: list[str], var: SymPyExpr
+) -> Result[Conjunto | str, str]:
+    """Une las afirmaciones de un tipo: un ``Conjunto`` (intervalos) o el ``srepr`` de
+    una tupla (puntos, asíntotas)."""
     if tipo in _TIPOS_CONJUNTO:
-        conjuntos = []
+        conjuntos: list[Conjunto] = []
         for latex in latexs:
-            c = await _conjunto(o, latex)
+            c = await leer_conjunto(o, latex)
             if isinstance(c, Failure):
-                return c
+                return Failure(c.failure())
             conjuntos.append(c.unwrap())
-        return Success(sp.Union(*conjuntos))
+        return Success(("union", tuple(conjuntos)))
     elementos = []
     for latex in latexs:
-        if _VACIO.match(_limpiar(latex)):
+        if es_vacio(latex):
             continue
-        e = await (_punto(o, latex) if tipo in _TIPOS_PUNTO else _asintota(o, tipo, latex, var))
+        e = await (
+            leer_punto(o, latex) if tipo in _TIPOS_PUNTO else leer_asintota(o, tipo, latex, var)
+        )
         if isinstance(e, Failure):
-            return e
+            return Failure(e.failure())
         elementos.append(e.unwrap())
-    return Success(sp.Tuple(*elementos))
+    return Success(str(sp.srepr(sp.Tuple(*elementos))))
 
 
 async def _comprobar_tipo(
-    o: _Oraculo, analisis: dict[str, str], tipo: str, latexs: list[str], var: SymPyExpr
+    o: Oraculo, analisis: dict[str, str], tipo: str, latexs: list[str], var: SymPyExpr
 ) -> Result[None, str]:
     afirmado = await _afirmado(o, tipo, latexs, var)
     if isinstance(afirmado, Failure):
@@ -1202,7 +774,7 @@ async def _comprobar_tipo(
         sympy_ops.comprobar_afirmacion,
         analisis,
         tipo,
-        sp.srepr(afirmado.unwrap()),
+        afirmado.unwrap(),
     )
     if isinstance(r, Failure):
         return Failure(f"{tipo}: no se puede comprobar ({r.failure()})")
@@ -1211,19 +783,19 @@ async def _comprobar_tipo(
     return Success(None)
 
 
-async def _verificar_estudio(ej: EjercicioGenerado, o: _Oraculo) -> list[CheckResult]:
+async def _verificar_estudio(ej: EjercicioGenerado, o: Oraculo) -> list[CheckResult]:
     fr = await _funcion_de_una_variable(o, ej.objetivo_latex)
     if isinstance(fr, Failure):
-        return _mal_planteado(fr.failure())
+        return mal_planteado(fr.failure())
     f = fr.unwrap()
     (var,) = f.free_symbols
     if not ej.afirmaciones:
-        return _mal_planteado("estudio sin afirmaciones que comprobar")
+        return mal_planteado("estudio sin afirmaciones que comprobar")
     analisis_r = await o.local(
         "analizar_funcion", sympy_ops.analizar_funcion, sp.srepr(f), var.name
     )
     if isinstance(analisis_r, Failure):
-        return _mal_planteado(f"estudio no calculable: {analisis_r.failure()}")
+        return mal_planteado(f"estudio no calculable: {analisis_r.failure()}")
     analisis = analisis_r.unwrap()
     funciones = [sp.sympify(analisis[k]) for k in ("f", "f1", "f2")]
     numeros = [sp.srepr(n) for n in sp.sympify(analisis["numeros"])]
@@ -1250,9 +822,9 @@ async def _verificar_estudio(ej: EjercicioGenerado, o: _Oraculo) -> list[CheckRe
 # ── Errores típicos de los apuntes ─────────────────────────────────────
 
 
-async def _no_es_primitiva(o: _Oraculo, crudo: SymPyExpr, g: _Integrando) -> Result[None, str]:
+async def _no_es_primitiva(o: Oraculo, crudo: SymPyExpr, g: _Integrando) -> Result[None, str]:
     """Prueba positiva de que ``crudo`` no es primitiva: derivada distinta o salto/hueco."""
-    d = await o.diff(_raices_reales(crudo), g.var)
+    d = await o.diff(raices_impares_reales(crudo), g.var)
     if isinstance(d, Failure):
         return Failure(d.failure())
     testigo = await o.local(
@@ -1274,45 +846,45 @@ async def _no_es_primitiva(o: _Oraculo, crudo: SymPyExpr, g: _Integrando) -> Res
     return Failure("no se demuestra que el ejemplo sea incorrecto")
 
 
-async def _verificar_error_tipico(e: ErrorTipico, o: _Oraculo) -> list[CheckResult]:
-    error, correccion = _igualdad(e.ejemplo_error_latex), _igualdad(e.correccion_latex)
+async def _verificar_error_tipico(e: ErrorTipico, o: Oraculo) -> list[CheckResult]:
+    error, correccion = igualdad(e.ejemplo_error_latex), igualdad(e.correccion_latex)
     if error is None or correccion is None:
-        return _mal_planteado("el ejemplo y la corrección deben ser 'A = B' (A: lo que se calcula)")
+        return mal_planteado("el ejemplo y la corrección deben ser 'A = B' (A: lo que se calcula)")
     lados = []
     for latex in (error[0], correccion[0], error[1], correccion[1]):
         r = await o.parse(latex, raices_reales=False)
         if isinstance(r, Failure):
-            return _mal_planteado(r.failure())
+            return mal_planteado(r.failure())
         lados.append(r.unwrap())
     a, a_corr, b_error, b_corr = lados
     if sp.srepr(a) != sp.srepr(a_corr):
-        return _mal_planteado("el ejemplo y la corrección no tratan la misma expresión")
+        return mal_planteado("el ejemplo y la corrección no tratan la misma expresión")
     for b in (b_error, b_corr):
         cerrado = _resultado_cerrado(b)
         if isinstance(cerrado, Failure):
-            return _mal_planteado(cerrado.failure())
+            return mal_planteado(cerrado.failure())
 
     indefinida = isinstance(a, sp.Integral) and len(a.limits) == 1 and len(a.limits[0]) == 1
     permitidas = {s.name for s in a.free_symbols} | ({"C"} if indefinida else set())
     for b in (b_error, b_corr):
         permitido = _variables_permitidas(b, permitidas)
         if isinstance(permitido, Failure):
-            return _mal_planteado(permitido.failure())
+            return mal_planteado(permitido.failure())
 
     if indefinida:
         g_principal, var = a.function, a.limits[0][0]
-        g = _Integrando(real=_raices_reales(g_principal), principal=g_principal, var=var)
+        g = _Integrando(real=raices_impares_reales(g_principal), principal=g_principal, var=var)
         incorrecto = await _no_es_primitiva(o, b_error, g)
         correcto = await _es_primitiva(o, b_corr, g)
     else:
-        v = await o.local("evaluar", sympy_ops.evaluar, sp.srepr(_raices_reales(a)))
+        v = await o.local("evaluar", sympy_ops.evaluar, sp.srepr(raices_impares_reales(a)))
         if isinstance(v, Failure):
-            return _mal_planteado(f"no se puede calcular {sp.sstr(a)}: {v.failure()}")
+            return mal_planteado(f"no se puede calcular {sp.sstr(a)}: {v.failure()}")
         valor = sp.sympify(v.unwrap())
         testigo = await o.local(
             "testigo",
             sympy_ops.testigo_distintas,
-            sp.srepr(_raices_reales(b_error)),
+            sp.srepr(raices_impares_reales(b_error)),
             sp.srepr(valor),
         )
         incorrecto = (
@@ -1320,14 +892,16 @@ async def _verificar_error_tipico(e: ErrorTipico, o: _Oraculo) -> list[CheckResu
             if isinstance(testigo, Success) and testigo.unwrap()
             else Failure("no se demuestra que el ejemplo sea incorrecto")
         )
-        correcto = await _comparar(o, _raices_reales(b_corr), valor, "la corrección no es correcta")
+        correcto = await _comparar(
+            o, raices_impares_reales(b_corr), valor, "la corrección no es correcta"
+        )
     return [_check("bien_planteado", incorrecto), _check("solucion", correcto)]
 
 
 # ── Punto de entrada ───────────────────────────────────────────────────
 
 
-async def _verificar_por_tipo(ej: EjercicioGenerado, o: _Oraculo) -> list[CheckResult]:
+async def _verificar_por_tipo(ej: EjercicioGenerado, o: Oraculo) -> list[CheckResult]:
     if ej.tipo == "calculo_limite":
         return await _verificar_limite(ej, o)
     if ej.tipo == "derivar_funcion":
@@ -1340,36 +914,7 @@ async def _verificar_por_tipo(ej: EjercicioGenerado, o: _Oraculo) -> list[CheckR
         return await _verificar_optimizacion(ej, o)
     if ej.tipo == "estudio_funcion":
         return await _verificar_estudio(ej, o)
-    return _mal_planteado(f"tipo no soportado: {ej.tipo}")
-
-
-async def _con_oraculo(
-    sympy: SymPyToolProtocol,
-    timeout_s: float,
-    runner: SymPyProcessRunner | None,
-    comprobar: Callable[[_Oraculo], Awaitable[list[CheckResult]]],
-    que: str,
-) -> list[CheckResult]:
-    """Ejecuta ``comprobar`` con un oráculo; nunca lanza (error = ``bien_planteado`` fallido).
-
-    ``runner`` por defecto: el de ``sympy`` si es un ``Latex2SymPyTool``; si no, uno
-    propio que se cierra al terminar.
-    """
-    propio: SymPyProcessRunner | None = None
-    if runner is None:
-        del_tool = getattr(sympy, "runner", None)
-        if isinstance(del_tool, SymPyProcessRunner):
-            runner = del_tool
-        else:
-            runner = propio = SymPyProcessRunner()
-    try:
-        return await comprobar(_Oraculo(sympy, timeout_s, runner))
-    except Exception as e:  # SymPy puede lanzar en sympify, xreplace, is_real…
-        logger.exception("verificacion_error_interno", que=que)
-        return _mal_planteado(f"error interno de verificación: {type(e).__name__}: {e}")
-    finally:
-        if propio is not None:
-            propio.close()
+    return mal_planteado(f"tipo no soportado: {ej.tipo}")
 
 
 async def verificar_ejercicio(
@@ -1395,10 +940,8 @@ async def verificar_ejercicio(
         ``verificado`` es ``True`` solo si hay checks y todos son ``ok``. Nunca lanza:
         un error inesperado es un ``bien_planteado`` fallido.
     """
-    # Importación diferida: ``anticopy`` usa el oráculo y ``CheckResult`` de este módulo.
-    from mathtutor.documents.anticopy import comprobar_copia
 
-    async def comprobar(o: _Oraculo) -> list[CheckResult]:
+    async def comprobar(o: Oraculo) -> list[CheckResult]:
         checks = await _verificar_por_tipo(ej, o)
         if not referencias:
             return [*checks, CheckResult(nombre="anticopia", ok=True, detalle="sin referencias")]
@@ -1406,7 +949,7 @@ async def verificar_ejercicio(
             checks.append(await comprobar_copia(o, ej, ref))
         return checks
 
-    checks = await _con_oraculo(sympy, timeout_s, runner, comprobar, ej.tipo)
+    checks = await con_oraculo(sympy, timeout_s, runner, comprobar, ej.tipo)
     verificado = bool(checks) and all(c.ok for c in checks)
     if not verificado:
         logger.info(
@@ -1435,7 +978,7 @@ async def verificar_error_tipico(
         punto donde difieren, o, en una integral indefinida, un salto o hueco).
         ``solucion``: la corrección es correcta. Nunca lanza.
     """
-    return await _con_oraculo(
+    return await con_oraculo(
         sympy,
         timeout_s,
         runner,

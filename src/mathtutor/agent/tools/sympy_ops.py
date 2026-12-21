@@ -459,7 +459,7 @@ def _es_finito(v: SymPyExpr) -> bool:
 
 
 def extremo_absoluto(
-    f_serialized: str, variable: str, dominio_serialized: str, buscar: str
+    f_serialized: str, variable: str, dominio_desc: tuple[Any, ...], buscar: str
 ) -> tuple[str, str, list[str], list[str]]:
     """Extremo absoluto (``buscar`` = ``"max"`` o ``"min"``) de ``f`` en un intervalo.
 
@@ -477,7 +477,7 @@ def extremo_absoluto(
     """
     f = sp.sympify(f_serialized)
     var = _variable(f, variable)
-    dominio = sp.sympify(dominio_serialized)
+    dominio = construir_conjunto(dominio_desc)
     if not isinstance(dominio, sp.Interval) or not dominio.measure.is_extended_positive:
         raise ValueError(f"el dominio debe ser un intervalo: {dominio}")
     if continuous_domain(f, var, dominio) != dominio:
@@ -698,7 +698,7 @@ _PUNTOS = {
 }
 
 
-def comprobar_afirmacion(analisis: dict[str, str], tipo: str, afirmado_serialized: str) -> bool:
+def comprobar_afirmacion(analisis: dict[str, str], tipo: str, afirmado: Any) -> bool:
     """¿Es ``afirmado`` la respuesta completa y correcta para ``tipo``?
 
     * ``dominio``: el mismo conjunto.
@@ -709,7 +709,10 @@ def comprobar_afirmacion(analisis: dict[str, str], tipo: str, afirmado_serialize
     Raises:
         ValueError: si el tipo no existe o SymPy no puede decidir.
     """
-    afirmado = sp.sympify(afirmado_serialized)
+    if isinstance(afirmado, tuple):
+        afirmado = construir_conjunto(afirmado)
+    else:
+        afirmado = sp.sympify(afirmado)
     if tipo == "dominio":
         dominio = sp.sympify(analisis["dominio"])
         return _subconjunto(afirmado, dominio) and _subconjunto(dominio, afirmado)
@@ -768,17 +771,110 @@ def testigo_distintas(a_serialized: str, b_serialized: str) -> bool:
     return False
 
 
-def estructura_sin_numeros(expr_serialized: str) -> str:
-    """``srepr`` con cada ``Integer``, ``Rational`` y ``Float`` sustituido por ``Num``.
+def construir_conjunto(desc: tuple[Any, ...]) -> Any:
+    """Construye el ``Set`` que describe ``desc`` (ver ``documents.notation.Conjunto``).
 
-    Dos expresiones que solo difieren en constantes (``x^2+3x`` y ``x^2+5x``) dan la
-    misma cadena (anti-copia, spec 03 §A9 regla 2).
+    Formas: ``("vacio",)``, ``("reales",)``, ``("finito", (s, …))``,
+    ``("intervalo", a, b, abierto_izq, abierto_der)``, ``("menos", A, B)``,
+    ``("union", (A, …))`` e ``("interseccion", (A, …))``; ``s``, ``a``, ``b`` son ``srepr``.
+    Se construye aquí, en el proceso de trabajo, porque ordenar o unir números que vienen
+    del LLM puede costar mucho.
+
+    Raises:
+        ValueError: si un intervalo está vacío o mal ordenado, un extremo infinito va
+            cerrado o la forma no existe.
     """
-    texto = str(sp.srepr(sp.sympify(expr_serialized)))
-    return _NUMEROS_SREPR.sub("Num", texto)
+    forma = desc[0]
+    if forma == "vacio":
+        return sp.S.EmptySet
+    if forma == "reales":
+        return sp.S.Reals
+    if forma == "finito":
+        return sp.FiniteSet(*(sp.sympify(s) for s in desc[1]))
+    if forma == "intervalo":
+        a, b = sp.sympify(desc[1]), sp.sympify(desc[2])
+        abierto_izq, abierto_der = bool(desc[3]), bool(desc[4])
+        if (a == -sp.oo and not abierto_izq) or (b == sp.oo and not abierto_der):
+            raise ValueError("un extremo infinito va siempre abierto")
+        if _signo(b - a) <= 0:
+            raise ValueError(f"intervalo vacío o mal ordenado: ({sp.sstr(a)}, {sp.sstr(b)})")
+        return sp.Interval(a, b, abierto_izq, abierto_der)
+    if forma == "menos":
+        return sp.Complement(construir_conjunto(desc[1]), construir_conjunto(desc[2]))
+    if forma == "union":
+        return sp.Union(*(construir_conjunto(d) for d in desc[1]))
+    if forma == "interseccion":
+        return sp.Intersection(*(construir_conjunto(d) for d in desc[1]))
+    raise ValueError(f"conjunto desconocido: {forma}")
 
 
-_NUMEROS_SREPR = re.compile(
-    r"Integer\(-?\d+\)|Rational\(-?\d+, \d+\)|Float\('[^']*', precision=\d+\)"
-    r"|\b(?:Zero|One|NegativeOne|Half)\(\)"
-)
+def recta_oblicua(expr_serialized: str, variable: str) -> tuple[str, str]:
+    """``mx + n`` → ``(m, n)`` serializados, con ``m ≠ 0`` y ambos números reales.
+
+    Raises:
+        ValueError: si la expresión no es una recta no horizontal en ``variable``.
+    """
+    expr = sp.sympify(expr_serialized)
+    var = _variable(expr, variable)
+    if not expr.free_symbols <= {var} or expr.has(sp.Limit, sp.Integral, sp.Derivative):
+        raise ValueError("no es una recta en la variable")
+    recta = sp.expand(expr)
+    m = sp.diff(recta, var)
+    n = sp.expand(recta - m * var)
+    for coef in (m, n):
+        if coef.free_symbols or coef.has(*_RAROS, sp.oo, -sp.oo) or coef.is_real is not True:
+            raise ValueError("no es una recta mx + n")
+    if _signo(m) == 0:
+        raise ValueError("pendiente nula")
+    return str(sp.srepr(m)), str(sp.srepr(n))
+
+
+#: Operaciones sin evaluar que la anti-copia compara por su cuerpo (sin lateralidad).
+_ENVOLTORIOS = (sp.Limit, sp.Integral, sp.Derivative)
+
+
+def estructura_canonica(expr_serialized: str) -> str:
+    """Árbol de ``expr`` sin constantes, para la anti-copia (spec 03 §A9 regla 2).
+
+    Se expande y se lee cada sumando como ``coeficiente·término``: el coeficiente (con su
+    signo, también ``1`` implícito) y todo número son un mismo comodín ``K``. Las
+    variables se renombran ``_0``, ``_1``… por orden alfabético; los sumandos y factores
+    se ordenan. De un límite se ignora la lateralidad. Así ``x^2+3x``, ``x^2-5x``,
+    ``2x^2+x`` y ``t^2+3t`` dan la misma estructura, y ``e^{2x}\\cos x`` otra.
+    """
+    expr = sp.sympify(expr_serialized)
+    nombres = sorted({s.name for s in expr.atoms(sp.Symbol)} - {"+", "-", "+-"})
+    renombrar = {n: f"_{i}" for i, n in enumerate(nombres)}
+
+    def termino(e: SymPyExpr) -> str:
+        coef, resto = e.as_coeff_Mul()
+        del coef  # cualquier número (y signo) es el comodín
+        if resto.is_Number or resto == 1:
+            return "K"
+        return f"K*{nucleo(resto)}"
+
+    def nucleo(e: SymPyExpr) -> str:
+        if e.is_Number:
+            return "K"
+        if isinstance(e, sp.Symbol):
+            return str(renombrar.get(e.name, e.name))
+        if isinstance(e, sp.Add):
+            return "Add(" + ",".join(sorted(termino(t) for t in e.args)) + ")"
+        if isinstance(e, sp.Mul):
+            factores = sorted(nucleo(f) for f in e.args if not f.is_Number)
+            return factores[0] if len(factores) == 1 else "Mul(" + ",".join(factores) + ")"
+        if isinstance(e, sp.Limit):
+            cuerpo, var, punto = e.args[0], e.args[1], e.args[2]
+            return f"Limit({termino(sp.expand(cuerpo))},{nucleo(var)},{termino(punto)})"
+        if isinstance(e, _ENVOLTORIOS):
+            resto = ",".join(nucleo(a) for a in e.args[1:])
+            return f"{type(e).__name__}({termino(sp.expand(e.args[0]))},{resto})"
+        if isinstance(e, sp.Tuple):
+            return "(" + ",".join(nucleo(a) for a in e.args) + ")"
+        if not e.args:
+            return str(e)  # constantes con nombre: pi, E
+        return f"{type(e).__name__}(" + ",".join(termino(a) for a in e.args) + ")"
+
+    if isinstance(expr, _ENVOLTORIOS):
+        return nucleo(expr)
+    return termino(sp.expand(expr))
