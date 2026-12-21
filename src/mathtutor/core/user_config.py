@@ -39,6 +39,7 @@ class UserConfig(BaseModel):
     lmstudio_base_url: str | None = None
     llm_model_chat: str | None = None
     llm_model_vision: str | None = None
+    documents_root: str | None = None
 
 
 def _write_atomic(path: Path, text: str, mode: int | None = None) -> None:

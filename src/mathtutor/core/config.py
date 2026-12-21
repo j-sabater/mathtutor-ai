@@ -59,5 +59,9 @@ class Settings(BaseSettings):
     # ── SymPy ───────────────────────────────────────────────────────────
     sympy_timeout_seconds: float = 10.0
 
+    # ── Documentos / PDF (Fase 4) ───────────────────────────────────────
+    tectonic_binary: Path | None = None  # None → se busca "tectonic" en PATH
+    documents_root: Path | None = None  # carpeta elegida por el tutor (config.json lo sobreescribe)
+
 
 settings = Settings()

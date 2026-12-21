@@ -54,6 +54,7 @@ wsl.exe -e bash -lc 'cd "$(wslpath "C:\Users\minis\Documents\Apuntes\mates")" &&
 | `ruff format --check` falla en casi todo `src/` sin cambios visibles | Copia de trabajo con CRLF (ruff exige `line-ending = "lf"`) | `.gitattributes` (`* text=auto eol=lf`) lo evita (añadido el 2026-12-17); en un árbol antiguo: `sed -i 's/\r$//'` sobre los ficheros de `git ls-files --eol \| grep w/crlf` |
 | Scripts `.sh` fallan con `$'\r': command not found` | CRLF en scripts bash | `.gitattributes` fuerza LF en todo el repo; si no, `sed -i 's/\r$//' fichero.sh` |
 | Test async no se ejecuta / se salta | `asyncio_mode = "strict"` | Marca los tests async con `@pytest.mark.asyncio` |
+| Test de integración `test_tectonic.py` se salta | Tectonic no está en el `PATH` de WSL | Instala el release musl (x86_64-unknown-linux-musl) de github.com/tectonic-typesetting/tectonic en `~/.local/bin`; la 1ª compilación descarga paquetes (~90 s) a `~/.cache/mathtutor-tectonic` |
 
 ## 5. Al terminar
 
