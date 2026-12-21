@@ -201,21 +201,34 @@ def _no_negativa(u: SymPyExpr, var: SymPyExpr, intervalo: Any) -> bool:
         return False
 
 
-def _logs_a_inversos(expr: SymPyExpr, var: SymPyExpr, intervalo: Any) -> SymPyExpr:
-    """``\\ln|u|`` → ``1/u``, y ``\\ln u`` → ``1/u`` si ``u ≥ 0`` en ``intervalo``.
+def _log_a_inverso(t: SymPyExpr, var: SymPyExpr, intervalo: Any) -> SymPyExpr | None:
+    """``\\ln|u|`` → ``1/u``; ``\\ln u`` → ``1/u`` si ``u ≥ 0`` en ``intervalo``; si no, None."""
+    if not isinstance(t, sp.log):
+        return None
+    u = t.args[0]
+    if isinstance(u, sp.Abs):
+        return 1 / u.args[0]
+    return 1 / u if _no_negativa(u, var, intervalo) else None
 
-    Ambas son continuas justo donde ``u`` es continua y no nula. ``continuous_domain`` no
-    sabe resolver ``|u| > 0`` ni ``u > 0`` con ``u`` periódica: para ``\\ln(1+\\cos x)``
-    devuelve un solo periodo. ``\\ln u`` con ``u`` que cambia de signo (``\\ln(\\sin x)``)
-    se deja tal cual: solo es continua donde ``u > 0``.
+
+def _logs_a_inversos(expr: SymPyExpr, var: SymPyExpr, intervalo: Any) -> SymPyExpr:
+    """Sustituye los sumandos ``c\\ln|u|`` y ``c\\ln u`` (``c`` constante) por ``c/u``.
+
+    ``c\\ln|u|``, y ``c\\ln u`` si ``u ≥ 0`` en ``intervalo``, son continuas justo donde
+    ``u`` es continua y no nula, como ``c/u``. ``continuous_domain`` no sabe resolver
+    ``|u| > 0`` ni ``u > 0`` con ``u`` periódica: para ``\\ln(1+\\cos x)`` devuelve un
+    solo periodo. ``\\ln u`` con ``u`` que cambia de signo (``\\ln(\\sin x)``) se deja
+    tal cual: solo es continua donde ``u > 0``.
+
+    Solo se tocan sumandos: dentro de una composición (``\\arctan(1/\\ln u)``) los ceros
+    de ``\\ln u`` importan y ``1/u`` los ocultaría.
     """
-    return expr.replace(
-        lambda t: (
-            isinstance(t, sp.log)
-            and (isinstance(t.args[0], sp.Abs) or _no_negativa(t.args[0], var, intervalo))
-        ),
-        lambda t: 1 / (t.args[0].args[0] if isinstance(t.args[0], sp.Abs) else t.args[0]),
-    )
+    terminos = []
+    for termino in sp.Add.make_args(expr):
+        coef, resto = termino.as_independent(var, as_Add=False)
+        inverso = _log_a_inverso(resto, var, intervalo)
+        terminos.append(termino if inverso is None else coef * inverso)
+    return sp.Add(*terminos)
 
 
 def _ventana(candidata: SymPyExpr, var: SymPyExpr) -> Any:

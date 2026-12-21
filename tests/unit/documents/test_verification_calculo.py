@@ -535,3 +535,29 @@ async def test_logaritmo_de_periodica_que_cambia_de_signo_no_verifica() -> None:
 
     assert not v.verificado
     assert not _checks(v.checks, "solucion")[0].ok
+
+
+# ── \ln dentro de composiciones: sus ceros importan (fix round 5) ──────
+
+
+@pytest.mark.parametrize(
+    ("objetivo", "solucion"),
+    [
+        (
+            r"\int 2x dx",
+            r"x^2 + \arctan\left(\frac{1}{\ln(x^2+\frac{1}{2})}\right)"
+            r" + \arctan\left(\ln(x^2+\frac{1}{2})\right) + C",
+        ),
+        (
+            r"\int \frac{1}{x} dx",
+            r"\ln|x| + \arctan\left(\frac{1}{\ln|x|}\right) + \arctan\left(\ln|x|\right) + C",
+        ),
+    ],
+)
+async def test_logaritmo_dentro_de_composicion_con_salto_no_verifica(
+    objetivo: str, solucion: str
+) -> None:
+    v = await verificar_ejercicio(_ej("calcular_integral", objetivo, solucion), _tool(), [])
+
+    assert not v.verificado
+    assert not _checks(v.checks, "solucion")[0].ok
