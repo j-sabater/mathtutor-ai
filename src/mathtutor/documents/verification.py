@@ -44,6 +44,7 @@ from __future__ import annotations
 import asyncio
 import re
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from typing import Any, Literal, TypeVar
 
 import structlog
@@ -140,6 +141,9 @@ _SIN_EVALUAR = (sp.Limit, sp.Integral, sp.Derivative)
 
 #: Expresiones que solo son iguales "a trozos": se comparan en ``x > 0`` y en ``x < 0``.
 _A_TROZOS = (sp.Abs, sp.sign, sp.Piecewise)
+
+#: Funciones que pueden dar saltos, invisibles para la derivada (que es 0 a cada lado).
+_SALTOS = (sp.Abs, sp.sign, sp.Piecewise, sp.floor, sp.ceiling, sp.frac, sp.Heaviside)
 
 #: Nombres que ``latex2sympy2`` usa como dirección de ``Limit`` (no son variables).
 _DIRECCIONES = frozenset({"+", "-", "+-"})
@@ -568,17 +572,46 @@ async def _verificar_derivada(ej: EjercicioGenerado, o: _Oraculo) -> list[CheckR
 # ── calcular_integral / integral_definida ──────────────────────────────
 
 
-async def _es_primitiva(
-    o: _Oraculo, expr: SymPyExpr, integrando: SymPyExpr, var: SymPyExpr
-) -> Result[None, str]:
-    """``d/dx expr ≡ integrando`` (primitiva salvo constante ``C``)."""
-    permitido = _variables_permitidas(expr, {var.name, "C"})
+@dataclass(frozen=True)
+class _Integrando:
+    """Integrando y su dominio, para comprobar primitivas candidatas (interno)."""
+
+    real: SymPyExpr  # con raíces impares reales: el que se deriva y compara
+    principal: SymPyExpr  # tal cual (``continuous_domain`` ya trata las raíces impares)
+    var: SymPyExpr
+    limites: tuple[SymPyExpr, SymPyExpr] | None = None  # None = toda la recta
+
+
+async def _es_primitiva(o: _Oraculo, crudo: SymPyExpr, g: _Integrando) -> Result[None, str]:
+    """``d/dx F ≡ integrando`` (salvo constante ``C``) y ``F`` sin saltos.
+
+    ``crudo`` es la candidata sin transformar raíces impares. Si puede tener saltos
+    (``|x|``, ``sign``, trozos…), se exige que sea continua donde lo es el integrando:
+    ``x^2 + |x|/x`` tiene derivada ``2x`` a ambos lados de 0, pero no es primitiva de
+    ``2x``; ``\\ln|x|`` sí lo es de ``1/x``, que tampoco es continua en 0.
+    """
+    expr = _raices_reales(crudo)
+    permitido = _variables_permitidas(expr, {g.var.name, "C"})
     if isinstance(permitido, Failure):
         return permitido
-    d = await o.diff(expr, var)
+    if crudo.has(*_SALTOS):
+        limites = (sp.srepr(g.limites[0]), sp.srepr(g.limites[1])) if g.limites else (None, None)
+        cubre = await o.local(
+            "continuous_domain",
+            sympy_ops.continuidad_cubre,
+            sp.srepr(crudo),
+            sp.srepr(g.principal),
+            g.var.name,
+            *limites,
+        )
+        if isinstance(cubre, Failure):
+            return Failure(cubre.failure())
+        if not cubre.unwrap():
+            return Failure("la primitiva tiene saltos donde el integrando es continuo")
+    d = await o.diff(expr, g.var)
     if isinstance(d, Failure):
         return Failure(d.failure())
-    return await _comparar(o, d.unwrap(), integrando, "su derivada no es el integrando")
+    return await _comparar(o, d.unwrap(), g.real, "su derivada no es el integrando")
 
 
 def _primitiva_elemental(primitiva: SymPyExpr) -> Result[None, str]:
@@ -604,14 +637,15 @@ def _integral(obj: SymPyExpr, definida: bool) -> Result[tuple[SymPyExpr, SymPyEx
 
 
 async def _verificar_integral(ej: EjercicioGenerado, o: _Oraculo) -> list[CheckResult]:
-    r = await o.parse(ej.objetivo_latex)
+    r = await o.parse(ej.objetivo_latex, raices_reales=False)
     if isinstance(r, Failure):
         return _mal_planteado(r.failure())
     partes = _integral(r.unwrap(), definida=False)
     if isinstance(partes, Failure):
         return _mal_planteado(partes.failure())
-    g, var = partes.unwrap()
-    primitiva = await o.integrate(g, var)
+    g_principal, var = partes.unwrap()
+    g = _Integrando(real=_raices_reales(g_principal), principal=g_principal, var=var)
+    primitiva = await o.integrate(g.real, var)
     if isinstance(primitiva, Failure):
         return _mal_planteado(primitiva.failure())
     elemental = _primitiva_elemental(primitiva.unwrap())
@@ -619,15 +653,15 @@ async def _verificar_integral(ej: EjercicioGenerado, o: _Oraculo) -> list[CheckR
         return _mal_planteado(elemental.failure())
 
     async def primitiva_de(latex: str, *, es_solucion: bool) -> Result[None, str]:
-        p = await o.parse(latex)
+        p = await o.parse(latex, raices_reales=False)
         if isinstance(p, Failure):
             return Failure(p.failure())
-        expr = p.unwrap()
+        crudo = p.unwrap()
         if es_solucion:
-            cerrado = _resultado_cerrado(expr)
+            cerrado = _resultado_cerrado(crudo)
             if isinstance(cerrado, Failure):
                 return cerrado
-        return await _es_primitiva(o, expr, g, var)
+        return await _es_primitiva(o, crudo, g)
 
     checks = [CheckResult(nombre="bien_planteado", ok=True)]
     checks.append(_check("solucion", await primitiva_de(ej.solucion_latex, es_solucion=True)))
@@ -638,8 +672,8 @@ async def _verificar_integral(ej: EjercicioGenerado, o: _Oraculo) -> list[CheckR
 
 async def _bien_planteada_definida(
     ej: EjercicioGenerado, o: _Oraculo
-) -> Result[tuple[SymPyExpr, SymPyExpr, SymPyExpr], str]:
-    """Devuelve (integrando, variable, valor exacto) si la integral está bien planteada."""
+) -> Result[tuple[_Integrando, SymPyExpr], str]:
+    """Devuelve (integrando, valor exacto) si la integral está bien planteada."""
     # Sin transformar las raíces impares: ``continuous_domain`` ya las trata como reales
     # y no sabe con ``sign``/``|x|``, que es como quedan tras ``real_root``.
     r = await o.parse(ej.objetivo_latex, raices_reales=False)
@@ -687,14 +721,14 @@ async def _bien_planteada_definida(
     coherente = await _comparar(o, barrow, valor, "Barrow no coincide con la integral")
     if isinstance(coherente, Failure):
         return Failure(coherente.failure())
-    return Success((g, var, valor))
+    return Success((_Integrando(real=g, principal=g_principal, var=var, limites=(a, b)), valor))
 
 
 async def _verificar_integral_definida(ej: EjercicioGenerado, o: _Oraculo) -> list[CheckResult]:
     planteada = await _bien_planteada_definida(ej, o)
     if isinstance(planteada, Failure):
         return _mal_planteado(planteada.failure())
-    g, var, valor = planteada.unwrap()
+    g, valor = planteada.unwrap()
 
     async def es_valor(expr: SymPyExpr) -> Result[None, str]:
         sin_vars = _variables_permitidas(expr, set())
@@ -712,13 +746,13 @@ async def _verificar_integral_definida(ej: EjercicioGenerado, o: _Oraculo) -> li
         return await es_valor(p.unwrap())
 
     async def paso_de(latex: str) -> Result[None, str]:
-        p = await o.parse(latex)
+        p = await o.parse(latex, raices_reales=False)
         if isinstance(p, Failure):
             return Failure(p.failure())
-        expr = p.unwrap()
-        if var in expr.free_symbols:
-            return await _es_primitiva(o, expr, g, var)
-        return await es_valor(expr)
+        crudo = p.unwrap()
+        if g.var in crudo.free_symbols:
+            return await _es_primitiva(o, crudo, g)
+        return await es_valor(_raices_reales(crudo))
 
     checks = [CheckResult(nombre="bien_planteado", ok=True)]
     checks.append(_check("solucion", await solucion(ej.solucion_latex)))

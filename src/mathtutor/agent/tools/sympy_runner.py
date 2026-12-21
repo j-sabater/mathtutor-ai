@@ -47,14 +47,24 @@ def _contexto() -> BaseContext:
 class SymPyProcessRunner:
     """Un proceso de trabajo para SymPy, reemplazable si se cuelga.
 
-    Las llamadas concurrentes se encolan en el mismo proceso. Si una se pasa de tiempo,
-    el proceso se mata y las que esperaban fallan (``BrokenProcessPool``).
+    Las llamadas concurrentes esperan su turno (``asyncio.Lock``) y cada timeout cuenta
+    desde que la llamada entra en el proceso, no desde que se encola. Si una se pasa de
+    tiempo, se mata el proceso (solo la ocupa ella) y la siguiente arranca otro; ese
+    arranque tampoco cuenta para su timeout.
     """
 
     def __init__(self, *, startup_timeout_s: float = 120.0) -> None:
         self._startup_timeout = startup_timeout_s
         self._executor: ProcessPoolExecutor | None = None
         self._arranque: Future[None] | None = None
+        self._lock: tuple[asyncio.AbstractEventLoop, asyncio.Lock] | None = None
+
+    def _candado(self) -> asyncio.Lock:
+        """Lock del bucle de eventos actual (un ``asyncio.Lock`` no sirve en otro bucle)."""
+        bucle = asyncio.get_running_loop()
+        if self._lock is None or self._lock[0] is not bucle:
+            self._lock = (bucle, asyncio.Lock())
+        return self._lock[1]
 
     def _arrancar(self) -> tuple[ProcessPoolExecutor, Future[None]]:
         if self._executor is None or self._arranque is None:
@@ -91,23 +101,27 @@ class SymPyProcessRunner:
             TimeoutError: si no termina en ``timeout_s`` (el proceso se mata).
             Exception: lo que lance ``fn`` o un ``BrokenProcessPool``.
         """
-        await self.iniciar()
-        executor, _ = self._arrancar()
-        try:
-            futuro = executor.submit(fn, *args)
-        except RuntimeError:  # pool roto o cerrado entre medias
-            self._matar(executor)
-            raise
-        try:
-            return await asyncio.wait_for(asyncio.wrap_future(futuro), timeout_s)
-        except (TimeoutError, asyncio.CancelledError):
-            if not futuro.done():
-                logger.warning("sympy_worker_colgado", timeout_s=timeout_s)
+        # Una llamada en el proceso cada vez: así el timeout no incluye la cola, y un
+        # timeout solo mata al worker cuando es esta llamada la que lo tiene ocupado.
+        async with self._candado():
+            # Arranque (o rearranque tras matar un worker) fuera del timeout.
+            await self.iniciar()
+            executor, _ = self._arrancar()
+            try:
+                futuro = executor.submit(fn, *args)
+            except RuntimeError:  # pool roto o cerrado entre medias
                 self._matar(executor)
-            raise
-        except BrokenProcessPool:
-            self._matar(executor)
-            raise
+                raise
+            try:
+                return await asyncio.wait_for(asyncio.wrap_future(futuro), timeout_s)
+            except (TimeoutError, asyncio.CancelledError):
+                if not futuro.done():
+                    logger.warning("sympy_worker_colgado", timeout_s=timeout_s)
+                    self._matar(executor)
+                raise
+            except BrokenProcessPool:
+                self._matar(executor)
+                raise
 
     def close(self) -> None:
         """Cierra el proceso de trabajo (no espera a la tarea en curso)."""

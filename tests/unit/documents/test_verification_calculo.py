@@ -384,3 +384,32 @@ async def test_excepcion_interna_es_check_fallido() -> None:
     assert not v.verificado
     assert v.checks[0].nombre == "bien_planteado"
     assert "error interno" in v.checks[0].detalle
+
+
+# ── Primitivas con saltos (su derivada coincide a cada lado del salto) ─
+
+
+@pytest.mark.parametrize(
+    ("objetivo", "solucion"),
+    [
+        (r"\int 2x dx", r"x^2 + \frac{|x|}{x}"),
+        (r"\int \cos(x) dx", r"\sin(x) + \frac{|x|}{x} + C"),
+    ],
+)
+async def test_primitiva_con_salto_no_verifica(objetivo: str, solucion: str) -> None:
+    v = await verificar_ejercicio(_ej("calcular_integral", objetivo, solucion), _tool(), [])
+
+    assert not v.verificado
+    sol = _checks(v.checks, "solucion")[0]
+    assert not sol.ok
+    assert "saltos" in sol.detalle
+
+
+async def test_integral_definida_paso_primitiva_con_salto_falla() -> None:
+    ej = _ej("integral_definida", r"\int_{-1}^{2} 2x dx", "3", [r"x^2 + \frac{|x|}{x}", "3"])
+
+    v = await verificar_ejercicio(ej, _tool(), [])
+
+    assert not v.verificado
+    fallidos = [c for c in _checks(v.checks, "paso") if not c.ok]
+    assert [c.paso_indice for c in fallidos] == [0]

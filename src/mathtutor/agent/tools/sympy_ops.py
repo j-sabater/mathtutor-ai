@@ -180,3 +180,28 @@ def continuo_en_intervalo(
     a, b = sp.sympify(a_serialized), sp.sympify(b_serialized)
     intervalo = sp.Interval(sp.Min(a, b), sp.Max(a, b))
     return bool(continuous_domain(expr, _variable(expr, variable), intervalo) == intervalo)
+
+
+def continuidad_cubre(
+    candidata_serialized: str,
+    referencia_serialized: str,
+    variable: str,
+    a_serialized: str | None,
+    b_serialized: str | None,
+) -> bool:
+    """¿Es ``candidata`` continua allí donde lo es ``referencia``?
+
+    En el intervalo cerrado entre ``a`` y ``b``, o en toda la recta si no se dan.
+    Sirve para descartar primitivas con saltos (``|x|/x``), cuya derivada coincide con
+    el integrando a ambos lados del salto.
+    """
+    candidata = sp.sympify(candidata_serialized)
+    referencia = sp.sympify(referencia_serialized)
+    if a_serialized is None or b_serialized is None:
+        intervalo = sp.S.Reals
+    else:
+        a, b = sp.sympify(a_serialized), sp.sympify(b_serialized)
+        intervalo = sp.Interval(sp.Min(a, b), sp.Max(a, b))
+    dominio_ref = continuous_domain(referencia, _variable(referencia, variable), intervalo)
+    dominio_cand = continuous_domain(candidata, _variable(candidata, variable), intervalo)
+    return bool(dominio_ref.is_subset(dominio_cand) is True)
