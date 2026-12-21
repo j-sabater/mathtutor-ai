@@ -8,6 +8,7 @@ método lanza por problemas de disco: devuelven ``Result`` con ``StoreError``.
 from __future__ import annotations
 
 import asyncio
+import errno
 import hashlib
 import os
 import shutil
@@ -74,8 +75,48 @@ class DocumentStore(Protocol):
     async def move_root(self, nueva: Path, mover_existentes: bool) -> Result[int, StoreError]: ...
 
 
+class DocumentStoreSaga(DocumentStore, Protocol):
+    """``DocumentStore`` + lo que necesita el subflujo de generación (guardar .tex, compensar)."""
+
+    async def save_tex(
+        self, documento_id: str, tex: dict[str, str]
+    ) -> Result[list[str], StoreError]: ...
+
+    async def remove(self, files: list[StoredFile]) -> Result[int, StoreError]: ...
+
+    async def remove_tex(self, documento_id: str) -> Result[None, StoreError]: ...
+
+
 def _io(exc: Exception) -> StoreError:
     return StoreError(code="IO", message=f"{type(exc).__name__}: {exc}")
+
+
+def _error_os(exc: Exception) -> StoreError:
+    """Permisos o sistema de ficheros de solo lectura -> NOT_WRITABLE; el resto -> IO."""
+    if isinstance(exc, PermissionError) or (
+        isinstance(exc, OSError) and exc.errno in (errno.EACCES, errno.EROFS, errno.EPERM)
+    ):
+        return StoreError(code="NOT_WRITABLE", message=f"{type(exc).__name__}: {exc}")
+    return _io(exc)
+
+
+def _borrar_mejor_esfuerzo(rutas: list[Path]) -> None:
+    for ruta in rutas:
+        try:
+            ruta.unlink(missing_ok=True)
+        except OSError as exc:
+            logger.warning("store.cleanup_failed", path=str(ruta), error=str(exc))
+
+
+def _escribir_temporal(carpeta: Path, datos: bytes) -> Path:
+    fd, tmp = tempfile.mkstemp(dir=carpeta, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(datos)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+    return Path(tmp)
 
 
 def _sha256(path: Path) -> str:
@@ -154,38 +195,49 @@ class FileDocumentStore:
         fecha: date,
         pdfs: dict[str, CompiledPdf],
     ) -> Result[list[StoredFile], StoreError]:
+        try:
+            titulo.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            return Failure(_io(exc))
         carpeta = root / _SUBCARPETAS[tipo]
-        escritos: list[Path] = []
         try:
             carpeta.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
             return Failure(StoreError(code="NOT_WRITABLE", message=f"{type(exc).__name__}: {exc}"))
+        temporales: dict[str, Path] = {}
+        reclamados: list[Path] = []
         try:
+            for variante, compilado in pdfs.items():
+                temporales[variante] = _escribir_temporal(carpeta, compilado.pdf)
             n = 1
             while True:
-                nombres = {
-                    v: _nombre_unico(fecha, titulo, None if v == "unico" else v, n) for v in pdfs
+                destinos = {
+                    v: carpeta / _nombre_unico(fecha, titulo, None if v == "unico" else v, n)
+                    for v in pdfs
                 }
-                if not any((carpeta / nombre).exists() for nombre in nombres.values()):
+                try:
+                    for variante, destino in destinos.items():
+                        os.link(temporales[variante], destino)  # falla si ya existe
+                        reclamados.append(destino)
                     break
-                n += 1
-            guardados: list[StoredFile] = []
-            for variante, compilado in pdfs.items():
-                destino = carpeta / nombres[variante]
-                _escribir_atomico(destino, compilado.pdf)
-                escritos.append(destino)
-                guardados.append(
-                    StoredFile(
-                        variante=cast(Variante, variante),
-                        ruta_relativa=f"{_SUBCARPETAS[tipo]}/{destino.name}",
-                        sha256=hashlib.sha256(compilado.pdf).hexdigest(),
-                        paginas=compilado.paginas,
-                    )
+                except FileExistsError:
+                    _borrar_mejor_esfuerzo(reclamados)
+                    reclamados = []
+                    n += 1
+            guardados = [
+                StoredFile(
+                    variante=cast(Variante, variante),
+                    ruta_relativa=f"{_SUBCARPETAS[tipo]}/{destino.name}",
+                    sha256=hashlib.sha256(pdfs[variante].pdf).hexdigest(),
+                    paginas=pdfs[variante].paginas,
                 )
-        except OSError as exc:
-            for ruta in escritos:
-                ruta.unlink(missing_ok=True)
-            return Failure(_io(exc))
+                for variante, destino in destinos.items()
+            ]
+        except (OSError, UnicodeError) as exc:
+            _borrar_mejor_esfuerzo(reclamados)
+            return Failure(_error_os(exc))
+        finally:
+            _borrar_mejor_esfuerzo(list(temporales.values()))
         return Success(guardados)
 
     def resolve(self, f: StoredFile, raiz: str) -> Path:
@@ -268,11 +320,21 @@ class FileDocumentStore:
                 return Failure(
                     StoreError(code="IO", message=f"Ya existen en destino: {existentes}")
                 )
-            for origen, destino in pares:
-                destino.parent.mkdir(parents=True, exist_ok=True)
-                shutil.move(origen, destino)
-        except (OSError, shutil.Error) as exc:
-            return Failure(_io(exc))
+            movidos: list[tuple[Path, Path]] = []
+            try:
+                for origen, destino in pares:
+                    destino.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.move(origen, destino)
+                    movidos.append((origen, destino))
+            except OSError:
+                for origen, destino in reversed(movidos):
+                    try:
+                        shutil.move(destino, origen)
+                    except OSError as exc_rb:
+                        logger.error("store.rollback_failed", path=str(destino), error=str(exc_rb))
+                raise
+        except OSError as exc:
+            return Failure(_error_os(exc))
         return Success(len(pares))
 
     # ── .tex ────────────────────────────────────────────────────────────

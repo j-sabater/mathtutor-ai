@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
+import errno
 import hashlib
+import os
+import shutil
+import sys
 from datetime import date
 from pathlib import Path
 
@@ -206,3 +211,106 @@ async def test_save_tex_id_inseguro(tmp_path: Path, doc_id: str) -> None:
 async def test_save_tex_clave_insegura(tmp_path: Path) -> None:
     r = await _store(tmp_path).save_tex("d", {"../x": "x"})
     assert isinstance(r, Failure) and r.failure().code == "IO"
+
+
+async def test_saves_concurrentes_no_se_pisan(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    contenidos = [f"%PDF {i}".encode() for i in range(8)]
+    resultados = await asyncio.gather(
+        *(store.save("apuntes", "Cadena", FECHA, {"unico": _pdf(c)}) for c in contenidos)
+    )
+    ficheros = [r.unwrap()[0] for r in resultados]
+    assert len({f.ruta_relativa for f in ficheros}) == 8
+    assert len(list((tmp_path / "docs" / "Apuntes").iterdir())) == 8  # sin temporales
+    for f, c in zip(ficheros, contenidos, strict=True):
+        assert f.sha256 == hashlib.sha256(c).hexdigest()
+        assert await store.check(f, str(tmp_path / "docs")) == "ok"
+
+
+async def test_saves_concurrentes_con_variantes(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    pdfs = {"enunciados": _pdf(b"E"), "soluciones": _pdf(b"S")}
+    rs = await asyncio.gather(*(store.save("serie_ejercicios", "S", FECHA, pdfs) for _ in range(5)))
+    rutas = {f.ruta_relativa for r in rs for f in r.unwrap()}
+    assert len(rutas) == 10
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+    reason="requiere permisos POSIX y no ser root",
+)
+async def test_carpeta_existente_solo_lectura_es_not_writable(tmp_path: Path) -> None:
+    raiz = tmp_path / "docs"
+    (raiz / "Apuntes").mkdir(parents=True)
+    raiz.chmod(0o500)
+    (raiz / "Apuntes").chmod(0o500)
+    try:
+        r = await FileDocumentStore(raiz, tmp_path / "tex").save(
+            "apuntes", "X", FECHA, {"unico": _pdf()}
+        )
+    finally:
+        (raiz / "Apuntes").chmod(0o700)
+        raiz.chmod(0o700)
+    assert isinstance(r, Failure) and r.failure().code == "NOT_WRITABLE"
+
+
+async def test_titulo_con_surrogate_no_lanza(tmp_path: Path) -> None:
+    r = await _store(tmp_path).save("apuntes", "mal \ud800", FECHA, {"unico": _pdf()})
+    assert isinstance(r, Failure) and r.failure().code == "IO"
+
+
+async def test_fallo_al_limpiar_no_lanza(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    store = _store(tmp_path)
+    reales = Path.unlink
+
+    def unlink_falla(self: Path, missing_ok: bool = False) -> None:
+        raise PermissionError("no se puede borrar")
+
+    def link_falla(*_a: object, **_k: object) -> None:
+        raise OSError(errno.EIO, "disco")
+
+    monkeypatch.setattr(os, "link", link_falla)
+    monkeypatch.setattr(Path, "unlink", unlink_falla)
+    r = await store.save("apuntes", "X", FECHA, {"unico": _pdf()})
+    monkeypatch.setattr(Path, "unlink", reales)
+    assert isinstance(r, Failure) and r.failure().code == "IO"
+
+
+async def test_move_root_fallo_a_medias_hace_rollback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = _store(tmp_path)
+    fs = [
+        (await store.save("apuntes", t, FECHA, {"unico": _pdf(t.encode())})).unwrap()[0]
+        for t in ("A", "B", "C")
+    ]
+    real = shutil.move
+    llamadas: list[int] = []
+
+    def move_falla_3a(src: Path, dst: Path) -> object:
+        if len(llamadas) == 2 and "nueva" in str(dst):
+            raise OSError(errno.EIO, "fallo forzado")
+        llamadas.append(1)
+        return real(src, dst)
+
+    monkeypatch.setattr(shutil, "move", move_falla_3a)
+    r = await store.move_root(tmp_path / "nueva", True)
+    assert isinstance(r, Failure) and r.failure().code == "IO"
+    assert store.root() == tmp_path / "docs"
+    for f in fs:
+        assert await store.check(f, str(tmp_path / "docs")) == "ok"
+        assert not (tmp_path / "nueva" / f.ruta_relativa).exists()
+
+
+async def test_fake_cumple_el_protocolo_saga(tmp_path: Path) -> None:
+    from tests.fakes.document_store import FakeDocumentStore
+
+    from mathtutor.documents.store import DocumentStoreSaga
+
+    fake: DocumentStoreSaga = FakeDocumentStore()
+    real: DocumentStoreSaga = _store(tmp_path)
+    fs = (await fake.save("apuntes", "X", FECHA, {"unico": _pdf()})).unwrap()
+    assert await fake.check(fs[0], "/fake-docs") == "ok"
+    assert await fake.remove(fs) == Success(1)
+    assert await fake.check(fs[0], "/fake-docs") == "no_encontrado"
+    assert real.root() is not None
