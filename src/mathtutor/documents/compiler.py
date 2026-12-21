@@ -1,8 +1,12 @@
 """Compilador LaTeX → PDF con Tectonic (spec 03 §A5, Fase 4 Task 5).
 
-Tectonic se ejecuta como proceso externo, sin shell, con ``--untrusted`` (desactiva
-shell-escape y demás funciones inseguras) y en un directorio temporal propio. Nada lanza
-por un fallo controlado: binario ausente, timeout y error de LaTeX son ``Failure``.
+Tectonic se ejecuta como proceso externo, sin shell, en un directorio temporal propio y en
+su propio grupo de procesos (se mata entero al vencer el timeout o al cancelar).
+
+``--untrusted`` solo desactiva shell-escape: NO impide leer ni escribir ficheros arbitrarios
+con ``\\input``, ``\\openin`` u ``\\openout``. Por eso ``compile`` rechaza antes de lanzar
+el proceso cualquier ``.tex`` con las primitivas de ``_PRIMITIVAS_PROHIBIDAS`` (R17). Nada
+lanza por un fallo controlado: binario ausente, timeout y error de LaTeX son ``Failure``.
 """
 
 from __future__ import annotations
@@ -11,7 +15,9 @@ import asyncio
 import contextlib
 import io
 import os
+import re
 import shutil
+import signal
 import tempfile
 from pathlib import Path
 from typing import Literal, Protocol
@@ -26,6 +32,32 @@ logger = structlog.get_logger(__name__)
 _LOG_MAX_CHARS = 8000
 _NOMBRE_TEX = "documento.tex"
 _NOMBRE_PDF = "documento.pdf"
+_ESPERA_TRAS_KILL_S = 3.0
+
+_PRIMITIVAS_PROHIBIDAS = (
+    "input",
+    "include",
+    "InputIfFileExists",
+    "openin",
+    "openout",
+    "read",
+    "write",
+    "immediate",
+    "newread",
+    "newwrite",
+    "closein",
+    "closeout",
+    "catcode",
+    "csname",
+    "scantokens",
+    "includegraphics",
+    "verbatiminput",
+    "lstinputlisting",
+    "directlua",
+    "special",
+)
+# Palabra de control completa: «\» + letras no seguidas de otra letra (``\inputenc`` no cuenta).
+_RE_PROHIBIDAS = re.compile(r"\\(" + "|".join(_PRIMITIVAS_PROHIBIDAS) + r")(?![A-Za-z])")
 
 
 class CompiledPdf(BaseModel):
@@ -88,57 +120,97 @@ class TectonicCompiler:
 
         Args:
             tex: Documento LaTeX completo.
-            timeout_s: Tiempo máximo; al vencer se mata el proceso.
+            timeout_s: Tiempo máximo; al vencer se mata el grupo de procesos.
 
         Returns:
             ``CompiledPdf`` o ``CompileError`` (``NOT_INSTALLED``, ``TIMEOUT``, ``LATEX``).
         """
+        prohibida = _RE_PROHIBIDAS.search(tex)
+        if prohibida is not None:
+            return Failure(
+                CompileError(
+                    code="LATEX",
+                    log=f"Primitiva prohibida en el documento: \\{prohibida.group(1)}",
+                )
+            )
         binario = self._resolver_binario()
         if binario is None:
             return Failure(
                 CompileError(code="NOT_INSTALLED", log="No se encontró el binario de Tectonic.")
             )
-        self._cache_dir.mkdir(parents=True, exist_ok=True)
-        env = {**os.environ, "TECTONIC_CACHE_DIR": str(self._cache_dir)}
-        with tempfile.TemporaryDirectory(prefix="mathtutor-tex-") as tmp:
-            trabajo = Path(tmp)
-            (trabajo / _NOMBRE_TEX).write_text(tex, encoding="utf-8")
+        try:
+            self._cache_dir.mkdir(parents=True, exist_ok=True)
+            tmp = tempfile.TemporaryDirectory(prefix="mathtutor-tex-")
+        except OSError as exc:
+            return Failure(CompileError(code="LATEX", log=f"No se pudo preparar el entorno: {exc}"))
+        with tmp:
+            trabajo = Path(tmp.name)
             try:
-                proc = await asyncio.create_subprocess_exec(
-                    binario,
-                    "-X",
-                    "compile",
-                    "--untrusted",
-                    "--outdir",
-                    str(trabajo),
-                    _NOMBRE_TEX,
-                    cwd=trabajo,
-                    env=env,
-                    stdin=asyncio.subprocess.DEVNULL,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.STDOUT,
-                )
-            except (FileNotFoundError, PermissionError) as exc:
+                (trabajo / _NOMBRE_TEX).write_text(tex, encoding="utf-8")
+            except OSError as exc:
                 return Failure(
-                    CompileError(code="NOT_INSTALLED", log=f"No se pudo ejecutar {binario}: {exc}")
+                    CompileError(code="LATEX", log=f"No se pudo escribir el .tex: {exc}")
                 )
-            try:
-                salida, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout_s)
-            except TimeoutError:
-                with contextlib.suppress(ProcessLookupError):
-                    proc.kill()
-                await proc.wait()
-                logger.warning("tectonic_timeout", timeout_s=timeout_s)
-                return Failure(
-                    CompileError(code="TIMEOUT", log=f"Tectonic superó {timeout_s:g} s y se mató.")
-                )
-            log = _cola(salida.decode("utf-8", errors="replace"))
-            pdf_path = trabajo / _NOMBRE_PDF
-            if proc.returncode != 0 or not pdf_path.is_file():
-                return Failure(CompileError(code="LATEX", log=log))
-            pdf = pdf_path.read_bytes()
+            resultado = await self._ejecutar(binario, trabajo, timeout_s)
+            if isinstance(resultado, Failure):
+                return resultado
+            pdf, log = resultado.unwrap()
         try:
             paginas = await asyncio.to_thread(_contar_paginas, pdf)
         except Exception as exc:  # pypdf lanza tipos variados ante un PDF corrupto
             return Failure(CompileError(code="LATEX", log=f"PDF ilegible: {exc}\n{log}"))
         return Success(CompiledPdf(pdf=pdf, paginas=paginas, log=log))
+
+    async def _ejecutar(
+        self, binario: str, trabajo: Path, timeout_s: float
+    ) -> Result[tuple[bytes, str], CompileError]:
+        env = {**os.environ, "TECTONIC_CACHE_DIR": str(self._cache_dir)}
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                binario,
+                "-X",
+                "compile",
+                "--untrusted",
+                "--outdir",
+                str(trabajo),
+                _NOMBRE_TEX,
+                cwd=trabajo,
+                env=env,
+                stdin=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.STDOUT,
+                start_new_session=True,
+            )
+        except OSError as exc:
+            return Failure(
+                CompileError(code="NOT_INSTALLED", log=f"No se pudo ejecutar {binario}: {exc}")
+            )
+        try:
+            salida, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout_s)
+        except TimeoutError:
+            await _matar_grupo(proc)
+            logger.warning("tectonic_timeout", timeout_s=timeout_s)
+            return Failure(
+                CompileError(code="TIMEOUT", log=f"Tectonic superó {timeout_s:g} s y se mató.")
+            )
+        except BaseException:  # cancelación u otro fallo: no dejar procesos huérfanos
+            await _matar_grupo(proc)
+            raise
+        log = _cola(salida.decode("utf-8", errors="replace"))
+        pdf_path = trabajo / _NOMBRE_PDF
+        if proc.returncode != 0 or not pdf_path.is_file():
+            return Failure(CompileError(code="LATEX", log=log))
+        try:
+            return Success((pdf_path.read_bytes(), log))
+        except OSError as exc:
+            return Failure(CompileError(code="LATEX", log=f"No se pudo leer el PDF: {exc}\n{log}"))
+
+
+async def _matar_grupo(proc: asyncio.subprocess.Process) -> None:
+    """Mata el grupo de procesos entero y espera (acotado) a recoger el hijo directo."""
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(proc.pid, signal.SIGKILL)
+    with contextlib.suppress(ProcessLookupError):
+        proc.kill()
+    with contextlib.suppress(TimeoutError):
+        await asyncio.wait_for(proc.wait(), timeout=_ESPERA_TRAS_KILL_S)

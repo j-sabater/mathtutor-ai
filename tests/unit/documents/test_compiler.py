@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import stat
 import sys
 import time
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -104,3 +106,122 @@ async def test_fake_compiler_guionizado() -> None:
     assert isinstance(segundo, Success)
     assert segundo.unwrap().paginas == 3
     assert fake.llamadas == ["a", "b"]
+
+
+_PRIMITIVAS = [
+    "input", "include", "InputIfFileExists", "openin", "openout", "read", "write",
+    "immediate", "newread", "newwrite", "closein", "closeout", "catcode", "csname",
+    "scantokens", "includegraphics", "verbatiminput", "lstinputlisting", "directlua", "special",
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("nombre", _PRIMITIVAS)
+async def test_primitiva_prohibida_rechazada_sin_lanzar_binario(
+    tmp_path: Path, nombre: str
+) -> None:
+    marca = tmp_path / "lanzado"
+    binario = _script(tmp_path, f'touch "{marca}"\nexit 0\n')
+    tex = f"\\documentclass{{article}}\\begin{{document}}\\{nombre}{{/etc/passwd}}\\end{{document}}"
+    r = await TectonicCompiler(binario, tmp_path / "cache").compile(tex)
+    assert isinstance(r, Failure)
+    assert r.failure().code == "LATEX"
+    assert nombre in r.failure().log
+    assert not marca.exists()
+
+
+async def test_inputenc_y_prefijos_no_son_primitivas_prohibidas(tmp_path: Path) -> None:
+    origen = tmp_path / "o.pdf"
+    origen.write_bytes(minimal_pdf())
+    binario = _script(tmp_path, f'cp "{origen}" documento.pdf\n')
+    tex = "\\usepackage[utf8]{inputenc}\\readable\\writer"
+    r = await TectonicCompiler(binario, tmp_path / "cache").compile(tex)
+    assert isinstance(r, Success)
+
+
+async def test_documentos_reales_pasan_el_filtro(tmp_path: Path) -> None:
+    from mathtutor.documents.models import EjercicioGenerado, PasoSolucion, SerieEjercicios
+    from mathtutor.documents.render import render_documento
+    from mathtutor.documents.verification import CheckResult, VerificacionEjercicio
+
+    ej = EjercicioGenerado.model_validate(
+        {
+            "tipo": "derivar_funcion",
+            "dificultad": 3,
+            "enunciado": "Deriva $f(x)=\\sin(x^{2})$.",
+            "objetivo_latex": "\\frac{d}{dx}\\sin(x^{2})",
+            "solucion_latex": "2x\\cos(x^{2})",
+            "pasos": [PasoSolucion(latex="2x\\cos(x^{2})", explicacion="Cadena.")],
+            "conceptos": ["regla_cadena"],
+        }
+    )
+    serie = SerieEjercicios(titulo="Cadena", ejercicios=[ej], por_que="Practica.")
+    ver = VerificacionEjercicio(
+        verificado=True,
+        checks=[
+            CheckResult(nombre="bien_planteado", ok=True),
+            CheckResult(nombre="solucion", ok=True),
+            CheckResult(nombre="paso", ok=True, paso_indice=0),
+        ],
+    )
+    r = render_documento(serie, [ver], date(2026, 12, 21))
+    assert isinstance(r, Success)
+    origen = tmp_path / "o.pdf"
+    origen.write_bytes(minimal_pdf())
+    binario = _script(tmp_path, f'cp "{origen}" documento.pdf\n')
+    for tex in r.unwrap().values():
+        res = await TectonicCompiler(binario, tmp_path / "cache").compile(tex)
+        assert isinstance(res, Success), res
+
+
+def _vivo(pid: int) -> bool:
+    try:
+        return "Z" not in Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+    except (FileNotFoundError, ProcessLookupError):
+        return False
+
+
+async def test_timeout_con_nieto_reteniendo_stdout_vuelve_pronto(tmp_path: Path) -> None:
+    pids = tmp_path / "pids"
+    binario = _script(tmp_path, f'sleep 30 &\necho $! > "{pids}"\nexec sleep 30\n')
+    t0 = time.monotonic()
+    r = await TectonicCompiler(binario, tmp_path / "cache").compile("x", timeout_s=0.5)
+    assert time.monotonic() - t0 < 0.5 + 3.5
+    assert isinstance(r, Failure)
+    assert r.failure().code == "TIMEOUT"
+    await asyncio.sleep(0.2)
+    assert not _vivo(int(pids.read_text()))
+
+
+async def test_cancelacion_mata_proceso_y_nieto(tmp_path: Path) -> None:
+    pids = tmp_path / "pids"
+    binario = _script(tmp_path, f'sleep 30 &\necho $! > "{pids}"\nexec sleep 30\n')
+    tarea = asyncio.create_task(TectonicCompiler(binario, tmp_path / "cache").compile("x"))
+    for _ in range(100):
+        if pids.exists() and pids.read_text().strip():
+            break
+        await asyncio.sleep(0.05)
+    nieto = int(pids.read_text())
+    tarea.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await tarea
+    await asyncio.sleep(0.2)
+    assert not _vivo(nieto)
+
+
+async def test_binario_no_ejecutable_not_installed(tmp_path: Path) -> None:
+    malo = tmp_path / "malo"
+    malo.write_bytes(b"\x00\x01basura")
+    malo.chmod(0o755)
+    r = await TectonicCompiler(malo, tmp_path / "cache").compile("x")
+    assert isinstance(r, Failure)
+    assert r.failure().code == "NOT_INSTALLED"
+
+
+async def test_cache_dir_no_creable_es_error_controlado(tmp_path: Path) -> None:
+    bloque = tmp_path / "fichero"
+    bloque.write_text("no soy un directorio")
+    binario = _script(tmp_path, "exit 0\n")
+    r = await TectonicCompiler(binario, bloque / "cache").compile("x")
+    assert isinstance(r, Failure)
+    assert r.failure().code == "LATEX"
+    assert "preparar" in r.failure().log
