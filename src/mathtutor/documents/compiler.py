@@ -4,9 +4,12 @@ Tectonic se ejecuta como proceso externo, sin shell, en un directorio temporal p
 su propio grupo de procesos (se mata entero al vencer el timeout o al cancelar).
 
 ``--untrusted`` solo desactiva shell-escape: NO impide leer ni escribir ficheros arbitrarios
-con ``\\input``, ``\\openin`` u ``\\openout``. Por eso ``compile`` rechaza antes de lanzar
-el proceso cualquier ``.tex`` con las primitivas de ``_PRIMITIVAS_PROHIBIDAS`` (R17). Nada
-lanza por un fallo controlado: binario ausente, timeout y error de LaTeX son ``Failure``.
+con ``\\input``, ``\\openin`` u ``\\openout``, ni sus variantes ofuscadas (``\\^^69nput``,
+``\\@@input``). La defensa principal es la lista blanca de Task 4 (``render``); el filtro de
+``_motivo_rechazo`` es defensa en profundidad (R17/R19) y rechaza, antes de lanzar el proceso,
+primitivas de ficheros, ``^^``, secuencias de control con ``@``, definiciones/expansión y
+paquetes o clases fuera del preámbulo. Nada lanza por un fallo controlado: binario ausente,
+timeout y error de LaTeX son ``Failure``.
 """
 
 from __future__ import annotations
@@ -55,9 +58,49 @@ _PRIMITIVAS_PROHIBIDAS = (
     "lstinputlisting",
     "directlua",
     "special",
+    "makeatletter",
+    "makeatother",
+    "ExplSyntaxOn",
+    "ExplSyntaxOff",
+    "uppercase",
+    "lowercase",
+    "expandafter",
+    "string",
+    "let",
+    "def",
+    "gdef",
+    "edef",
+    "xdef",
+    "newcommand",
+    "renewcommand",
+    "providecommand",
+    "DeclareRobustCommand",
+    "protected",
 )
 # Palabra de control completa: «\» + letras no seguidas de otra letra (``\inputenc`` no cuenta).
 _RE_PROHIBIDAS = re.compile(r"\\(" + "|".join(_PRIMITIVAS_PROHIBIDAS) + r")(?![A-Za-z])")
+_RE_ARROBA = re.compile(r"\\[A-Za-z@]*@")
+_RE_FICHERO = re.compile(r"\\[A-Za-z]*(?:file|ximage|pic)[A-Za-z]*(?![A-Za-z])", re.IGNORECASE)
+_RE_FUERA_DE_PREAMBULO = re.compile(
+    r"\\(?:usepackage|RequirePackage|documentclass)(?![A-Za-z])|\\begin\s*\{document\}"
+)
+_BEGIN_DOCUMENT = re.compile(r"\\begin\s*\{document\}")
+
+
+def _motivo_rechazo(tex: str) -> str | None:
+    """Motivo por el que ``tex`` no se compila, o ``None`` si pasa el filtro."""
+    if "^^" in tex:
+        return "secuencia ^^ prohibida"
+    if (m := _RE_PROHIBIDAS.search(tex)) is not None:
+        return f"primitiva prohibida: \\{m.group(1)}"
+    if (m := _RE_ARROBA.search(tex)) is not None:
+        return f"secuencia de control con @ prohibida: {m.group(0)}"
+    if (m := _RE_FICHERO.search(tex)) is not None:
+        return f"secuencia de ficheros/imágenes prohibida: {m.group(0)}"
+    inicio = _BEGIN_DOCUMENT.search(tex)
+    if inicio is not None and (m := _RE_FUERA_DE_PREAMBULO.search(tex, inicio.end())) is not None:
+        return f"{m.group(0)} no permitido dentro del documento"
+    return None
 
 
 class CompiledPdf(BaseModel):
@@ -125,14 +168,9 @@ class TectonicCompiler:
         Returns:
             ``CompiledPdf`` o ``CompileError`` (``NOT_INSTALLED``, ``TIMEOUT``, ``LATEX``).
         """
-        prohibida = _RE_PROHIBIDAS.search(tex)
-        if prohibida is not None:
-            return Failure(
-                CompileError(
-                    code="LATEX",
-                    log=f"Primitiva prohibida en el documento: \\{prohibida.group(1)}",
-                )
-            )
+        motivo = _motivo_rechazo(tex)
+        if motivo is not None:
+            return Failure(CompileError(code="LATEX", log=f"Documento rechazado: {motivo}"))
         binario = self._resolver_binario()
         if binario is None:
             return Failure(

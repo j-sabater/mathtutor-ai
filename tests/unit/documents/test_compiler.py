@@ -139,38 +139,30 @@ async def test_inputenc_y_prefijos_no_son_primitivas_prohibidas(tmp_path: Path) 
 
 
 async def test_documentos_reales_pasan_el_filtro(tmp_path: Path) -> None:
-    from mathtutor.documents.models import EjercicioGenerado, PasoSolucion, SerieEjercicios
-    from mathtutor.documents.render import render_documento
-    from mathtutor.documents.verification import CheckResult, VerificacionEjercicio
+    from tests.unit.documents.test_render_documento import _apuntes, _ej, _serie, _ver
 
-    ej = EjercicioGenerado.model_validate(
-        {
-            "tipo": "derivar_funcion",
-            "dificultad": 3,
-            "enunciado": "Deriva $f(x)=\\sin(x^{2})$.",
-            "objetivo_latex": "\\frac{d}{dx}\\sin(x^{2})",
-            "solucion_latex": "2x\\cos(x^{2})",
-            "pasos": [PasoSolucion(latex="2x\\cos(x^{2})", explicacion="Cadena.")],
-            "conceptos": ["regla_cadena"],
-        }
-    )
-    serie = SerieEjercicios(titulo="Cadena", ejercicios=[ej], por_que="Practica.")
-    ver = VerificacionEjercicio(
-        verificado=True,
-        checks=[
-            CheckResult(nombre="bien_planteado", ok=True),
-            CheckResult(nombre="solucion", ok=True),
-            CheckResult(nombre="paso", ok=True, paso_indice=0),
-        ],
-    )
-    r = render_documento(serie, [ver], date(2026, 12, 21))
-    assert isinstance(r, Success)
+    from mathtutor.documents.models import EjemploResuelto
+    from mathtutor.documents.render import render_documento
+
+    fecha = date(2026, 12, 21)
+    casos = [
+        render_documento(_serie(), [_ver(), _ver()], fecha),
+        render_documento(
+            EjemploResuelto(titulo="Ej", ejercicio=_ej(), por_que="Porque sí."), [_ver()], fecha
+        ),
+        render_documento(_apuntes(), [_ver()] * 6, fecha),
+    ]
     origen = tmp_path / "o.pdf"
     origen.write_bytes(minimal_pdf())
     binario = _script(tmp_path, f'cp "{origen}" documento.pdf\n')
-    for tex in r.unwrap().values():
-        res = await TectonicCompiler(binario, tmp_path / "cache").compile(tex)
-        assert isinstance(res, Success), res
+    n = 0
+    for caso in casos:
+        assert isinstance(caso, Success), caso
+        for tex in caso.unwrap().values():
+            res = await TectonicCompiler(binario, tmp_path / "cache").compile(tex)
+            assert isinstance(res, Success), res
+            n += 1
+    assert n == 4
 
 
 def _vivo(pid: int) -> bool:
@@ -225,3 +217,59 @@ async def test_cache_dir_no_creable_es_error_controlado(tmp_path: Path) -> None:
     assert isinstance(r, Failure)
     assert r.failure().code == "LATEX"
     assert "preparar" in r.failure().log
+
+
+_DOC = "\\documentclass{article}\\begin{document}%s\\end{document}"
+_RECHAZADOS_R19 = [
+    "\\^^69nput{/tmp/f}",
+    "^^5cinput{/tmp/f}",
+    "\\makeatletter\\@@input{/tmp/f}",
+    "\\@firstoftwo{a}{b}",
+    "\\makeatother",
+    "\\ExplSyntaxOn",
+    "\\ExplSyntaxOff",
+    "\\usepackage{verbatim}",
+    "\\RequirePackage{x}",
+    "\\documentclass{article}",
+    "\\begin{document}",
+    "\\XeTeXpdffile{x}",
+    "\\XeTeXpicfile{x}",
+    "\\pdffiledump{x}",
+    "\\pdfximage{x}",
+    "\\uppercase{a}",
+    "\\lowercase{a}",
+    "\\expandafter\\relax",
+    "\\string\\x",
+    "\\let\\a\\b",
+    "\\def\\a{b}",
+    "\\gdef\\a{b}",
+    "\\edef\\a{b}",
+    "\\xdef\\a{b}",
+    "\\newcommand{\\a}{b}",
+    "\\renewcommand{\\a}{b}",
+    "\\providecommand{\\a}{b}",
+    "\\DeclareRobustCommand{\\a}{b}",
+    "\\protected\\def",
+]
+
+
+@pytest.mark.parametrize("cuerpo", _RECHAZADOS_R19)
+async def test_r19_rechazado_sin_lanzar_binario(tmp_path: Path, cuerpo: str) -> None:
+    marca = tmp_path / "lanzado"
+    binario = _script(tmp_path, f'touch "{marca}"\nexit 0\n')
+    r = await TectonicCompiler(binario, tmp_path / "cache").compile(_DOC % cuerpo)
+    assert isinstance(r, Failure)
+    assert r.failure().code == "LATEX"
+    assert not marca.exists()
+
+
+async def test_preambulo_con_usepackage_y_left_right_pasan(tmp_path: Path) -> None:
+    origen = tmp_path / "o.pdf"
+    origen.write_bytes(minimal_pdf())
+    binario = _script(tmp_path, f'cp "{origen}" documento.pdf\n')
+    tex = (
+        "\\documentclass{article}\\usepackage{amsmath}"
+        "\\begin{document}$\\left(x\\right)$\\end{document}"
+    )
+    r = await TectonicCompiler(binario, tmp_path / "cache").compile(tex)
+    assert isinstance(r, Success), r
