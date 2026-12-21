@@ -9,8 +9,9 @@ Seguridad (los títulos los influye el LLM y la app es local):
 - ``reveal`` nunca usa una shell: ``asyncio.create_subprocess_exec`` con lista de argumentos y
   la ruta que devuelve ``store.resolve``.
 
-Si el tutor movió los documentos a otra carpeta en Ajustes, el grafo conserva la raíz antigua
-(``raiz_documentos``): un archivo que no está ahí se busca en la raíz actual del almacén.
+La raíz de cada documento es la del grafo (``raiz_documentos``): si el tutor mueve los PDFs a
+otra carpeta en Ajustes, el grafo se actualiza con ellos (R25); si los deja donde están, se
+siguen buscando en la carpeta anterior (spec 05 §9.6).
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ import platform
 import sys
 import uuid
 from pathlib import Path, PurePosixPath
-from typing import Annotated, Final, Literal
+from typing import Annotated, Any, Final, Literal, get_args
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi.responses import FileResponse
@@ -53,6 +54,7 @@ from mathtutor.documents.store import DocumentStoreSaga, StoredFile
 from mathtutor.domain.memory import (
     ArchivoDocumento,
     DocumentoDetalle,
+    MotivoValoracion,
     TipoDocumentoGrafo,
     Valoracion,
     VarianteArchivo,
@@ -74,6 +76,7 @@ Plataforma = Literal["wsl", "windows", "otro"]
 LIMITE_POR_DEFECTO: Final = 100
 TIMEOUT_EXPLORADOR_S: Final = 10.0
 _NO_ENCONTRADO = "El archivo no está en la carpeta de documentos o se modificó fuera de la app."
+_MOTIVOS: Final = frozenset(get_args(MotivoValoracion))
 _SIN_EXPLORADOR = "Mostrar en la carpeta solo está disponible en Windows."
 
 
@@ -104,15 +107,8 @@ def _stored(a: ArchivoDocumento) -> StoredFile:
 async def _ubicar(
     store: DocumentStoreSaga, d: DocumentoDetalle, a: ArchivoDocumento
 ) -> tuple[str, EstadoArchivo]:
-    """Raíz donde está el archivo y su estado: la del grafo y, si no está, la actual."""
-    f = _stored(a)
-    estado = await store.check(f, d.raiz_documentos)
-    actual = store.root()
-    if estado == "no_encontrado" and actual is not None and str(actual) != d.raiz_documentos:
-        en_actual = await store.check(f, str(actual))
-        if en_actual != "no_encontrado":
-            return str(actual), en_actual
-    return d.raiz_documentos, estado
+    """Raíz del archivo (la del grafo, que sigue a los PDFs movidos, R25) y su estado."""
+    return d.raiz_documentos, await store.check(_stored(a), d.raiz_documentos)
 
 
 def _archivo(d: DocumentoDetalle, variante: VarianteArchivo | None) -> ArchivoDocumento:
@@ -145,22 +141,28 @@ async def listar_documentos(
     res = await repo.list_documentos(tipo, q, limite)
     if isinstance(res, Failure):
         raise _graph_to_api(res.failure())
-    # ``tipo`` llega como texto del grafo: lo valida el esquema (solo los tres tipos).
     return [
-        DocumentoListaOut.model_validate(
-            {
-                "id": d.id,
-                "titulo": d.titulo,
-                "tipo": d.tipo,
-                "fecha": d.fecha,
-                "valoraciones": [
-                    ValoracionResumenOut(positiva=bool(v.get("positiva")), motivo=v.get("motivo"))
-                    for v in d.valoraciones
-                ],
-            }
+        DocumentoListaOut(
+            id=d.id,
+            titulo=d.titulo,
+            tipo=d.tipo,
+            version=d.version,
+            fecha=d.fecha,
+            conceptos=d.conceptos,
+            archivos=d.archivos,
+            valoraciones=[_valoracion_resumen(v) for v in d.valoraciones],
         )
         for d in res.unwrap()
     ]
+
+
+def _valoracion_resumen(v: dict[str, Any]) -> ValoracionResumenOut:
+    """Un ``motivo`` desconocido guardado en el grafo no rompe la lista: se omite."""
+    motivo = v.get("motivo")
+    return ValoracionResumenOut(
+        positiva=bool(v.get("positiva")),
+        motivo=motivo if motivo in _MOTIVOS else None,
+    )
 
 
 @router.get("/{documento_id}")

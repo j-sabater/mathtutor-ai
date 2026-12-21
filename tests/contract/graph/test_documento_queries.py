@@ -13,6 +13,7 @@ pytestmark = pytest.mark.contract
 EXPECTED_PARAMS: dict[str, set[str]] = {
     "get_documento": {"id"},
     "list_documentos": {"tipo", "texto", "limite"},
+    "actualizar_raiz_documentos": {"anterior", "nueva"},
     "crear_documento": {
         "id",
         "conversacion_id",
@@ -85,3 +86,19 @@ def test_exercises_are_always_generated_and_verified() -> None:
     code = _code(CYPHER_QUERIES["documentos"]["crear_ejercicio"])
     assert 'fuente: "generado"' in code
     assert "verificado: true" in code
+
+
+def test_text_search_also_matches_concept_code_and_name() -> None:
+    """Búsqueda por título y concepto (spec 05 §8.3), siempre con CONTAINS parametrizado."""
+    code = _code(CYPHER_QUERIES["documentos"]["list_documentos"])
+    assert "toLower(c.codigo) CONTAINS toLower($texto)" in code
+    assert 'toLower(coalesce(c.nombre, "")) CONTAINS toLower($texto)' in code
+    assert "d.archivos_json AS archivos_json" in code
+    assert "AS conceptos" in code
+
+
+def test_update_root_only_touches_documents_with_the_old_root() -> None:
+    code = _code(CYPHER_QUERIES["documentos"]["actualizar_raiz_documentos"])
+    assert "(d:Documento {raiz_documentos: $anterior})" in code
+    assert "SET d.raiz_documentos = $nueva" in code
+    assert "DELETE" not in code.upper()

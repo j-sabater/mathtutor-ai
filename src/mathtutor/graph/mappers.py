@@ -18,10 +18,13 @@ from mathtutor.domain.entities import (
 )
 from mathtutor.domain.memory import (
     ArchivoDocumento,
+    ArchivoResumen,
     CambioPropuesto,
+    ConceptoDocumento,
     Conversacion,
     Direccion,
     DocumentoDetalle,
+    DocumentoListado,
     DocumentoResumen,
     EstadoAlumna,
     EstadoLinea,
@@ -250,12 +253,19 @@ def map_record_to_documento_detalle(row: dict[str, Any]) -> DocumentoDetalle:
     )
 
 
-def map_record_to_documento_resumen(row: dict[str, Any]) -> DocumentoResumen:
-    return DocumentoResumen(
+def map_record_to_documento_listado(row: dict[str, Any]) -> DocumentoListado:
+    """Fila de ``list_documentos``: variantes de ``archivos_json`` sin rutas ni hashes."""
+    return DocumentoListado(
         id=row["id"],
         titulo=row["titulo"],
         tipo=row["tipo"],
+        version=row["version"],
         fecha=_dt(row["fecha"]),
+        conceptos=[ConceptoDocumento.model_validate(c) for c in row.get("conceptos") or []],
+        archivos=[
+            ArchivoResumen(variante=a["variante"], paginas=a["paginas"])
+            for a in json.loads(row["archivos_json"])
+        ],
         valoraciones=list(row.get("valoraciones") or []),
     )
 

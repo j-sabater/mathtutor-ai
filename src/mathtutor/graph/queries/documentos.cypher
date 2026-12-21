@@ -39,22 +39,44 @@ RETURN d.id AS id, d.tipo AS tipo, d.titulo AS titulo, d.version AS version,
        conv.id AS conversacion_id, prev.id AS version_de,
        conceptos, patrones, ejercicios_ids, valoraciones
 
-// $tipo y $texto pueden ser null (sin filtro). $texto se busca con CONTAINS sobre el título en
-// minúsculas: nunca como regex ni como consulta de texto completo. Columnas: id, titulo, tipo,
-// fecha, valoraciones [{positiva, motivo}]; más recientes primero, hasta $limite.
+// $tipo y $texto pueden ser null (sin filtro). $texto se busca con CONTAINS, en minúsculas, sobre
+// el título y sobre el código y el nombre de los conceptos (:TRABAJA): nunca como regex ni como
+// consulta de texto completo. Columnas: id, titulo, tipo, version, fecha, archivos_json,
+// conceptos [{codigo, nombre}] (por código), valoraciones [{positiva, motivo}]; más recientes
+// primero, hasta $limite.
 -- name: list_documentos
 MATCH (d:Documento)
 WHERE ($tipo IS NULL OR d.tipo = $tipo)
-  AND ($texto IS NULL OR toLower(d.titulo) CONTAINS toLower($texto))
+  AND ($texto IS NULL
+       OR toLower(d.titulo) CONTAINS toLower($texto)
+       OR EXISTS {
+           MATCH (d)-[:TRABAJA]->(c:Concepto)
+           WHERE toLower(c.codigo) CONTAINS toLower($texto)
+              OR toLower(coalesce(c.nombre, "")) CONTAINS toLower($texto)
+       })
 WITH d ORDER BY d.created_at DESC, d.id DESC LIMIT $limite
+CALL (d) {
+    OPTIONAL MATCH (d)-[:TRABAJA]->(c:Concepto)
+    WITH c ORDER BY c.codigo
+    RETURN collect(CASE WHEN c IS NULL THEN null
+                        ELSE {codigo: c.codigo, nombre: coalesce(c.nombre, c.codigo)} END) AS conceptos
+}
 CALL (d) {
     OPTIONAL MATCH (v:Valoracion)-[:DE]->(d)
     WITH v ORDER BY v.created_at, v.id
     RETURN collect(CASE WHEN v IS NULL THEN null
                         ELSE {positiva: v.positiva, motivo: v.motivo} END) AS valoraciones
 }
-RETURN d.id AS id, d.titulo AS titulo, d.tipo AS tipo, d.created_at AS fecha, valoraciones
+RETURN d.id AS id, d.titulo AS titulo, d.tipo AS tipo, d.version AS version,
+       d.created_at AS fecha, d.archivos_json AS archivos_json, conceptos, valoraciones
 ORDER BY fecha DESC, id DESC
+
+// Los PDFs se movieron de la carpeta $anterior a $nueva (Ajustes, "Mover"): los documentos que
+// estaban en $anterior pasan a $nueva (decisión R25). Devuelve cuántos se actualizaron.
+-- name: actualizar_raiz_documentos
+OPTIONAL MATCH (d:Documento {raiz_documentos: $anterior})
+SET d.raiz_documentos = $nueva
+RETURN count(d) AS n
 
 // Crea el nodo y :GENERO; devuelve id y created_at (fijado por la BD). Sin filas: la conversación no existe.
 -- name: crear_documento

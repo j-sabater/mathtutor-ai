@@ -211,12 +211,58 @@ async def test_list_by_type_and_text_most_recent_first(migrated_driver: AsyncDri
     assert [d.id for d in todos] == ["d3", "d2", "d1"]
     series = (await repo.list_documentos("serie_ejercicios", None, 10)).unwrap()
     assert [d.id for d in series] == ["d3", "d1"]
+    otra = (await repo.list_documentos(None, "OTRA serie", 10)).unwrap()
+    assert [d.id for d in otra] == ["d3"]
+    # "cadena" está en dos títulos y en el nombre de DER-03, que trabajan los tres (spec 05 §8.3).
     cadena = (await repo.list_documentos(None, "CADENA", 10)).unwrap()
-    assert [d.id for d in cadena] == ["d3", "d2"]
+    assert [d.id for d in cadena] == ["d3", "d2", "d1"]
     combinado = (await repo.list_documentos("apuntes", "cadena", 10)).unwrap()
     assert [d.id for d in combinado] == ["d2"]
     assert [d.id for d in (await repo.list_documentos(None, None, 1)).unwrap()] == ["d3"]
     assert (await repo.list_documentos(None, None, 0)).unwrap() != []  # límite acotado a >= 1
+
+
+@pytest.mark.asyncio
+async def test_list_searches_concepts_and_returns_concepts_and_files(
+    migrated_driver: AsyncDriver,
+) -> None:
+    repo = await _setup(migrated_driver)
+    await _q(
+        migrated_driver,
+        "MERGE (c:Concepto {codigo: 'DER-03'}) SET c.nombre = 'Regla de la cadena'",
+    )
+    await repo.create_documento(_doc("d1", "Serie A"), "c1", ["DER-03"], [], None)
+    await repo.create_documento(_doc("d2", "Serie B"), "c1", [], [], None)
+
+    (d1,) = (await repo.list_documentos(None, "der-03", 10)).unwrap()
+    assert d1.id == "d1"
+    assert [d.id for d in (await repo.list_documentos(None, "REGLA de", 10)).unwrap()] == ["d1"]
+    serie = (await repo.list_documentos(None, "serie", 10)).unwrap()
+    assert sorted(d.id for d in serie) == ["d1", "d2"]
+    assert (await repo.list_documentos(None, ".*", 10)).unwrap() == []
+    assert d1.version == 1
+    assert [(c.codigo, c.nombre) for c in d1.conceptos] == [("DER-03", "Regla de la cadena")]
+    assert [(a.variante, a.paginas) for a in d1.archivos] == [
+        ("enunciados", 2),
+        ("soluciones", 3),
+    ]
+    sin_conceptos = next(
+        d for d in (await repo.list_documentos(None, None, 10)).unwrap() if d.id == "d2"
+    )
+    assert sin_conceptos.conceptos == []
+
+
+@pytest.mark.asyncio
+async def test_update_root_moves_only_documents_with_old_root(migrated_driver: AsyncDriver) -> None:
+    repo = await _setup(migrated_driver)
+    await repo.create_documento(_doc("d1"), "c1", ["DER-03"], [], None)
+    await repo.create_documento(_doc("d2"), "c1", ["DER-03"], [], None)
+    await _q(migrated_driver, "MATCH (d:Documento {id: 'd2'}) SET d.raiz_documentos = 'D:/Otra'")
+
+    assert (await repo.update_raiz_documentos("C:/Docs", "E:/Nueva")).unwrap() == 1
+    assert (await repo.get_documento("d1")).unwrap().raiz_documentos == "E:/Nueva"
+    assert (await repo.get_documento("d2")).unwrap().raiz_documentos == "D:/Otra"
+    assert (await repo.update_raiz_documentos("C:/Docs", "E:/Nueva")).unwrap() == 0
 
 
 @pytest.mark.asyncio

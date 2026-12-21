@@ -246,6 +246,33 @@ class Valoracion(_Frozen):
     created_at: datetime
 
 
+class ConceptoDocumento(_Frozen):
+    """Concepto que trabaja un documento (``:TRABAJA``)."""
+
+    codigo: str
+    nombre: str
+
+
+class ArchivoResumen(_Frozen):
+    """Variante de un PDF del documento, sin ruta (lista del Archivo)."""
+
+    variante: VarianteArchivo
+    paginas: int
+
+
+class DocumentoListado(_Frozen):
+    """Elemento de la lista del Archivo: lo necesario para pintarlo sin pedir el detalle."""
+
+    id: str
+    titulo: str
+    tipo: TipoDocumentoGrafo
+    version: int
+    fecha: datetime
+    conceptos: list[ConceptoDocumento] = Field(default_factory=list)
+    archivos: list[ArchivoResumen] = Field(default_factory=list)
+    valoraciones: list[dict[str, Any]] = Field(default_factory=list)
+
+
 class DocumentoDetalle(_Frozen):
     """Documento con su contexto: origen, versión anterior, conceptos, patrones y valoraciones."""
 

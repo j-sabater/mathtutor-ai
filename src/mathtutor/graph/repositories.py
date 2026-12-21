@@ -17,7 +17,7 @@ from mathtutor.domain.memory import (
     Conversacion,
     Documento,
     DocumentoDetalle,
-    DocumentoResumen,
+    DocumentoListado,
     EstadoAlumna,
     EstadoLinea,
     EstadoPropuesta,
@@ -124,9 +124,14 @@ class MemoryRepository(Protocol):
     async def get_documento(self, id: str) -> Result[DocumentoDetalle, GraphError]: ...
     async def list_documentos(
         self, tipo: str | None, texto: str | None, limite: int
-    ) -> Result[list[DocumentoResumen], GraphError]:
-        """Más recientes primero. ``texto`` filtra por título (subcadena, sin distinguir
-        mayúsculas); ``limite`` se acota a 1..200."""
+    ) -> Result[list[DocumentoListado], GraphError]:
+        """Más recientes primero. ``texto`` filtra por título o por código/nombre de un concepto
+        trabajado (subcadena literal, sin distinguir mayúsculas); ``limite`` se acota a 1..200.
+        Cada elemento trae sus conceptos y las variantes de sus archivos (sin N+1)."""
+
+    async def update_raiz_documentos(self, anterior: str, nueva: str) -> Result[int, GraphError]:
+        """Cambia ``raiz_documentos`` de ``anterior`` a ``nueva`` en todos los documentos que la
+        tenían (sus PDFs se movieron con la carpeta, decisión R25). Devuelve cuántos."""
 
     async def create_valoracion(
         self, v: Valoracion, documento_id: str

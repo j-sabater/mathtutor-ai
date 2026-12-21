@@ -12,6 +12,8 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from mathtutor.domain.memory import (
+    ArchivoResumen,
+    ConceptoDocumento,
     MotivoValoracion,
     TipoDocumentoGrafo,
     Valoracion,
@@ -36,12 +38,19 @@ class ValoracionResumenOut(_Frozen):
 
 
 class DocumentoListaOut(_Frozen):
-    """Elemento de ``GET /api/v2/documents`` (más recientes primero)."""
+    """Elemento de ``GET /api/v2/documents`` (más recientes primero).
+
+    Lleva los conceptos y las variantes de los PDFs para que el Archivo pinte cada elemento (una
+    serie = un elemento con dos PDFs) sin pedir el detalle de cada fila.
+    """
 
     id: str
     titulo: str
     tipo: TipoDocumentoGrafo
+    version: int
     fecha: datetime
+    conceptos: list[ConceptoDocumento] = Field(default_factory=list)
+    archivos: list[ArchivoResumen] = Field(default_factory=list)
     valoraciones: list[ValoracionResumenOut] = Field(default_factory=list)
 
 

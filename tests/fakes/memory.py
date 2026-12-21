@@ -10,13 +10,16 @@ from returns.result import Failure, Result, Success
 
 from mathtutor.domain.entities import Ejercicio, FuenteEjercicio
 from mathtutor.domain.memory import (
+    ArchivoResumen,
     CambioAAplicar,
     CambioAplicado,
     ConceptoCoincidencia,
+    ConceptoDocumento,
     ContextoReversion,
     Conversacion,
     Documento,
     DocumentoDetalle,
+    DocumentoListado,
     DocumentoResumen,
     EstadoAlumna,
     EstadoLinea,
@@ -78,6 +81,7 @@ class InMemoryMemoryRepository:
     documentos: dict[str, list[DocumentoResumen]] = field(default_factory=dict)
     detalles: dict[str, DocumentoDetalle] = field(default_factory=dict)
     referencias: dict[str, list[Ejercicio]] = field(default_factory=dict)
+    fail_update_raiz: GraphError | None = None
 
     # ── Siembra ─────────────────────────────────────────────────────────────
     def add_concepto(self, codigo: str, nombre: str = "", nivel: float | None = None) -> None:
@@ -507,21 +511,34 @@ class InMemoryMemoryRepository:
 
     async def list_documentos(
         self, tipo: str | None, texto: str | None, limite: int
-    ) -> Result[list[DocumentoResumen], GraphError]:
+    ) -> Result[list[DocumentoListado], GraphError]:
         aguja = texto.strip().lower() if texto else ""
-        encontrados = [
-            d
-            for d in self.detalles.values()
-            if (tipo is None or d.tipo == tipo) and aguja in d.titulo.lower()
-        ]
+
+        def coincide(d: DocumentoDetalle) -> bool:
+            if aguja in d.titulo.lower():
+                return True
+            return any(
+                aguja in c.lower() or aguja in self.nombres.get(c, "").lower() for c in d.conceptos
+            )
+
+        encontrados = [d for d in self.detalles.values() if (tipo is None or d.tipo == tipo)]
+        encontrados = [d for d in encontrados if coincide(d)]
         encontrados.sort(key=lambda d: (d.created_at, d.id), reverse=True)
         return Success(
             [
-                DocumentoResumen(
+                DocumentoListado(
                     id=d.id,
                     titulo=d.titulo,
                     tipo=d.tipo,
+                    version=d.version,
                     fecha=d.created_at,
+                    conceptos=[
+                        ConceptoDocumento(codigo=c, nombre=self.nombres.get(c, c))
+                        for c in sorted(d.conceptos)
+                    ],
+                    archivos=[
+                        ArchivoResumen(variante=a.variante, paginas=a.paginas) for a in d.archivos
+                    ],
                     valoraciones=[
                         {"positiva": v.positiva, "motivo": v.motivo} for v in d.valoraciones
                     ],
@@ -529,6 +546,16 @@ class InMemoryMemoryRepository:
                 for d in encontrados[: max(1, min(limite, 200))]
             ]
         )
+
+    async def update_raiz_documentos(self, anterior: str, nueva: str) -> Result[int, GraphError]:
+        if self.fail_update_raiz is not None:
+            return Failure(self.fail_update_raiz)
+        n = 0
+        for id, d in list(self.detalles.items()):
+            if d.raiz_documentos == anterior:
+                self.detalles[id] = d.model_copy(update={"raiz_documentos": nueva})
+                n += 1
+        return Success(n)
 
     async def create_valoracion(
         self, v: Valoracion, documento_id: str

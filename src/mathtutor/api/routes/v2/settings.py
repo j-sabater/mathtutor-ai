@@ -15,6 +15,7 @@ from mathtutor.api.dependencies import (
     get_conversation_service,
     get_document_store,
     get_llm_factory,
+    get_memory_repository,
     get_secret_store,
     get_settings,
 )
@@ -37,6 +38,7 @@ from mathtutor.core.user_config import (
     save_user_config,
 )
 from mathtutor.documents.store import DocumentStoreSaga, probe_writable
+from mathtutor.graph.repositories import MemoryRepository
 from mathtutor.llm.agent_factory import AgentLLMFactory
 from mathtutor.llm.catalog import list_models
 
@@ -51,6 +53,7 @@ Factoria = Annotated[AgentLLMFactory, Depends(get_llm_factory)]
 Almacen = Annotated[SecretStore, Depends(get_secret_store)]
 Conversaciones = Annotated[ConversationService, Depends(get_conversation_service)]
 Documentos = Annotated[DocumentStoreSaga, Depends(get_document_store)]
+Memoria = Annotated[MemoryRepository, Depends(get_memory_repository)]
 
 
 def llm_configurado(settings: Settings) -> bool:
@@ -100,6 +103,63 @@ async def _carpeta_nueva(valor: str | None, actual: Path | None) -> Path | None:
     return nueva
 
 
+async def _cambiar_carpeta(
+    documentos: DocumentStoreSaga,
+    memoria: MemoryRepository,
+    actual: Path | None,
+    nueva: Path,
+    mover: bool,
+) -> None:
+    """Pasa el almacén a ``nueva``; al mover, actualiza ``raiz_documentos`` en el grafo (R25).
+
+    Si mover falla: 409 y nada cambia. Si el grafo falla tras mover: los PDFs vuelven a
+    ``actual`` y 503.
+    """
+    movido = await documentos.move_root(nueva, mover)
+    if isinstance(movido, Failure):
+        logger.warning("documents_root_move_failed", error=movido.failure().message)
+        raise HTTPException(
+            409,
+            detail="No se pudieron mover los documentos a la carpeta nueva "
+            f"({movido.failure().message}). La carpeta sigue siendo la anterior.",
+        )
+    if mover and actual is not None:
+        grafo = await memoria.update_raiz_documentos(str(actual), str(nueva))
+        if isinstance(grafo, Failure):
+            logger.error("documents_root_graph_failed", error=grafo.failure().message)
+            atras = await documentos.move_root(actual, True)
+            if isinstance(atras, Failure):
+                logger.error("documents_root_rollback_failed", error=atras.failure().message)
+                raise HTTPException(
+                    500,
+                    detail="No se pudo registrar la carpeta nueva en la memoria ni devolver los "
+                    f"documentos a la anterior ({atras.failure().message}). Revisa {nueva}.",
+                )
+            raise HTTPException(
+                503,
+                detail="No se pudo registrar la carpeta nueva en la memoria; los documentos se "
+                "han devuelto a la carpeta anterior, que sigue siendo la elegida.",
+            )
+    logger.info("documents_root_changed", movidos=movido.unwrap())
+
+
+async def _deshacer_cambio(
+    documentos: DocumentStoreSaga,
+    memoria: MemoryRepository,
+    actual: Path,
+    nueva: Path,
+    mover: bool,
+) -> None:
+    """Vuelve a la carpeta ``actual`` (mejor esfuerzo) si no se pudo guardar ``config.json``."""
+    if mover:
+        grafo = await memoria.update_raiz_documentos(str(nueva), str(actual))
+        if isinstance(grafo, Failure):
+            logger.error("documents_root_rollback_failed", error=grafo.failure().message)
+    atras = await documentos.move_root(actual, mover)
+    if isinstance(atras, Failure):
+        logger.error("documents_root_rollback_failed", error=atras.failure().message)
+
+
 @router.get("")
 async def leer_ajustes(settings: Ajustes, store: Almacen, documentos: Documentos) -> AjustesOut:
     """Ajustes vigentes, sin secretos."""
@@ -115,12 +175,13 @@ async def guardar_ajustes(
     factory: Factoria,
     conversaciones: Conversaciones,
     documentos: Documentos,
+    memoria: Memoria,
 ) -> AjustesOut:
     """Guarda los ajustes y los aplica sin reiniciar (el siguiente turno usa el modelo nuevo).
 
     La carpeta de documentos se valida antes de tocar nada (422). Si cambia, el almacén compartido
     con ``generar_documento`` pasa a la nueva (moviendo o no los PDFs); si mover falla, 409 y
-    todo sigue como estaba.
+    todo sigue como estaba. Al mover, el grafo pasa los documentos a la carpeta nueva (R25).
     """
     actual = documentos.root()
     nueva = await _carpeta_nueva(body.documents_root, actual)
@@ -136,21 +197,11 @@ async def guardar_ajustes(
         documents_root=raiz_config,
     )
     if nueva is not None:
-        movido = await documentos.move_root(nueva, body.mover_documentos)
-        if isinstance(movido, Failure):
-            logger.warning("documents_root_move_failed", error=movido.failure().message)
-            raise HTTPException(
-                409,
-                detail="No se pudieron mover los documentos a la carpeta nueva "
-                f"({movido.failure().message}). La carpeta sigue siendo la anterior.",
-            )
-        logger.info("documents_root_changed", movidos=movido.unwrap())
+        await _cambiar_carpeta(documentos, memoria, actual, nueva, body.mover_documentos)
     guardado = save_user_config(settings.app_data_dir, config)
     if isinstance(guardado, Failure):
         if nueva is not None and actual is not None:
-            atras = await documentos.move_root(actual, body.mover_documentos)
-            if isinstance(atras, Failure):
-                logger.error("documents_root_rollback_failed", error=atras.failure().message)
+            await _deshacer_cambio(documentos, memoria, actual, nueva, body.mover_documentos)
         raise HTTPException(500, detail=guardado.failure())
 
     if body.nvidia_api_key is not None:

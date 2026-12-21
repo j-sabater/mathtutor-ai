@@ -27,9 +27,11 @@ from mathtutor.domain.memory import (
     Conversacion,
     Documento,
     DocumentoDetalle,
+    Valoracion,
     VarianteArchivo,
     VerificacionDocumento,
 )
+from mathtutor.graph.repositories import GraphError
 
 pytestmark = pytest.mark.contract
 
@@ -121,10 +123,53 @@ def test_lista_y_filtra(tmp_path: Path) -> None:
         malo = client.get("/api/v2/documents", params={"tipo": "novela"})
     assert todos.status_code == 200, todos.text
     assert [d["id"] for d in todos.json()] == ["doc-apuntes", "doc-serie"]
-    assert set(todos.json()[0]) == {"id", "titulo", "tipo", "fecha", "valoraciones"}
+    assert set(todos.json()[0]) == {
+        "id",
+        "titulo",
+        "tipo",
+        "version",
+        "fecha",
+        "conceptos",
+        "archivos",
+        "valoraciones",
+    }
     assert [d["id"] for d in apuntes.json()] == ["doc-apuntes"]
     assert [d["id"] for d in cadena.json()] == ["doc-serie"]
     assert malo.status_code == 422
+
+
+def test_lista_lleva_conceptos_y_archivos_y_busca_por_concepto(tmp_path: Path) -> None:
+    env, raiz = _env(tmp_path)
+    with TestClient(env.app) as client:
+        lista = client.get("/api/v2/documents")
+        por_codigo = client.get("/api/v2/documents", params={"q": "der-02"})
+        por_nombre = client.get("/api/v2/documents", params={"q": "DERIVADA en"})
+        literal = client.get("/api/v2/documents", params={"q": ".*"})
+    serie = next(d for d in lista.json() if d["id"] == "doc-serie")
+    assert serie["version"] == 1
+    assert serie["conceptos"] == [{"codigo": "DER-02", "nombre": "Regla de la cadena"}]
+    assert serie["archivos"] == [
+        {"variante": "enunciados", "paginas": 1},
+        {"variante": "soluciones", "paginas": 1},
+    ]
+    assert str(raiz) not in lista.text and "sha256" not in lista.text
+    assert [d["id"] for d in por_codigo.json()] == ["doc-serie"]
+    assert [d["id"] for d in por_nombre.json()] == ["doc-apuntes"]
+    assert literal.json() == []
+
+
+def test_motivo_desconocido_en_el_grafo_no_rompe_la_lista(tmp_path: Path) -> None:
+    env, _ = _env(tmp_path)
+    d = env.repo.detalles["doc-serie"]
+    raro = Valoracion.model_construct(
+        id="v-raro", positiva=False, motivo="antiguo", comentario=None, created_at=AHORA
+    )
+    env.repo.detalles["doc-serie"] = d.model_copy(update={"valoraciones": [raro]})
+    with TestClient(env.app) as client:
+        resp = client.get("/api/v2/documents")
+    assert resp.status_code == 200, resp.text
+    serie = next(x for x in resp.json() if x["id"] == "doc-serie")
+    assert serie["valoraciones"] == [{"positiva": False, "motivo": None}]
 
 
 def test_detalle_con_estado_de_cada_archivo(tmp_path: Path) -> None:
@@ -202,17 +247,60 @@ def test_ruta_relativa_que_escapa_no_se_sirve(tmp_path: Path) -> None:
     assert detalle["archivos"][0]["estado"] == "no_encontrado"
 
 
-def test_documentos_movidos_se_encuentran_en_la_raiz_actual(tmp_path: Path) -> None:
-    """Tras mover la carpeta en Ajustes, el grafo conserva la raíz antigua."""
-    env, raiz = _env(tmp_path)
-    nueva = tmp_path / "nueva"
-    nueva.mkdir()
+_AJUSTES = {
+    "llm_provider": "nvidia",
+    "nvidia_base_url": "https://integrate.api.nvidia.com/v1",
+    "lmstudio_base_url": "http://localhost:1234/v1",
+}
+
+
+def test_mover_y_luego_dejar_sigue_encontrando_los_documentos(tmp_path: Path) -> None:
+    """A → B moviendo y B → C dejándolos (spec 05 §9.6, R25): los PDFs siguen en B."""
+    env, raiz_a = _env(tmp_path)
+    raiz_b, raiz_c = tmp_path / "b", tmp_path / "c"
+    raiz_b.mkdir()
+    raiz_c.mkdir()
     with TestClient(env.app) as client:
-        assert portal(client).call(env.store.move_root, nueva, True).unwrap() == 3
+        mover = client.put(
+            "/api/v2/settings",
+            json={**_AJUSTES, "documents_root": str(raiz_b), "mover_documentos": True},
+        )
+        dejar = client.put(
+            "/api/v2/settings",
+            json={**_AJUSTES, "documents_root": str(raiz_c), "mover_documentos": False},
+        )
         detalle = client.get("/api/v2/documents/doc-serie").json()
-        resp = client.get("/api/v2/documents/doc-serie/files/enunciados")
+        pdf = client.get("/api/v2/documents/doc-serie/files/enunciados")
+    assert mover.status_code == 200, mover.text
+    assert dejar.status_code == 200, dejar.text
+    assert env.store.root() == raiz_c
+    assert env.repo.detalles["doc-serie"].raiz_documentos == str(raiz_b)
+    assert (raiz_b / "Ejercicios/2026-12-21 Regla de la cadena - enunciados.pdf").is_file()
+    assert not (raiz_a / "Ejercicios/2026-12-21 Regla de la cadena - enunciados.pdf").exists()
     assert [a["estado"] for a in detalle["archivos"]] == ["ok", "ok"]
-    assert resp.content == PDF_ENUNCIADOS
+    assert pdf.status_code == 200 and pdf.content == PDF_ENUNCIADOS
+
+
+def test_fallo_del_grafo_al_mover_devuelve_los_archivos(tmp_path: Path) -> None:
+    env, raiz_a = _env(tmp_path)
+    env.repo.fail_update_raiz = GraphError(
+        code="DB_ERROR", message="caído", operation="update_raiz_documentos"
+    )
+    raiz_b = tmp_path / "b"
+    raiz_b.mkdir()
+    with TestClient(env.app) as client:
+        resp = client.put(
+            "/api/v2/settings",
+            json={**_AJUSTES, "documents_root": str(raiz_b), "mover_documentos": True},
+        )
+        detalle = client.get("/api/v2/documents/doc-serie").json()
+    assert resp.status_code == 503, resp.text
+    assert "anterior" in resp.json()["detail"]
+    assert env.store.root() == raiz_a
+    assert env.repo.detalles["doc-serie"].raiz_documentos == str(raiz_a)
+    assert (raiz_a / "Ejercicios/2026-12-21 Regla de la cadena - enunciados.pdf").is_file()
+    assert not (raiz_b / "Ejercicios/2026-12-21 Regla de la cadena - enunciados.pdf").exists()
+    assert [a["estado"] for a in detalle["archivos"]] == ["ok", "ok"]
 
 
 # ── Valorar ──────────────────────────────────────────────────────────────────

@@ -28,7 +28,7 @@ from mathtutor.domain.memory import (
     Conversacion,
     Documento,
     DocumentoDetalle,
-    DocumentoResumen,
+    DocumentoListado,
     EjercicioDocumento,
     EstadoAlumna,
     EstadoLinea,
@@ -53,7 +53,7 @@ from mathtutor.graph.mappers import (
     map_record_to_conversacion,
     map_record_to_created_at,
     map_record_to_documento_detalle,
-    map_record_to_documento_resumen,
+    map_record_to_documento_listado,
     map_record_to_ejercicio,
     map_record_to_estado_alumna,
     map_record_to_estado_linea,
@@ -822,8 +822,8 @@ class Neo4jMemoryRepository:
 
     async def list_documentos(
         self, tipo: str | None, texto: str | None, limite: int
-    ) -> Result[list[DocumentoResumen], GraphError]:
-        async def _go() -> Result[list[DocumentoResumen], GraphError]:
+    ) -> Result[list[DocumentoListado], GraphError]:
+        async def _go() -> Result[list[DocumentoListado], GraphError]:
             rows = await self._read(
                 "documentos",
                 "list_documentos",
@@ -833,9 +833,20 @@ class Neo4jMemoryRepository:
                     "limite": max(1, min(limite, MAX_DOCUMENTOS)),
                 },
             )
-            return Success([map_record_to_documento_resumen(r) for r in rows])
+            return Success([map_record_to_documento_listado(r) for r in rows])
 
         return await self._guard("list_documentos", _go)
+
+    async def update_raiz_documentos(self, anterior: str, nueva: str) -> Result[int, GraphError]:
+        async def _go() -> Result[int, GraphError]:
+            rows = await self._read(
+                "documentos",
+                "actualizar_raiz_documentos",
+                {"anterior": anterior, "nueva": nueva},
+            )
+            return Success(int(rows[0]["n"]) if rows else 0)
+
+        return await self._guard("update_raiz_documentos", _go)
 
     async def create_valoracion(
         self, v: Valoracion, documento_id: str
