@@ -8,12 +8,15 @@ from typing import Any
 
 from returns.result import Failure, Result, Success
 
+from mathtutor.domain.entities import Ejercicio, FuenteEjercicio
 from mathtutor.domain.memory import (
     CambioAAplicar,
     CambioAplicado,
     ConceptoCoincidencia,
     ContextoReversion,
     Conversacion,
+    Documento,
+    DocumentoDetalle,
     DocumentoResumen,
     EstadoAlumna,
     EstadoLinea,
@@ -26,6 +29,7 @@ from mathtutor.domain.memory import (
     PrerrequisitoNivel,
     Propuesta,
     TipoPropuesta,
+    Valoracion,
     VecindarioConcepto,
 )
 from mathtutor.domain.proposals import (
@@ -72,6 +76,8 @@ class InMemoryMemoryRepository:
     bloque_actual: str | None = None
     prerrequisitos: dict[str, list[str]] = field(default_factory=dict)
     documentos: dict[str, list[DocumentoResumen]] = field(default_factory=dict)
+    detalles: dict[str, DocumentoDetalle] = field(default_factory=dict)
+    referencias: dict[str, list[Ejercicio]] = field(default_factory=dict)
 
     # ── Siembra ─────────────────────────────────────────────────────────────
     def add_concepto(self, codigo: str, nombre: str = "", nivel: float | None = None) -> None:
@@ -94,6 +100,10 @@ class InMemoryMemoryRepository:
 
     def add_documento(self, codigo: str, documento: DocumentoResumen) -> None:
         self.documentos.setdefault(codigo, []).append(documento)
+
+    def add_referencia(self, codigo: str, ejercicio: Ejercicio) -> None:
+        """Siembra un ejercicio de referencia (no generado) del concepto."""
+        self.referencias.setdefault(codigo, []).append(ejercicio)
 
     def add_observacion(self, resumen: ObservacionResumen, propuesta_id: str = "") -> None:
         """Siembra una observación aprobada (no revertida) sin pasar por la propuesta."""
@@ -444,3 +454,100 @@ class InMemoryMemoryRepository:
                 )
             )
         return Success(GrafoConocimiento(nodos=nodos))
+
+    # ── Documentos y valoraciones ───────────────────────────────────────────
+    async def create_documento(
+        self,
+        d: Documento,
+        conversacion_id: str,
+        conceptos: list[str],
+        patrones: list[str],
+        version_de: str | None,
+    ) -> Result[Documento, GraphError]:
+        op = "create_documento"
+        if any(e.ejercicio.fuente != FuenteEjercicio.GENERADO for e in d.ejercicios):
+            return Failure(_err("INVALID", "Los ejercicios de un documento son generados", op))
+        if conversacion_id not in self.conversaciones:
+            return Failure(_err("NOT_FOUND", f"Conversación {conversacion_id} no existe", op))
+        if version_de is not None and version_de not in self.detalles:
+            return Failure(_err("NOT_FOUND", f"Documento {version_de} no existe", op))
+        sin_concepto = sorted(set(conceptos) - set(self.nombres))
+        sin_concepto += sorted(
+            c for e in d.ejercicios for c in e.conceptos if c not in self.nombres
+        )
+        if sin_concepto:
+            return Failure(
+                _err("NOT_FOUND", "Conceptos inexistentes: " + ", ".join(sin_concepto), op)
+            )
+        sin_patron = sorted(set(patrones) - set(self.patrones))
+        if sin_patron:
+            return Failure(_err("NOT_FOUND", "Patrones inexistentes: " + ", ".join(sin_patron), op))
+        if d.id in self.detalles:
+            return Failure(_err("DB_ERROR", f"Documento {d.id} ya existe", op))
+        self.detalles[d.id] = DocumentoDetalle(
+            **d.model_dump(exclude={"ejercicios"}),
+            conversacion_id=conversacion_id,
+            version_de=version_de,
+            conceptos=sorted(set(conceptos)),
+            patrones=sorted(set(patrones)),
+            ejercicios_ids=[e.ejercicio.id for e in d.ejercicios],
+        )
+        for codigo in set(conceptos):
+            self.add_documento(
+                codigo,
+                DocumentoResumen(id=d.id, titulo=d.titulo, tipo=d.tipo, fecha=d.created_at),
+            )
+        return Success(d)
+
+    async def get_documento(self, id: str) -> Result[DocumentoDetalle, GraphError]:
+        detalle = self.detalles.get(id)
+        if detalle is None:
+            return Failure(_err("NOT_FOUND", f"Documento {id} no existe", "get_documento"))
+        return Success(detalle)
+
+    async def list_documentos(
+        self, tipo: str | None, texto: str | None, limite: int
+    ) -> Result[list[DocumentoResumen], GraphError]:
+        aguja = texto.strip().lower() if texto else ""
+        encontrados = [
+            d
+            for d in self.detalles.values()
+            if (tipo is None or d.tipo == tipo) and aguja in d.titulo.lower()
+        ]
+        encontrados.sort(key=lambda d: (d.created_at, d.id), reverse=True)
+        return Success(
+            [
+                DocumentoResumen(
+                    id=d.id,
+                    titulo=d.titulo,
+                    tipo=d.tipo,
+                    fecha=d.created_at,
+                    valoraciones=[
+                        {"positiva": v.positiva, "motivo": v.motivo} for v in d.valoraciones
+                    ],
+                )
+                for d in encontrados[: max(1, min(limite, 200))]
+            ]
+        )
+
+    async def create_valoracion(
+        self, v: Valoracion, documento_id: str
+    ) -> Result[Valoracion, GraphError]:
+        d = self.detalles.get(documento_id)
+        if d is None:
+            return Failure(
+                _err("NOT_FOUND", f"Documento {documento_id} no existe", "create_valoracion")
+            )
+        nuevo = d.model_copy(update={"valoraciones": [*d.valoraciones, v]})
+        self.detalles[documento_id] = nuevo
+        resumen = [{"positiva": x.positiva, "motivo": x.motivo} for x in nuevo.valoraciones]
+        for codigo, docs in self.documentos.items():
+            self.documentos[codigo] = [
+                r.model_copy(update={"valoraciones": resumen}) if r.id == documento_id else r
+                for r in docs
+            ]
+        return Success(v)
+
+    async def get_referencias(self, codigo: str, n: int) -> Result[list[Ejercicio], GraphError]:
+        refs = [e for e in self.referencias.get(codigo, []) if e.fuente != FuenteEjercicio.GENERADO]
+        return Success(refs[: max(1, min(n, 200))])

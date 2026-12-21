@@ -9,11 +9,13 @@ from typing import Any
 from neo4j import Record
 from neo4j.time import DateTime as Neo4jDateTime
 
-from mathtutor.domain.entities import BloqueConcepto, Concepto
+from mathtutor.domain.entities import BloqueConcepto, Concepto, Ejercicio
 from mathtutor.domain.memory import (
+    ArchivoDocumento,
     CambioPropuesto,
     Conversacion,
     Direccion,
+    DocumentoDetalle,
     DocumentoResumen,
     EstadoAlumna,
     EstadoLinea,
@@ -26,8 +28,11 @@ from mathtutor.domain.memory import (
     PrerrequisitoNivel,
     Propuesta,
     TipoPropuesta,
+    Valoracion,
     VecindarioConcepto,
+    VerificacionDocumento,
 )
+from mathtutor.domain.value_objects import LatexString
 
 # ── Concepto ──────────────────────────────────────────────────────────
 
@@ -202,4 +207,69 @@ def map_record_to_nodo_grafo(row: dict[str, Any], pendiente: bool) -> NodoGrafo:
         ultima_observacion=_opt_dt(row.get("ultima_observacion")),
         pendiente=pendiente,
         dependientes=sorted(str(d) for d in row.get("dependientes") or []),
+    )
+
+
+# ── Documentos y valoraciones ──────────────────────────────────────────
+
+
+def map_record_to_valoracion(row: dict[str, Any]) -> Valoracion:
+    return Valoracion(
+        id=row["id"],
+        positiva=row["positiva"],
+        motivo=row.get("motivo"),
+        comentario=row.get("comentario"),
+        created_at=_dt(row["created_at"]),
+    )
+
+
+def map_record_to_documento_detalle(row: dict[str, Any]) -> DocumentoDetalle:
+    return DocumentoDetalle(
+        id=row["id"],
+        tipo=row["tipo"],
+        titulo=row["titulo"],
+        version=row["version"],
+        archivos=[ArchivoDocumento.model_validate(a) for a in json.loads(row["archivos_json"])],
+        raiz_documentos=row["raiz_documentos"],
+        plantilla_version=row["plantilla_version"],
+        prompt_version=row["prompt_version"],
+        verificacion=VerificacionDocumento.model_validate(json.loads(row["verificacion_json"])),
+        created_at=_dt(row["created_at"]),
+        conversacion_id=row.get("conversacion_id"),
+        version_de=row.get("version_de"),
+        conceptos=list(row["conceptos"]),
+        patrones=list(row["patrones"]),
+        ejercicios_ids=list(row["ejercicios_ids"]),
+        valoraciones=[map_record_to_valoracion(v) for v in row["valoraciones"]],
+    )
+
+
+def map_record_to_documento_resumen(row: dict[str, Any]) -> DocumentoResumen:
+    return DocumentoResumen(
+        id=row["id"],
+        titulo=row["titulo"],
+        tipo=row["tipo"],
+        fecha=_dt(row["fecha"]),
+        valoraciones=list(row.get("valoraciones") or []),
+    )
+
+
+def map_record_to_ejercicio(row: dict[str, Any]) -> Ejercicio:
+    return Ejercicio(
+        id=row["id"],
+        enunciado_latex=LatexString(row["enunciado_latex"]),
+        enunciado_texto=row["enunciado_texto"],
+        tipo=row["tipo"],
+        dificultad=row["dificultad"],
+        tiempo_estimado=row["tiempo_estimado"],
+        fuente=row["fuente"],
+        metadata_json=row.get("metadata_json") or "{}",
+        solucion_canonica_latex=(
+            LatexString(row["solucion_canonica_latex"])
+            if row.get("solucion_canonica_latex")
+            else None
+        ),
+        pasos_solucion=list(row.get("pasos_solucion") or []),
+        created_at=_dt(row["created_at"]),
+        updated_at=_dt(row["updated_at"]),
     )

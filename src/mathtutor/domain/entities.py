@@ -28,6 +28,7 @@ class TipoEjercicio(StrEnum):
     CALCULO_LIMITE = "calculo_limite"
     DERIVAR_FUNCION = "derivar_funcion"
     CALCULAR_INTEGRAL = "calcular_integral"
+    INTEGRAL_DEFINIDA = "integral_definida"
     OPTIMIZACION = "optimizacion"
     ESTUDIO_FUNCION = "estudio_funcion"
 
@@ -39,6 +40,10 @@ class FuenteEjercicio(StrEnum):
     GENERADO_IA = "generado_ia"
     EVAU_2023 = "evau_2023"
     BANCO_EJERCICIOS = "banco_ejercicios"
+    # spec 01 §2.1.2 (v2)
+    GENERADO = "generado"
+    EVAU_MADRID = "evau_madrid"
+    MATERIAL_PROPIO = "material_propio"
 
 
 class TipoPrerequisito(StrEnum):

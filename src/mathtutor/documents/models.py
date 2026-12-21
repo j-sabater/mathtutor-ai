@@ -9,7 +9,7 @@ from returns.result import Failure, Result, Success
 
 TipoDocumento = Literal["serie_ejercicios", "apuntes", "ejemplo_resuelto"]
 
-# `domain.entities.TipoEjercicio` no incluye `integral_definida` (spec 03 §A3 sí).
+# Mismos valores que `domain.entities.TipoEjercicio` (mapeo 1:1 al guardar en el grafo).
 TipoEjercicioDoc = Literal[
     "calculo_limite",
     "derivar_funcion",

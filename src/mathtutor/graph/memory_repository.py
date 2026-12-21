@@ -19,12 +19,17 @@ from neo4j import AsyncDriver, AsyncManagedTransaction, Query
 from neo4j.exceptions import DriverError, Neo4jError
 from returns.result import Failure, Result, Success
 
+from mathtutor.domain.entities import Ejercicio, FuenteEjercicio
 from mathtutor.domain.memory import (
     CambioAAplicar,
     CambioAplicado,
     ConceptoCoincidencia,
     ContextoReversion,
     Conversacion,
+    Documento,
+    DocumentoDetalle,
+    DocumentoResumen,
+    EjercicioDocumento,
     EstadoAlumna,
     EstadoLinea,
     EstadoPropuesta,
@@ -33,6 +38,7 @@ from mathtutor.domain.memory import (
     PatronResumen,
     Propuesta,
     TipoPropuesta,
+    Valoracion,
     VecindarioConcepto,
 )
 from mathtutor.domain.proposals import (
@@ -45,10 +51,14 @@ from mathtutor.domain.proposals import (
 from mathtutor.graph.curriculum_repository import CypherExecutor
 from mathtutor.graph.mappers import (
     map_record_to_conversacion,
+    map_record_to_documento_detalle,
+    map_record_to_documento_resumen,
+    map_record_to_ejercicio,
     map_record_to_estado_alumna,
     map_record_to_estado_linea,
     map_record_to_nodo_grafo,
     map_record_to_propuesta,
+    map_record_to_valoracion,
     map_record_to_vecindario,
     map_to_observacion_resumen,
 )
@@ -58,6 +68,9 @@ from mathtutor.graph.repositories import GraphError
 _log = structlog.get_logger(__name__)
 
 T = TypeVar("T")
+
+MAX_DOCUMENTOS = 200
+MAX_REFERENCIAS = 200
 Rows = list[dict[str, Any]]
 
 
@@ -79,6 +92,19 @@ def _json_cambios(p: Propuesta) -> str:
 
 def _json_patrones(p: Propuesta) -> str:
     return json.dumps([n.model_dump(mode="json") for n in p.patrones_nuevos])
+
+
+def _pesos_tests(conceptos: list[str]) -> list[tuple[str, float]]:
+    """Reparto de ``:TESTS`` (suma 1.0, spec 01 §2.2): el primer concepto es el principal."""
+    unicos = list(dict.fromkeys(conceptos))
+    resto = round(1 / len(unicos), 4)
+    return [
+        (c, resto if i else round(1 - resto * (len(unicos) - 1), 4)) for i, c in enumerate(unicos)
+    ]
+
+
+def _faltan(pedidos: list[str], encontrados: list[str]) -> list[str]:
+    return sorted(set(pedidos) - set(encontrados))
 
 
 class Neo4jMemoryRepository:
@@ -671,3 +697,184 @@ class Neo4jMemoryRepository:
             )
 
         return await self._guard("get_grafo", _go)
+
+    # ── Documentos y valoraciones ───────────────────────────────────────────
+
+    async def create_documento(
+        self,
+        d: Documento,
+        conversacion_id: str,
+        conceptos: list[str],
+        patrones: list[str],
+        version_de: str | None,
+    ) -> Result[Documento, GraphError]:
+        op = "create_documento"
+        if any(e.ejercicio.fuente != FuenteEjercicio.GENERADO for e in d.ejercicios):
+            return Failure(_err("INVALID", "Los ejercicios de un documento son generados", op))
+        base = {"id": d.id}
+
+        async def _work(run: CypherExecutor) -> None:
+            creado = await self._tx_rows(
+                run,
+                "documentos",
+                "crear_documento",
+                {
+                    "id": d.id,
+                    "conversacion_id": conversacion_id,
+                    "tipo": d.tipo,
+                    "titulo": d.titulo,
+                    "version": d.version,
+                    "archivos_json": json.dumps([a.model_dump(mode="json") for a in d.archivos]),
+                    "raiz_documentos": d.raiz_documentos,
+                    "plantilla_version": d.plantilla_version,
+                    "prompt_version": d.prompt_version,
+                    "verificacion_json": json.dumps(d.verificacion.model_dump(mode="json")),
+                },
+            )
+            if not creado:
+                raise _Abort(_err("NOT_FOUND", f"Conversación {conversacion_id} no existe", op))
+            if version_de is not None and not await self._tx_rows(
+                run, "documentos", "enlazar_version", {**base, "version_de": version_de}
+            ):
+                raise _Abort(_err("NOT_FOUND", f"Documento {version_de} no existe", op))
+            for query, kind, codigos in (
+                ("enlazar_conceptos", "Conceptos", conceptos),
+                ("enlazar_patrones", "Patrones", patrones),
+            ):
+                pedidos = list(dict.fromkeys(codigos))
+                filas = await self._tx_rows(run, "documentos", query, {**base, "codigos": pedidos})
+                faltan = _faltan(pedidos, [r["codigo"] for r in filas])
+                if faltan:
+                    raise _Abort(
+                        _err(
+                            "NOT_FOUND",
+                            f"{kind} inexistentes: " + ", ".join(faltan),
+                            op,
+                            codigos=faltan,
+                        )
+                    )
+            for orden, item in enumerate(d.ejercicios, start=1):
+                await self._crear_ejercicio(run, d.id, orden, item, op)
+
+        async def _go() -> Result[Documento, GraphError]:
+            escrito = await self._write(op, _work)
+            if isinstance(escrito, Failure):
+                return Failure(escrito.failure())
+            leido = await self.get_documento(d.id)
+            if isinstance(leido, Failure):
+                return Failure(leido.failure())
+            return Success(d.model_copy(update={"created_at": leido.unwrap().created_at}))
+
+        return await self._guard(op, _go)
+
+    async def _crear_ejercicio(
+        self, run: CypherExecutor, documento_id: str, orden: int, item: EjercicioDocumento, op: str
+    ) -> None:
+        e: Ejercicio = item.ejercicio
+        await self._tx_rows(
+            run,
+            "documentos",
+            "crear_ejercicio",
+            {
+                "id": documento_id,
+                "ejercicio_id": e.id,
+                "orden": orden,
+                "enunciado_latex": str(e.enunciado_latex),
+                "enunciado_texto": e.enunciado_texto,
+                "tipo": e.tipo.value,
+                "dificultad": e.dificultad,
+                "tiempo_estimado": e.tiempo_estimado,
+                "metadata_json": e.metadata_json,
+                "solucion_canonica_latex": (
+                    str(e.solucion_canonica_latex) if e.solucion_canonica_latex else None
+                ),
+                "expresion_principal_latex": item.expresion_principal_latex,
+                "pasos_solucion": list(e.pasos_solucion),
+            },
+        )
+        for i, (codigo, peso) in enumerate(_pesos_tests(item.conceptos)):
+            enlazado = await self._tx_rows(
+                run,
+                "ejercicios",
+                "link_concepto",
+                {
+                    "ejercicio_id": e.id,
+                    "concepto_codigo": codigo,
+                    "peso": peso,
+                    "es_principal": i == 0,
+                },
+            )
+            if not enlazado:
+                raise _Abort(
+                    _err("NOT_FOUND", f"Concepto {codigo} no existe", op, codigos=[codigo])
+                )
+
+    async def get_documento(self, id: str) -> Result[DocumentoDetalle, GraphError]:
+        async def _go() -> Result[DocumentoDetalle, GraphError]:
+            rows = await self._read("documentos", "get_documento", {"id": id})
+            if not rows:
+                return Failure(_err("NOT_FOUND", f"Documento {id} no existe", "get_documento"))
+            return Success(map_record_to_documento_detalle(rows[0]))
+
+        return await self._guard("get_documento", _go)
+
+    async def list_documentos(
+        self, tipo: str | None, texto: str | None, limite: int
+    ) -> Result[list[DocumentoResumen], GraphError]:
+        async def _go() -> Result[list[DocumentoResumen], GraphError]:
+            rows = await self._read(
+                "documentos",
+                "list_documentos",
+                {
+                    "tipo": tipo,
+                    "texto": (texto.strip() or None) if texto is not None else None,
+                    "limite": max(1, min(limite, MAX_DOCUMENTOS)),
+                },
+            )
+            return Success([map_record_to_documento_resumen(r) for r in rows])
+
+        return await self._guard("list_documentos", _go)
+
+    async def create_valoracion(
+        self, v: Valoracion, documento_id: str
+    ) -> Result[Valoracion, GraphError]:
+        async def _go() -> Result[Valoracion, GraphError]:
+            rows = await self._read(
+                "documentos",
+                "crear_valoracion",
+                {
+                    "id": v.id,
+                    "documento_id": documento_id,
+                    "positiva": v.positiva,
+                    "motivo": v.motivo,
+                    "comentario": v.comentario,
+                },
+            )
+            if not rows:
+                return Failure(
+                    _err("NOT_FOUND", f"Documento {documento_id} no existe", "create_valoracion")
+                )
+            return Success(map_record_to_valoracion(rows[0]))
+
+        return await self._guard("create_valoracion", _go)
+
+    async def get_referencias(self, codigo: str, n: int) -> Result[list[Ejercicio], GraphError]:
+        async def _go() -> Result[list[Ejercicio], GraphError]:
+            rows = await self._read(
+                "documentos",
+                "referencias",
+                {"codigo": codigo, "n": max(1, min(n, MAX_REFERENCIAS))},
+            )
+            referencias: list[Ejercicio] = []
+            for row in rows:
+                try:
+                    referencias.append(map_record_to_ejercicio(row))
+                except ValueError as exc:  # referencia ilegible: se omite, no rompe la generación
+                    _log.warning(
+                        "graph.memory.referencia_ilegible",
+                        ejercicio_id=row.get("id"),
+                        error=str(exc),
+                    )
+            return Success(referencias)
+
+        return await self._guard("get_referencias", _go)
