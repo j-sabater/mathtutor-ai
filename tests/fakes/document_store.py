@@ -33,6 +33,7 @@ class FakeDocumentStore:
         self.fail_writable = fail_writable
         self.pdfs: dict[str, bytes] = {}
         self.tex: dict[str, dict[str, str]] = {}
+        self.logs: dict[str, str] = {}
         self.removed: list[StoredFile] = []
 
     def root(self) -> Path | None:
@@ -85,6 +86,10 @@ class FakeDocumentStore:
         self.tex[documento_id] = dict(tex)
         return Success([f"{k}.tex" for k in tex])
 
+    async def save_log(self, documento_id: str, log: str) -> Result[None, StoreError]:
+        self.logs[documento_id] = log
+        return Success(None)
+
     async def remove(self, files: list[StoredFile]) -> Result[int, StoreError]:
         self.removed.extend(files)
         borrados = 0
@@ -95,6 +100,7 @@ class FakeDocumentStore:
 
     async def remove_tex(self, documento_id: str) -> Result[None, StoreError]:
         self.tex.pop(documento_id, None)
+        self.logs.pop(documento_id, None)
         return Success(None)
 
     async def check_writable(self) -> Result[None, StoreError]:

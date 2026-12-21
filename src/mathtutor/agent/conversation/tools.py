@@ -12,9 +12,11 @@ propiedades en ``required``; las que tienen valor por defecto pasan a admitir ``
 from __future__ import annotations
 
 import copy
+import tempfile
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time
+from pathlib import Path
 from typing import Annotated, Any, Protocol
 
 import structlog
@@ -62,6 +64,7 @@ class ToolFailure(BaseModel):
     code: str
     message: str
     tex_id: str | None = None
+    log: str = ""  # solo para la tarjeta de la UI; nunca llega al modelo
 
 
 EmitFn = Callable[[str, dict[str, Any]], None]
@@ -88,6 +91,7 @@ class ToolOutcome(BaseModel):
     ok: bool
     data: dict[str, Any]
     propuesta_id: str | None = None
+    log: str = ""  # diagnóstico para la tarjeta (UI); no forma parte de ``data``
 
 
 class _Frozen(BaseModel):
@@ -199,6 +203,7 @@ def _propuesta_ok(res: Result[Propuesta, ServiceError]) -> Result[BaseModel, Too
 _ETIQUETA_DOCUMENTO = "Generando documento…"
 _MAX_DESCARTADOS = 10
 _MAX_MOTIVO = 200
+_MAX_LOG_TARJETA = 4000
 
 _MENSAJES_DOCUMENTO: dict[str, str] = {
     "NO_FOLDER": (
@@ -209,6 +214,16 @@ _MENSAJES_DOCUMENTO: dict[str, str] = {
     "STORE": "No se pudieron guardar los archivos del documento; no se ha creado nada.",
     "GRAPH": "No se pudo registrar el documento en la memoria; no se ha creado nada.",
 }
+
+
+def _limpiar_log(log: str) -> str:
+    """Cola del log sin rutas absolutas del equipo (carpeta temporal y del usuario)."""
+    texto = log[-_MAX_LOG_TARJETA:]
+    for ruta, marca in ((tempfile.gettempdir(), "<tmp>"), (str(Path.home()), "<home>")):
+        for variante in {ruta, ruta.replace("\\", "/")}:
+            if variante and variante not in ("/", "."):
+                texto = texto.replace(variante, marca)
+    return texto
 
 
 def _fallo_documento(e: GenerationError) -> ToolFailure:
@@ -222,7 +237,7 @@ def _fallo_documento(e: GenerationError) -> ToolFailure:
             msg = e.message
         if e.tex_id:
             msg += " El .tex quedó guardado para revisarlo."
-        return ToolFailure(code="COMPILE", message=msg, tex_id=e.tex_id)
+        return ToolFailure(code="COMPILE", message=msg, tex_id=e.tex_id, log=_limpiar_log(e.log))
     if e.code == "ALL_DISCARDED":
         return ToolFailure(code=e.code, message=e.message[:400])
     return ToolFailure(code=e.code, message=_MENSAJES_DOCUMENTO[e.code])
@@ -239,7 +254,7 @@ def _resumen_documento(r: ResultadoGeneracion) -> str:
     return texto
 
 
-def _payload_documento(r: ResultadoGeneracion, encargo: str) -> dict[str, Any]:
+def _payload_documento(r: ResultadoGeneracion) -> dict[str, Any]:
     d = r.documento
     return {
         "documento_id": d.id,
@@ -249,7 +264,7 @@ def _payload_documento(r: ResultadoGeneracion, encargo: str) -> dict[str, Any]:
         "verificados": r.verificados,
         "total": d.verificacion.total,
         "descartados": _descartados(r),
-        "por_que": r.por_que or encargo,
+        "por_que": r.por_que,
     }
 
 
@@ -363,7 +378,7 @@ def build_tools(
         if isinstance(res, Failure):
             return Failure(_fallo_documento(res.failure()))
         r = res.unwrap()
-        _emitir(ctx, "document.created", _payload_documento(r, inp.encargo))
+        _emitir(ctx, "document.created", _payload_documento(r))
         return Success(
             DocumentoCreadoOutput(
                 documento_id=r.documento.id,
@@ -521,11 +536,11 @@ def _drop_nulls(value: Any, schema: dict[str, Any], defs: dict[str, Any]) -> Any
     return value
 
 
-def _fail(code: str, message: str, tex_id: str | None = None) -> ToolOutcome:
+def _fail(code: str, message: str, tex_id: str | None = None, log: str = "") -> ToolOutcome:
     data = {"code": code, "message": message}
     if tex_id:
         data["tex_id"] = tex_id
-    return ToolOutcome(ok=False, data=data)
+    return ToolOutcome(ok=False, data=data, log=log)
 
 
 def _describe(e: ValidationError) -> str:
@@ -561,7 +576,7 @@ async def run_tool(
     if isinstance(res, Failure):
         f = res.failure()
         logger.info("tool_failed", tool=call.name, code=f.code)
-        return _fail(f.code, f.message, f.tex_id)
+        return _fail(f.code, f.message, f.tex_id, f.log)
     out = res.unwrap()
     data = out.model_dump(mode="json")
     pid = data.get("propuesta_id") if isinstance(data.get("propuesta_id"), str) else None

@@ -954,10 +954,25 @@ class DocumentGeneration:
                 r = await self._store.save_tex(tex_id, tex)
                 if isinstance(r, Failure):
                     tex_id = None
+                else:
+                    await self._guardar_log(tex_id, log)
             except Exception:
                 logger.exception("store_save_tex_error")
                 tex_id = None
+        logger.warning(
+            "document_compile_failed", tex_id=tex_id, mensaje=mensaje, log_chars=len(log)
+        )
         return GenerationError(code="COMPILE", message=mensaje, log=log, tex_id=tex_id)
+
+    async def _guardar_log(self, tex_id: str, log: str) -> None:
+        """``compile.log`` junto a los ``.tex``; si falla solo se avisa (el log va a la tarjeta)."""
+        try:
+            r = await self._store.save_log(tex_id, log)
+        except Exception:
+            logger.exception("store_save_log_error", tex_id=tex_id)
+            return
+        if isinstance(r, Failure):
+            logger.warning("store_save_log_failed", tex_id=tex_id, error=r.failure().message)
 
     async def _compilar_uno(self, tex: str) -> Result[CompiledPdf, CompileError]:
         try:

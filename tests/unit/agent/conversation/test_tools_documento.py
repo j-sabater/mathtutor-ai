@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import tempfile
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -191,12 +193,12 @@ async def test_success_output_and_events() -> None:
 
 
 @pytest.mark.asyncio
-async def test_por_que_falls_back_to_encargo_text() -> None:
+async def test_empty_por_que_stays_empty() -> None:
     res = _ok().unwrap().model_copy(update={"por_que": ""})
     defs, emitidos = _setup(_Generador(Success(res)))
     await run_tool(defs, _call(**ENTRADA), _ctx(emitidos))
     (creado,) = [d for t, d in emitidos if t == "document.created"]
-    assert creado["por_que"] == ENTRADA["encargo"]
+    assert creado["por_que"] == ""
 
 
 @pytest.mark.asyncio
@@ -328,3 +330,26 @@ async def test_tool_without_emitter_still_works() -> None:
     defs, _ = _setup(_Generador(_ok()))
     out = await run_tool(defs, _call(**ENTRADA), ToolContext(conversacion_id="c", texto_origen="m"))
     assert out.ok
+
+
+@pytest.mark.asyncio
+async def test_compile_log_goes_to_card_scrubbed_not_to_llm() -> None:
+    tmp = tempfile.gettempdir()
+    casa = str(Path.home())
+    log = (
+        f"relleno {'x' * 5000}\n! Undefined control sequence.\nl.42 en {tmp}/abc/doc.tex y {casa}/p"
+    )
+    gen = _Generador(
+        Failure(
+            GenerationError(code="COMPILE", message="El LaTeX no compila.", log=log, tex_id="tex-9")
+        )
+    )
+    defs, emitidos = _setup(gen)
+    out = await run_tool(defs, _call(**ENTRADA), _ctx(emitidos))
+    assert not out.ok
+    assert "Undefined control" not in str(out.data)  # nada llega al ToolMessage
+    assert "log" not in out.data
+    assert out.log.endswith("p") and "Undefined control sequence" in out.log
+    assert len(out.log) <= 4000
+    assert tmp not in out.log and casa not in out.log
+    assert "<tmp>/abc/doc.tex" in out.log and "<home>/p" in out.log

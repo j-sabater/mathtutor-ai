@@ -125,3 +125,31 @@ def test_generation_error_is_visible_and_turn_finishes() -> None:
     assert fin["ok"] is False
     assert fin["error"]["codigo"] == "NO_FOLDER"
     assert "Ajustes" in fin["error"]["mensaje"]
+
+
+def test_compile_error_card_gets_log_but_llm_message_does_not() -> None:
+    fallo = GenerationError(
+        code="COMPILE",
+        message="El LaTeX no compila.",
+        log="! Undefined control sequence.",
+        tex_id="tex-1",
+    )
+    env = build_v2_env(documents=_Generador(fallo))
+    env.llm.script_turns(
+        ScriptedTurn(tool_calls=[ToolCall(id="t1", name="generar_documento", input=ARGS)]),
+        ScriptedTurn(text="No compiló."),
+    )
+    with TestClient(env.app) as client:
+        cid = client.post("/api/v2/conversations", json={}).json()["id"]
+        with client.websocket_connect(f"/ws/v2/conversations/{cid}") as ws:
+            client.post(f"/api/v2/conversations/{cid}/messages", json={"texto": "una serie"})
+            while (ev := ws.receive_json())["type"] != "tool.finished":
+                pass
+            while ws.receive_json()["type"] != "turn.finished":
+                pass
+        msgs = client.get(f"/api/v2/conversations/{cid}/messages").text
+    error = ev["data"]["error"]
+    assert error["log"] == "! Undefined control sequence."
+    assert error["tex_id"] == "tex-1"
+    assert "Undefined control" not in msgs
+    assert "Undefined control" not in str(env.llm.calls[-1].messages)

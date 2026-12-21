@@ -86,6 +86,10 @@ class DocumentStoreSaga(DocumentStore, Protocol):
 
     async def remove_tex(self, documento_id: str) -> Result[None, StoreError]: ...
 
+    async def save_log(self, documento_id: str, log: str) -> Result[None, StoreError]:
+        """Guarda ``compile.log`` junto a los ``.tex`` de ``documento_id``."""
+        ...
+
     async def check_writable(self) -> Result[None, StoreError]:
         """Comprueba de verdad que se puede escribir en la raíz (antes de generar)."""
         ...
@@ -365,6 +369,19 @@ class FileDocumentStore:
             shutil.rmtree(carpeta, ignore_errors=True)
             return Failure(_io(exc))
         return Success([f"{k}.tex" for k in datos])
+
+    async def save_log(self, documento_id: str, log: str) -> Result[None, StoreError]:
+        """Guarda ``compile.log`` en ``tex_dir/{documento_id}/`` (junto a los ``.tex``)."""
+        return await asyncio.to_thread(self._save_log_sync, documento_id, log)
+
+    def _save_log_sync(self, documento_id: str, log: str) -> Result[None, StoreError]:
+        if not _es_componente(documento_id):
+            return Failure(StoreError(code="IO", message="Identificador no válido"))
+        try:
+            _escribir_atomico(self._tex_dir / documento_id / "compile.log", log.encode("utf-8"))
+        except (OSError, UnicodeEncodeError) as exc:
+            return Failure(_io(exc))
+        return Success(None)
 
     # ── Escritura ───────────────────────────────────────────────────────
     async def check_writable(self) -> Result[None, StoreError]:

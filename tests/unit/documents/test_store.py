@@ -195,6 +195,16 @@ async def test_save_tex_escribe_por_documento(tmp_path: Path) -> None:
     assert not (tmp_path / "tex" / "doc-1").exists()
 
 
+async def test_save_log_escribe_junto_a_los_tex(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    await store.save_tex("doc-1", {"unico": "ok"})
+    assert await store.save_log("doc-1", "! Error ñ") == Success(None)
+    assert (tmp_path / "tex" / "doc-1" / "compile.log").read_text(encoding="utf-8") == "! Error ñ"
+    assert await store.remove_tex("doc-1") == Success(None)
+    assert not (tmp_path / "tex" / "doc-1").exists()
+    assert isinstance(await store.save_log("../x", "l"), Failure)
+
+
 async def test_save_tex_surrogate_no_lanza(tmp_path: Path) -> None:
     store = _store(tmp_path)
     r = await store.save_tex("doc-1", {"unico": "ok", "otro": "mal \ud800"})

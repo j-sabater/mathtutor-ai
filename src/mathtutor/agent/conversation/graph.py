@@ -17,7 +17,8 @@ Eventos del stream ``custom`` (``get_stream_writer``), un ``dict`` por evento co
 - ``document.created``: ``{"documento_id", "titulo", "tipo", "archivos": [{"variante",
   "paginas"}], "verificados", "total", "descartados", "por_que"}``
 - ``tool.finished``: ``{"nombre": str, "etiqueta": str, "tool_call_id": str, "ok": bool}``;
-  si falló, además ``"error": {"codigo", "mensaje"[, "tex_id"]}`` para mostrarlo en la tarjeta.
+  si falló, además ``"error": {"codigo", "mensaje"[, "tex_id"][, "log"]}`` para la tarjeta
+  (el ``log`` de compilación va solo aquí, nunca en el mensaje de herramienta al modelo).
 """
 
 from __future__ import annotations
@@ -86,10 +87,13 @@ def _emit_dict(type_: str, data: dict[str, Any]) -> None:
     get_stream_writer()({"type": type_, "data": data})
 
 
-def _error_info(data: dict[str, Any]) -> dict[str, Any]:
+def _error_info(outcome: ToolOutcome) -> dict[str, Any]:
+    data = outcome.data
     info = {"codigo": data.get("code", ""), "mensaje": data.get("message", "")}
     if data.get("tex_id"):
         info["tex_id"] = data["tex_id"]
+    if outcome.log:
+        info["log"] = outcome.log
     return info
 
 
@@ -256,7 +260,7 @@ def build_conversation_graph(
                 if outcome.ok:
                     _emit("tool.finished", **info, ok=True)
                 else:
-                    _emit("tool.finished", **info, ok=False, error=_error_info(outcome.data))
+                    _emit("tool.finished", **info, ok=False, error=_error_info(outcome))
                 contador += 1
             nuevos.append(
                 ToolMessage(

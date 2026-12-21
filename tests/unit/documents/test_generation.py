@@ -514,6 +514,9 @@ async def test_compile_falla_reintenta_con_log_max_2(tmp_path: Path) -> None:
     assert len(env.compiler.llamadas) == 3
     assert env.pdfs() == []
     assert env.repo.detalles == {}
+    # El log queda junto a los .tex para poder consultarlo (spec 05 §13).
+    log_guardado = env.tex / err.tex_id / "compile.log"
+    assert "sequence 2" in log_guardado.read_text(encoding="utf-8")
 
 
 async def test_compile_corregido_a_la_segunda(tmp_path: Path) -> None:
