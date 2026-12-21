@@ -183,25 +183,74 @@ def continuo_en_intervalo(
 
 
 #: Si en toda la recta no se puede decidir (singularidades periódicas, como las de
-#: ``\ln|\cos x|``), se comprueba en ``[-VENTANA, VENTANA]``.
+#: ``\ln|\cos x|``), se comprueba en ``[-VENTANA, VENTANA]``, ampliada para cubrir
+#: los saltos no periódicos de la candidata (ver ``_ventana``).
 VENTANA_CONTINUIDAD = 10
 
+#: Funciones periódicas: son las que hacen indecidible la continuidad en toda la recta.
+_PERIODICAS = (sp.sin, sp.cos, sp.tan, sp.cot, sp.sec, sp.csc)
 
-def _sin_log_abs(expr: SymPyExpr) -> SymPyExpr:
-    """``\\ln|u|`` → ``1/u``: ambas son continuas justo donde ``u`` es continua y no nula.
 
-    ``continuous_domain`` no sabe resolver ``|u| > 0`` con ``u`` periódica.
+def _no_negativa(u: SymPyExpr, var: SymPyExpr, intervalo: Any) -> bool:
+    """¿Se sabe que ``u ≥ 0`` en ``intervalo``? (``1+\\cos x``, ``x^2+1``, ``2+\\sin x``)."""
+    if u.is_nonnegative:
+        return True
+    try:
+        return bool(sp.minimum(u, var, intervalo) >= 0)
+    except (NotImplementedError, ValueError, TypeError):
+        return False
+
+
+def _logs_a_inversos(expr: SymPyExpr, var: SymPyExpr, intervalo: Any) -> SymPyExpr:
+    """``\\ln|u|`` → ``1/u``, y ``\\ln u`` → ``1/u`` si ``u ≥ 0`` en ``intervalo``.
+
+    Ambas son continuas justo donde ``u`` es continua y no nula. ``continuous_domain`` no
+    sabe resolver ``|u| > 0`` ni ``u > 0`` con ``u`` periódica: para ``\\ln(1+\\cos x)``
+    devuelve un solo periodo. ``\\ln u`` con ``u`` que cambia de signo (``\\ln(\\sin x)``)
+    se deja tal cual: solo es continua donde ``u > 0``.
     """
     return expr.replace(
-        lambda t: isinstance(t, sp.log) and isinstance(t.args[0], sp.Abs),
-        lambda t: 1 / t.args[0].args[0],
+        lambda t: (
+            isinstance(t, sp.log)
+            and (isinstance(t.args[0], sp.Abs) or _no_negativa(t.args[0], var, intervalo))
+        ),
+        lambda t: 1 / (t.args[0].args[0] if isinstance(t.args[0], sp.Abs) else t.args[0]),
+    )
+
+
+def _ventana(candidata: SymPyExpr, var: SymPyExpr) -> Any:
+    """Intervalo de respaldo: ``[-VENTANA, VENTANA]`` ampliado con los saltos no periódicos.
+
+    Cada ``f(u)`` periódica se sustituye por ``1/2 + \\arctan(u)/100`` (acotada, continua
+    donde ``u``): lo que queda conserva las discontinuidades que no vienen de la
+    periodicidad (``\\arctan(1/(x-20))``), y la ventana se amplía hasta incluirlas.
+
+    Raises:
+        ValueError: si esas discontinuidades no están acotadas o no se pueden calcular.
+    """
+    esqueleto = candidata.replace(
+        lambda t: isinstance(t, _PERIODICAS),
+        lambda t: sp.Rational(1, 2) + sp.atan(t.args[0]) / 100,
+    )
+    esqueleto = _logs_a_inversos(esqueleto, var, sp.S.Reals)
+    fuera = sp.Complement(sp.S.Reals, continuous_domain(esqueleto, var, sp.S.Reals))
+    if fuera.is_empty:
+        return sp.Interval(-VENTANA_CONTINUIDAD, VENTANA_CONTINUIDAD)
+    inf, sup = fuera.inf, fuera.sup
+    if not (inf.is_finite and sup.is_finite):
+        raise ValueError("la primitiva tiene discontinuidades no acotadas")
+    return sp.Interval(
+        sp.Min(-VENTANA_CONTINUIDAD, sp.floor(inf) - 1),
+        sp.Max(VENTANA_CONTINUIDAD, sp.ceiling(sup) + 1),
     )
 
 
 def _cubre(candidata: SymPyExpr, referencia: SymPyExpr, variable: str, intervalo: Any) -> Any:
     """``True``/``False``, o ``None`` si SymPy no sabe comparar los dominios."""
+    var = _variable(candidata, variable)
+    candidata = _logs_a_inversos(candidata, var, intervalo)
     dominio_ref = continuous_domain(referencia, _variable(referencia, variable), intervalo)
-    dominio_cand = continuous_domain(candidata, _variable(candidata, variable), intervalo)
+    dominio_cand = continuous_domain(candidata, var, intervalo)
     if dominio_ref == dominio_cand:
         return True
     decision = dominio_ref.is_subset(dominio_cand)
@@ -220,14 +269,14 @@ def continuidad_cubre(
     """¿Es ``candidata`` continua allí donde lo es ``referencia``?
 
     En el intervalo cerrado entre ``a`` y ``b``; si no se dan, en toda la recta y, si
-    eso no se puede decidir, en ``[-VENTANA_CONTINUIDAD, VENTANA_CONTINUIDAD]``.
+    eso no se puede decidir, en la ventana de ``_ventana``.
     Descarta primitivas con saltos (``|x|/x``, ``-\\arctan(1/x)``) o huecos
     (``\\frac{x^2-1}{x-1}``), cuya derivada coincide con el integrando fuera de ellos.
 
     Raises:
         ValueError: si SymPy no puede decidirlo.
     """
-    candidata = _sin_log_abs(sp.sympify(candidata_serialized).doit())
+    candidata = sp.sympify(candidata_serialized).doit()
     referencia = sp.sympify(referencia_serialized)
     if a_serialized is None or b_serialized is None:
         try:
@@ -236,7 +285,7 @@ def continuidad_cubre(
             decision = None
         if decision is not None:
             return bool(decision)
-        intervalo = sp.Interval(-VENTANA_CONTINUIDAD, VENTANA_CONTINUIDAD)
+        intervalo = _ventana(candidata, _variable(candidata, variable))
     else:
         a, b = sp.sympify(a_serialized), sp.sympify(b_serialized)
         intervalo = sp.Interval(sp.Min(a, b), sp.Max(a, b))

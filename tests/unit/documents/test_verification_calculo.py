@@ -482,3 +482,56 @@ async def test_integral_definida_tangente_con_paso_logaritmico() -> None:
     v = await verificar_ejercicio(ej, _tool(), [])
 
     assert v.verificado, v.checks
+
+
+# ── \ln u sin valor absoluto con u periódica y no negativa (fix round 4) ──
+
+
+@pytest.mark.parametrize(
+    ("objetivo", "solucion"),
+    [
+        (r"\int \frac{\sin(x)}{1+\cos(x)} dx", r"-\ln(1+\cos(x)) + C"),
+        (r"\int -\frac{\cos(x)}{1-\sin(x)} dx", r"\ln(1-\sin(x)) + C"),
+        (r"\int \frac{\cos(x)}{2+\sin(x)} dx", r"\ln(2+\sin(x)) + C"),
+    ],
+)
+async def test_primitivas_logaritmo_de_periodica_no_negativa_verifican(
+    objetivo: str, solucion: str
+) -> None:
+    ej = _ej("calcular_integral", objetivo, solucion, [solucion])
+
+    v = await verificar_ejercicio(ej, _tool(), [])
+
+    assert v.verificado, v.checks
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "valor"),
+    [
+        (r"-\frac{\pi}{2}", "0", r"-\ln(2)"),
+        (r"-\frac{\pi}{2}", r"\frac{\pi}{2}", "0"),
+        ("7", "8", r"\ln(1+\cos(7)) - \ln(1+\cos(8))"),
+    ],
+)
+async def test_integral_definida_paso_logaritmo_de_periodica_verifica(
+    a: str, b: str, valor: str
+) -> None:
+    ej = _ej(
+        "integral_definida",
+        rf"\int_{{{a}}}^{{{b}}} \frac{{\sin(x)}}{{1+\cos(x)}} dx",
+        valor,
+        [r"-\ln(1+\cos(x))", valor],
+    )
+
+    v = await verificar_ejercicio(ej, _tool(), [])
+
+    assert v.verificado, v.checks
+
+
+async def test_logaritmo_de_periodica_que_cambia_de_signo_no_verifica() -> None:
+    ej = _ej("calcular_integral", r"\int \frac{\cos(x)}{\sin(x)} dx", r"\ln(\sin(x)) + C")
+
+    v = await verificar_ejercicio(ej, _tool(), [])
+
+    assert not v.verificado
+    assert not _checks(v.checks, "solucion")[0].ok
