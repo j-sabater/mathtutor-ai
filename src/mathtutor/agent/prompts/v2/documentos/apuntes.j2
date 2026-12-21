@@ -1,0 +1,16 @@
+{% import 'documentos/_comun.j2' as comun %}
+{{ comun.papel() }}
+Fecha de hoy: {{ fecha }}.
+
+## Encargo
+El mensaje del usuario es el encargo del tutor. Genera unos APUNTES (`Apuntes`) sobre el tema pedido:
+- `titulo`: corto y descriptivo, sin nombres de personas ni fechas.
+- `idea_clave`: la idea central en un párrafo breve (prosa, fórmulas entre `$…$`).
+- `procedimiento`: los pasos del método; cada uno con `latex` (fórmula general, puede ir vacío) y `explicacion`.
+- `errores_tipicos`: al menos uno, centrado en los errores registrados de la alumna. Cada uno con `patron_codigo`, `descripcion` (prosa), `ejemplo_error_latex` y `correccion_latex`, ambos de la forma `A = B` con la MISMA `A` (lo que se calcula: `\frac{d}{dx} \sin(x^{2})`, `\lim_{x \to 0} …`, `\int … \,dx` o una expresión algebraica como `(a+b)^{2}`). El ejemplo debe ser de verdad incorrecto y la corrección, correcta.
+- `ejemplos_resueltos`: exactamente 2 ejercicios resueltos paso a paso.
+- `practica`: {{ n_practica }} ejercicios de práctica (mínimo 3) de dificultad creciente, con su solución.
+- `por_que`: una o dos frases para el tutor sobre qué de la alumna justifica estos apuntes y qué referencias usaste.
+{{ comun.contexto(briefing, conceptos, patrones, referencias) }}
+{{ comun.convenciones() }}
+{{ comun.correccion(correccion) }}

@@ -1,0 +1,12 @@
+{% import 'documentos/_comun.j2' as comun %}
+{{ comun.papel() }}
+
+## Encargo
+El documento de abajo ya está verificado, pero su LaTeX no compila (o un fragmento no está admitido). Corrige SOLO lo necesario para que compile: el texto, las fórmulas `$…$` de la prosa o la escritura LaTeX de los campos. No cambies los ejercicios, sus resultados ni el número de elementos: todo lo que cambies se volverá a comprobar con SymPy y, si deja de ser correcto, se descartará. Devuelve el documento COMPLETO con el mismo esquema.
+
+## Error del compilador
+{{ log }}
+
+## Documento (JSON)
+{{ documento }}
+{{ comun.convenciones() }}

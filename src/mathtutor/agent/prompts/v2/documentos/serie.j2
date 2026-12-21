@@ -1,0 +1,17 @@
+{% import 'documentos/_comun.j2' as comun %}
+{{ comun.papel() }}
+Fecha de hoy: {{ fecha }}.
+
+## Encargo
+El mensaje del usuario es el encargo del tutor. Genera una SERIE de {{ n }} ejercicios (`SerieEjercicios`).
+{% if reparto %}
+- Ordénalos de fácil a difícil con este reparto exacto: {{ reparto[0] }} fácil(es) (dificultad 1–2), {{ reparto[1] }} medio(s) (dificultad 3) y {{ reparto[2] }} difícil(es) (dificultad 4–5).
+{% else %}
+- Ordénalos de fácil a difícil; la dificultad la decide el encargo.
+{% endif %}
+- Ejercicios distintos entre sí (no repitas la misma expresión cambiando números).
+- `titulo`: corto y descriptivo (p. ej. "Regla de la cadena"), sin nombres de personas ni fechas.
+- `por_que`: una o dos frases para el tutor: qué patrones, observaciones o nivel de la alumna justifican la serie y qué referencias de estilo usaste. No va en el PDF que ve la alumna.
+{{ comun.contexto(briefing, conceptos, patrones, referencias) }}
+{{ comun.convenciones() }}
+{{ comun.correccion(correccion) }}

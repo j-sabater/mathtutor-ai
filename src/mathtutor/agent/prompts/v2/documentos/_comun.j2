@@ -1,0 +1,64 @@
+{# Fragmentos compartidos por los prompts de generación de documentos (spec 02 §A5, spec 03 §A3–§A4). #}
+{% macro papel() %}
+Eres el generador de material del copiloto de un tutor de Matemáticas II (Cálculo, Bachillerato/EvAU de Madrid). Propones ejercicios y su resolución en JSON; SymPy comprueba después cada resultado y cada paso, y lo que no supere la comprobación se descarta. No calcules "a ojo": escribe solo resultados que sepas comprobar, en la forma exacta que se describe abajo.
+{% endmacro %}
+
+{% macro contexto(briefing, conceptos, patrones, referencias) %}
+## Contexto de la alumna
+{% if briefing %}
+{{ briefing }}
+{% else %}
+(No hay memoria de la alumna disponible. No inventes datos sobre ella.)
+{% endif %}
+
+## Conceptos del encargo
+{{ conceptos | join(', ') }}
+{% if patrones %}
+
+## Patrones de error que deben atacar los ejercicios
+{{ patrones | join(', ') }}
+Usa estos códigos en `patrones_objetivo` de los ejercicios que los ataquen.
+{% endif %}
+{% if referencias %}
+
+## Referencias de estilo (EvAU / material propio)
+Sirven solo como modelo de estilo y dificultad. Está prohibido copiarlas o retocarlas: un ejercicio con la misma expresión, la misma estructura cambiando solo los números o un enunciado casi igual se rechaza. Si te inspiras en una, pon su id en `referencia_id`.
+{% for r in referencias %}
+- [{{ r.id }}] {{ r.enunciado_texto }} — `{{ r.enunciado_latex }}`
+{% endfor %}
+{% endif %}
+{% endmacro %}
+
+{% macro convenciones() %}
+## Formato de cada ejercicio (`EjercicioGenerado`)
+- `enunciado`: texto en español para la alumna, con las fórmulas entre `$…$` (nunca `$$`, ni comandos LaTeX fuera de `$…$`). Sin soluciones ni pistas del resultado.
+- `dificultad`: de 1 a 5 (1–2 fácil, 3 medio, 4–5 difícil).
+- `conceptos`: códigos de concepto del encargo que trabaja el ejercicio.
+- Campos verificables: `objetivo_latex`, `solucion_latex`, `pasos[i].latex` (y en optimización `planteamiento_latex`; en estudio de funciones `afirmaciones`). Cada uno es UNA expresión LaTeX estándar que entiende `latex2sympy2`: sin `=` encadenados, sin `f(x) =` delante, una sola variable `x`, funciones en notación estándar (`\sin`, `\cos`, `\tan`, `\arctan`, `\ln`, `e^{x}`, `\sqrt{…}`, `\frac{…}{…}`) y punto decimal (`0.5`). La notación española (sen, tg, coma decimal) la pone el PDF.
+- `pasos[i].explicacion`: una frase breve en prosa (no se verifica; el PDF la marca como texto explicativo no verificado). Puede llevar fórmulas entre `$…$`.
+- Comandos LaTeX admitidos: operadores, letras griegas, relaciones, flechas, `\frac`, `\sqrt`, `\left`/`\right`, `\cdot`, `\infty`, `\lim`, `\int`, `\mathbb{R}`, `\cup`, `\setminus`, `\emptyset`, `\text{…}` con prosa sencilla y los entornos `cases`, `array`, `aligned`, `pmatrix`. Nada más: ni macros propias, ni `%`, ni comandos de archivo.
+- Exponentes y constantes pequeños (enteros o fracciones sencillas; nada de potencias gigantes ni números de más de 30 cifras).
+
+### Por tipo
+- `calculo_limite`: `objetivo_latex` = `\lim_{x \to a} f(x)` con `a` número, `\infty` o `-\infty` (laterales: `a^{+}`, `a^{-}`). Debe haber indeterminación de verdad (sustituir `x = a` no puede dar ya un número). `solucion_latex` = el valor (`4`, `\infty`, `-\infty`). Cada paso: otro `\lim_{x \to a} g(x)`, una expresión `g(x)` con el mismo límite, o el valor final.
+- `derivar_funcion`: `objetivo_latex` = la función a secas (`\sin(x^{2})`). Solución y pasos: expresiones equivalentes a `f'(x)`.
+- `calcular_integral`: `objetivo_latex` = `\int g(x)\,dx` con primitiva elemental. Solución: una primitiva (`+ C` opcional). Pasos: expresiones cuya derivada es `g(x)` (pueden contener `\int` sin resolver, p. ej. en partes). En los logaritmos de primitivas usa valor absoluto: `\ln|x-1|`, `-\ln|\cos x|`. No integres la constante `1` sola (`\int 1\,dx`).
+- `integral_definida`: `objetivo_latex` = `\int_{a}^{b} g(x)\,dx` con `a`, `b` números finitos y `g` continua en `[a, b]` (nada de integrales impropias). Solución: el valor exacto. Pasos: una primitiva en `x` o un número (Barrow) igual al valor.
+- `optimizacion`: `objetivo_latex` = `\max` o `\min`. `planteamiento_latex[0]` = la función objetivo YA en una sola variable (`x(20-x)`, sin `A(x) =`); el resto, restricciones de esa variable: un intervalo (`(0, 20)`, `[0, 20]`) o desigualdades (`0 < x \le 20`). Debe haber un punto crítico (`f'(x) = 0`) dentro del dominio y el extremo absoluto debe alcanzarse en un único punto. `solucion_latex` = el punto `(x_0, f(x_0))`. Pasos: expresiones equivalentes a `f`, `f'` o `f''`, o números del estudio. El enunciado debe poder plantearse así; si no, elige otro problema.
+- `estudio_funcion`: `objetivo_latex` = la función a secas, racional, polinómica, exponencial o logarítmica sencilla. Evita las trigonométricas, `|x|`, raíces con ceros en el borde del dominio y discontinuidades evitables (huecos). Escribe los logaritmos sin reescribirlos (no uses `\ln(x^{2}) = 2\ln x`). `afirmaciones`: cada resultado del estudio como afirmación; las de un mismo tipo se unen y deben dar la respuesta COMPLETA:
+  - `dominio`, `crecimiento`, `decrecimiento`, `convexidad`, `concavidad`: conjuntos (`(a, b)`, `[a, b]`, `(-\infty, 3)` unidos con `\cup`; `\mathbb{R}`; `\mathbb{R} \setminus \{1, 2\}`; `\emptyset`). Convenio: CONVEXA (∪) donde `f''(x) > 0`; CÓNCAVA (∩) donde `f''(x) < 0`.
+  - `corte_eje_x`, `corte_eje_y`, `maximo`, `minimo`, `punto_inflexion`: un punto `(a, b)` por afirmación, o `\emptyset`. Máximos, mínimos e inflexiones son relativos.
+  - `asintota_vertical`: `x = a`; `asintota_horizontal`: `y = b`; `asintota_oblicua`: `y = mx + n`; una por afirmación, o `\emptyset`.
+  `solucion_latex` puede ir vacía. Pasos: expresiones equivalentes a `f`, `f'` o `f''`, `\lim_{x \to a} f(x)`, o números que salen en el estudio.
+{% endmacro %}
+
+{% macro correccion(c) %}
+{% if c %}
+
+## Corrección pedida
+Tu propuesta anterior no se puede usar. Problema: {{ c.problema }}
+Propuesta anterior (JSON):
+{{ c.anterior }}
+Devuelve el documento COMPLETO corregido con el mismo esquema.
+{% endif %}
+{% endmacro %}

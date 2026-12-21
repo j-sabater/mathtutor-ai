@@ -389,7 +389,7 @@ async def test_afirmacion_adversaria_no_bloquea_el_bucle(tipo: str, latex: str) 
     assert hueco_max < 1.0, hueco_max  # el bucle nunca se bloqueó
 
 
-@pytest.mark.parametrize("modulo", ["oracle", "notation", "verification", "anticopy"])
+@pytest.mark.parametrize("modulo", ["oracle", "notation", "verification", "anticopy", "generation"])
 async def test_proceso_principal_sin_sympy(modulo: str) -> None:
     # R12: estos módulos corren en el bucle de eventos y no tocan SymPy; todo lo que
     # pregunta algo a una expresión del LLM va al proceso de trabajo (``sympy_ops``).
