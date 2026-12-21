@@ -26,6 +26,7 @@ dependencies = [
     "langchain-core>=0.3.0",
     "langgraph-checkpoint-sqlite>=3.1.0",
     "aiosqlite>=0.20.0",
+    "pypdf>=4.0",
 ]
 
 [project.optional-dependencies]
