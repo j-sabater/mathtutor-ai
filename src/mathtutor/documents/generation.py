@@ -147,6 +147,7 @@ class ResultadoGeneracion(_Modelo):
     documento: Documento
     verificados: int
     descartados: list[str]
+    por_que: str = ""
 
 
 class GenerationError(_Modelo):
@@ -489,6 +490,7 @@ class DocumentGeneration:
                 documento=guardado.unwrap(),
                 verificados=len(verificados),
                 descartados=self._descartados(ctx),
+                por_que=doc_final.por_que,
             )
         )
 

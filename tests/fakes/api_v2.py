@@ -19,7 +19,7 @@ from mathtutor.agent.conversation.events import EventBus
 from mathtutor.agent.conversation.graph import build_conversation_graph
 from mathtutor.agent.conversation.runtime import ConversationRuntime
 from mathtutor.agent.conversation.service import ConversationService
-from mathtutor.agent.conversation.tools import build_tools
+from mathtutor.agent.conversation.tools import DocumentGenerator, build_tools
 from mathtutor.agent.prompts.templates_v2 import PromptTemplatesV2
 from mathtutor.agent.services.proposals import ProposalService
 from mathtutor.api.main import create_app
@@ -59,7 +59,9 @@ async def _sin_lifespan(_: FastAPI) -> AsyncIterator[None]:
     yield
 
 
-def build_v2_env(*, llm: FakeAgentLLM | None = None) -> V2Env:
+def build_v2_env(
+    *, llm: FakeAgentLLM | None = None, documents: DocumentGenerator | None = None
+) -> V2Env:
     """Construye la app con el lifespan sustituido (sin Neo4j) y ``app.state`` poblado."""
     repo = InMemoryMemoryRepository()
     repo.add_concepto("DER-01", "Derivada en un punto", 0.5)
@@ -80,7 +82,7 @@ def build_v2_env(*, llm: FakeAgentLLM | None = None) -> V2Env:
     factory = AgentLLMFactory(settings, _fake={OVERRIDE: llm})
     graph = build_conversation_graph(
         llm_factory=factory,
-        tools=build_tools(repo, proposals),
+        tools=build_tools(repo, proposals, documents=documents),
         briefing=BriefingBuilder(repo, templates, "grafo"),
         memory=repo,
         templates=templates,

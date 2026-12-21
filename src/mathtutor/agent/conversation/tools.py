@@ -15,10 +15,11 @@ import copy
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time
-from typing import Any
+from typing import Annotated, Any, Protocol
 
 import structlog
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic.json_schema import SkipJsonSchema
 from returns.result import Failure, Result, Success
 
 from mathtutor.agent.services.proposals import (
@@ -28,6 +29,13 @@ from mathtutor.agent.services.proposals import (
     ProposalService,
     ServiceError,
 )
+from mathtutor.documents.generation import (
+    Encargo,
+    GenerationError,
+    Progreso,
+    ResultadoGeneracion,
+)
+from mathtutor.documents.models import TipoDocumento
 from mathtutor.domain.memory import (
     ALUMNA_ID,
     ConceptoCoincidencia,
@@ -48,19 +56,29 @@ _MAX_PATRONES = 20
 
 
 class ToolFailure(BaseModel):
-    """Error de herramienta con código estable."""
+    """Error de herramienta con código estable (``tex_id`` solo en ``COMPILE``)."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
     code: str
     message: str
+    tex_id: str | None = None
+
+
+EmitFn = Callable[[str, dict[str, Any]], None]
 
 
 class ToolContext(BaseModel):
-    """Contexto fijado por el servidor para cada llamada."""
+    """Contexto fijado por el servidor para cada llamada.
+
+    ``emitir`` publica un evento del stream del turno (``tool.progress``, ``document.created``);
+    es ``None`` fuera de un turno (tests, CLI sin bus).
+    """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
     conversacion_id: str
     texto_origen: str
+    tool_call_id: str = ""
+    emitir: SkipJsonSchema[EmitFn | None] = Field(default=None, exclude=True)
 
 
 class ToolOutcome(BaseModel):
@@ -123,6 +141,33 @@ class PropuestaCreadaOutput(_Frozen):
     propuesta_id: str
 
 
+class GenerarDocumentoInput(_Frozen):
+    """Encargo de un documento PDF (spec 03 §A8)."""
+
+    tipo: TipoDocumento
+    encargo: Annotated[str, Field(min_length=1)]
+    conceptos: Annotated[list[str], Field(min_length=1)]
+    patrones: list[str] = Field(default_factory=list)
+    n_ejercicios: Annotated[int, Field(ge=1, le=20)] | None = None
+
+
+class DocumentoCreadoOutput(_Frozen):
+    """Lo que ve el modelo: sin rutas ni logs; la tarjeta la lleva el evento."""
+
+    documento_id: str
+    resumen: str
+    verificados: int
+    descartados: list[str]
+
+
+class DocumentGenerator(Protocol):
+    """Subflujo de generación (``DocumentGeneration``)."""
+
+    async def run(
+        self, encargo: Encargo, conversacion_id: str, on_progress: Progreso
+    ) -> Result[ResultadoGeneracion, GenerationError]: ...
+
+
 Handler = Callable[[Any, ToolContext], Awaitable[Result[BaseModel, ToolFailure]]]
 
 
@@ -151,10 +196,88 @@ def _propuesta_ok(res: Result[Propuesta, ServiceError]) -> Result[BaseModel, Too
     return Success(PropuestaCreadaOutput(propuesta_id=res.unwrap().id))
 
 
+_ETIQUETA_DOCUMENTO = "Generando documento…"
+_MAX_DESCARTADOS = 10
+_MAX_MOTIVO = 200
+
+_MENSAJES_DOCUMENTO: dict[str, str] = {
+    "NO_FOLDER": (
+        "No hay una carpeta de documentos válida. Dile al tutor que elija una carpeta de "
+        "documentos en Ajustes y vuelva a pedirlo."
+    ),
+    "LLM": "El modelo no pudo producir el documento; el tutor puede reintentarlo.",
+    "STORE": "No se pudieron guardar los archivos del documento; no se ha creado nada.",
+    "GRAPH": "No se pudo registrar el documento en la memoria; no se ha creado nada.",
+}
+
+
+def _fallo_documento(e: GenerationError) -> ToolFailure:
+    """Mensaje corto y sin rutas ni logs; el log completo queda en ``GenerationError.log``."""
+    if e.code == "COMPILE":
+        if "NOT_INSTALLED" in e.message:
+            msg = "Tectonic no está instalado o no se encuentra; no se pudo generar el PDF."
+        elif "TIMEOUT" in e.message:
+            msg = "Tectonic tardó demasiado compilando el PDF y se canceló."
+        else:
+            msg = e.message
+        if e.tex_id:
+            msg += " El .tex quedó guardado para revisarlo."
+        return ToolFailure(code="COMPILE", message=msg, tex_id=e.tex_id)
+    if e.code == "ALL_DISCARDED":
+        return ToolFailure(code=e.code, message=e.message[:400])
+    return ToolFailure(code=e.code, message=_MENSAJES_DOCUMENTO[e.code])
+
+
+def _resumen_documento(r: ResultadoGeneracion) -> str:
+    v = r.documento.verificacion
+    texto = (
+        f"Documento «{r.documento.titulo}» creado: {r.verificados}/{v.total} ejercicios "
+        "verificados por SymPy."
+    )
+    if r.descartados:
+        texto += f" Descartados: {len(r.descartados)}."
+    return texto
+
+
+def _payload_documento(r: ResultadoGeneracion, encargo: str) -> dict[str, Any]:
+    d = r.documento
+    return {
+        "documento_id": d.id,
+        "titulo": d.titulo,
+        "tipo": d.tipo,
+        "archivos": [{"variante": a.variante, "paginas": a.paginas} for a in d.archivos],
+        "verificados": r.verificados,
+        "total": d.verificacion.total,
+        "descartados": _descartados(r),
+        "por_que": r.por_que or encargo,
+    }
+
+
+def _descartados(r: ResultadoGeneracion) -> list[str]:
+    return [m[:_MAX_MOTIVO] for m in r.descartados[:_MAX_DESCARTADOS]]
+
+
+def _emitir(ctx: ToolContext, tipo: str, data: dict[str, Any]) -> None:
+    """Emite sin que un fallo del canal rompa la herramienta."""
+    if ctx.emitir is None:
+        return
+    try:
+        ctx.emitir(tipo, data)
+    except Exception:
+        logger.exception("tool_event_failed", event_type=tipo)
+
+
 def build_tools(
-    memory: MemoryRepository, proposals: ProposalService, alumna_id: str = ALUMNA_ID
+    memory: MemoryRepository,
+    proposals: ProposalService,
+    alumna_id: str = ALUMNA_ID,
+    *,
+    documents: DocumentGenerator | None = None,
 ) -> list[ToolDefinition]:
-    """Construye las herramientas en el orden de spec 03 §A8."""
+    """Construye las herramientas en el orden de spec 03 §A8.
+
+    ``generar_documento`` solo se ofrece si se inyecta el subflujo ``documents``.
+    """
 
     async def estado_alumna(_: Any, __: ToolContext) -> Result[BaseModel, ToolFailure]:
         res = await memory.get_estado_alumna(alumna_id, _MAX_OBS_ESTADO)
@@ -212,9 +335,47 @@ def build_tools(
             await proposals.proponer_patron(ctx.conversacion_id, ctx.texto_origen, inp)
         )
 
+    async def generar_documento(
+        inp: GenerarDocumentoInput, ctx: ToolContext
+    ) -> Result[BaseModel, ToolFailure]:
+        assert documents is not None  # solo se registra con ``documents``
+        encargo = Encargo(
+            tipo=inp.tipo,
+            encargo=inp.encargo,
+            conceptos=inp.conceptos,
+            patrones=inp.patrones,
+            n_ejercicios=inp.n_ejercicios,
+        )
+
+        async def progreso(texto: str) -> None:
+            _emitir(
+                ctx,
+                "tool.progress",
+                {
+                    "nombre": "generar_documento",
+                    "etiqueta": _ETIQUETA_DOCUMENTO,
+                    "tool_call_id": ctx.tool_call_id,
+                    "texto": texto,
+                },
+            )
+
+        res = await documents.run(encargo, ctx.conversacion_id, progreso)
+        if isinstance(res, Failure):
+            return Failure(_fallo_documento(res.failure()))
+        r = res.unwrap()
+        _emitir(ctx, "document.created", _payload_documento(r, inp.encargo))
+        return Success(
+            DocumentoCreadoOutput(
+                documento_id=r.documento.id,
+                resumen=_resumen_documento(r),
+                verificados=r.verificados,
+                descartados=_descartados(r),
+            )
+        )
+
     lectura = "Consultando memoria…"
     creacion = "Creando propuesta…"
-    return [
+    herramientas = [
         ToolDefinition(
             "estado_alumna",
             "Estado actual de la alumna: bloque, niveles por concepto, propuestas pendientes "
@@ -274,6 +435,19 @@ def build_tools(
             proponer_patron,
         ),
     ]
+    if documents is not None:
+        herramientas.append(
+            ToolDefinition(
+                "generar_documento",
+                "Genera un PDF (serie de ejercicios, apuntes o ejemplo resuelto) verificado "
+                "por SymPy y lo guarda en la carpeta de documentos. Tarda minutos. Devuelve el "
+                "resumen; la tarjeta con los PDFs se muestra sola al tutor.",
+                _ETIQUETA_DOCUMENTO,
+                GenerarDocumentoInput,
+                generar_documento,
+            )
+        )
+    return herramientas
 
 
 def _strictify(node: Any) -> None:
@@ -347,8 +521,11 @@ def _drop_nulls(value: Any, schema: dict[str, Any], defs: dict[str, Any]) -> Any
     return value
 
 
-def _fail(code: str, message: str) -> ToolOutcome:
-    return ToolOutcome(ok=False, data={"code": code, "message": message})
+def _fail(code: str, message: str, tex_id: str | None = None) -> ToolOutcome:
+    data = {"code": code, "message": message}
+    if tex_id:
+        data["tex_id"] = tex_id
+    return ToolOutcome(ok=False, data=data)
 
 
 def _describe(e: ValidationError) -> str:
@@ -384,7 +561,7 @@ async def run_tool(
     if isinstance(res, Failure):
         f = res.failure()
         logger.info("tool_failed", tool=call.name, code=f.code)
-        return _fail(f.code, f.message)
+        return _fail(f.code, f.message, f.tex_id)
     out = res.unwrap()
     data = out.model_dump(mode="json")
     pid = data.get("propuesta_id") if isinstance(data.get("propuesta_id"), str) else None

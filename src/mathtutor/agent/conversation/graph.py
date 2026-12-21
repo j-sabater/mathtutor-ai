@@ -12,7 +12,12 @@ Eventos del stream ``custom`` (``get_stream_writer``), un ``dict`` por evento co
 - ``message.delta``: ``{"texto": str}``
 - ``tool.started``: ``{"nombre": str, "etiqueta": str, "tool_call_id": str}``
 - ``proposal.created``: ``{"propuesta": <Propuesta en JSON>}``
-- ``tool.finished``: ``{"nombre": str, "etiqueta": str, "tool_call_id": str, "ok": bool}``
+- ``tool.progress``: ``{"nombre": str, "etiqueta": str, "tool_call_id": str, "texto": str}``
+  (herramientas largas, p. ej. ``generar_documento``)
+- ``document.created``: ``{"documento_id", "titulo", "tipo", "archivos": [{"variante",
+  "paginas"}], "verificados", "total", "descartados", "por_que"}``
+- ``tool.finished``: ``{"nombre": str, "etiqueta": str, "tool_call_id": str, "ok": bool}``;
+  si falló, además ``"error": {"codigo", "mensaje"[, "tex_id"]}`` para mostrarlo en la tarjeta.
 """
 
 from __future__ import annotations
@@ -75,6 +80,17 @@ class ConversationState(TypedDict):
 
 def _emit(type_: str, **data: Any) -> None:
     get_stream_writer()({"type": type_, "data": data})
+
+
+def _emit_dict(type_: str, data: dict[str, Any]) -> None:
+    get_stream_writer()({"type": type_, "data": data})
+
+
+def _error_info(data: dict[str, Any]) -> dict[str, Any]:
+    info = {"codigo": data.get("code", ""), "mensaje": data.get("message", "")}
+    if data.get("tex_id"):
+        info["tex_id"] = data["tex_id"]
+    return info
 
 
 def _last_human_text(messages: Sequence[AnyMessage]) -> str:
@@ -209,9 +225,10 @@ def build_conversation_graph(
         last = state["messages"][-1]
         if not isinstance(last, AIMessage):  # _route_after_reason lo garantiza
             return {}
-        ctx = ToolContext(
+        base_ctx = ToolContext(
             conversacion_id=state["conversacion_id"],
             texto_origen=_last_human_text(state["messages"]),
+            emitir=_emit_dict,
         )
         contador = state.get("tool_calls_turno", 0)
         pendientes = list(state.get("propuestas_pendientes") or [])
@@ -231,11 +248,15 @@ def build_conversation_graph(
                 etiqueta = d.etiqueta if d else call.name
                 info = {"nombre": call.name, "etiqueta": etiqueta, "tool_call_id": call.id}
                 _emit("tool.started", **info)
+                ctx = base_ctx.model_copy(update={"tool_call_id": call.id})
                 outcome = await _ejecutar(call, ctx)
                 if outcome.propuesta_id:
                     pendientes.append(outcome.propuesta_id)
                     await _emit_proposal(outcome.propuesta_id)
-                _emit("tool.finished", **info, ok=outcome.ok)
+                if outcome.ok:
+                    _emit("tool.finished", **info, ok=True)
+                else:
+                    _emit("tool.finished", **info, ok=False, error=_error_info(outcome.data))
                 contador += 1
             nuevos.append(
                 ToolMessage(
