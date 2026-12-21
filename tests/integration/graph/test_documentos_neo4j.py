@@ -253,16 +253,26 @@ async def test_list_searches_concepts_and_returns_concepts_and_files(
 
 
 @pytest.mark.asyncio
-async def test_update_root_moves_only_documents_with_old_root(migrated_driver: AsyncDriver) -> None:
+async def test_documents_in_root_and_update_root_by_id(migrated_driver: AsyncDriver) -> None:
+    """R26: se leen los documentos de una raíz y se actualiza la raíz solo por id."""
     repo = await _setup(migrated_driver)
-    await repo.create_documento(_doc("d1"), "c1", ["DER-03"], [], None)
-    await repo.create_documento(_doc("d2"), "c1", ["DER-03"], [], None)
-    await _q(migrated_driver, "MATCH (d:Documento {id: 'd2'}) SET d.raiz_documentos = 'D:/Otra'")
+    for id in ("d1", "d2", "d3"):
+        await repo.create_documento(_doc(id), "c1", ["DER-03"], [], None)
+    await _q(migrated_driver, "MATCH (d:Documento {id: 'd3'}) SET d.raiz_documentos = 'D:/Otra'")
 
-    assert (await repo.update_raiz_documentos("C:/Docs", "E:/Nueva")).unwrap() == 1
+    en_raiz = (await repo.list_documentos_en_raiz("C:/Docs")).unwrap()
+    assert [d.id for d in en_raiz] == ["d1", "d2"]
+    assert [a.ruta_relativa for a in en_raiz[0].archivos] == [
+        "2026-12-21 Serie.pdf",
+        "2026-12-21 Serie - soluciones.pdf",
+    ]
+    assert (await repo.list_documentos_en_raiz("Z:/Nada")).unwrap() == []
+
+    assert (await repo.update_raiz_documentos(["d1", "no-existe"], "E:/Nueva")).unwrap() == 1
     assert (await repo.get_documento("d1")).unwrap().raiz_documentos == "E:/Nueva"
-    assert (await repo.get_documento("d2")).unwrap().raiz_documentos == "D:/Otra"
-    assert (await repo.update_raiz_documentos("C:/Docs", "E:/Nueva")).unwrap() == 0
+    assert (await repo.get_documento("d2")).unwrap().raiz_documentos == "C:/Docs"
+    assert (await repo.get_documento("d3")).unwrap().raiz_documentos == "D:/Otra"
+    assert (await repo.update_raiz_documentos([], "E:/Nueva")).unwrap() == 0
 
 
 @pytest.mark.asyncio

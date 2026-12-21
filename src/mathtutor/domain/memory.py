@@ -273,6 +273,13 @@ class DocumentoListado(_Frozen):
     valoraciones: list[dict[str, Any]] = Field(default_factory=list)
 
 
+class DocumentoEnRaiz(_Frozen):
+    """Documento de la app con sus archivos en una raíz (mover la carpeta, R26)."""
+
+    id: str
+    archivos: list[ArchivoDocumento]
+
+
 class DocumentoDetalle(_Frozen):
     """Documento con su contexto: origen, versión anterior, conceptos, patrones y valoraciones."""
 

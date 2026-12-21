@@ -144,8 +144,8 @@ async def test_move_root_mueve_y_cuenta(tmp_path: Path) -> None:
     a = (await store.save("apuntes", "A", FECHA, {"unico": _pdf()})).unwrap()[0]
     b = (await store.save("serie_ejercicios", "B", FECHA, {"unico": _pdf()})).unwrap()[0]
     nueva = tmp_path / "nueva"
-    r = await store.move_root(nueva, True)
-    assert r == Success(2)
+    r = await store.move_root(nueva, [a.ruta_relativa, b.ruta_relativa])
+    assert r == Success([a.ruta_relativa, b.ruta_relativa])
     assert store.root() == nueva
     assert (nueva / a.ruta_relativa).exists() and (nueva / b.ruta_relativa).exists()
     assert not (tmp_path / "docs" / a.ruta_relativa).exists()
@@ -155,8 +155,8 @@ async def test_move_root_mueve_y_cuenta(tmp_path: Path) -> None:
 async def test_move_root_sin_mover_solo_cambia_raiz(tmp_path: Path) -> None:
     store = _store(tmp_path)
     a = (await store.save("apuntes", "A", FECHA, {"unico": _pdf()})).unwrap()[0]
-    r = await store.move_root(tmp_path / "otra", False)
-    assert r == Success(0)
+    r = await store.move_root(tmp_path / "otra", [])
+    assert r == Success([])
     assert store.root() == tmp_path / "otra"
     assert (tmp_path / "docs" / a.ruta_relativa).exists()
 
@@ -167,9 +167,39 @@ async def test_move_root_conflicto_no_mueve_nada(tmp_path: Path) -> None:
     destino = tmp_path / "nueva" / a.ruta_relativa
     destino.parent.mkdir(parents=True)
     destino.write_bytes(b"ya estaba")
-    r = await store.move_root(tmp_path / "nueva", True)
+    r = await store.move_root(tmp_path / "nueva", [a.ruta_relativa])
     assert isinstance(r, Failure) and r.failure().code == "IO"
     assert (tmp_path / "docs" / a.ruta_relativa).exists()
+    assert destino.read_bytes() == b"ya estaba"  # nunca se sobrescribe
+    assert store.root() == tmp_path / "docs"
+
+
+async def test_move_root_solo_mueve_los_archivos_indicados(tmp_path: Path) -> None:
+    """R26: los PDFs del tutor (en la raíz vieja o ya en la nueva) no se tocan."""
+    store = _store(tmp_path)
+    a = (await store.save("apuntes", "A", FECHA, {"unico": _pdf()})).unwrap()[0]
+    vieja, nueva = tmp_path / "docs", tmp_path / "nueva"
+    (vieja / "Apuntes" / "mio.pdf").write_bytes(b"del tutor")
+    (nueva / "Apuntes").mkdir(parents=True)
+    (nueva / "Apuntes" / "otro.pdf").write_bytes(b"ya estaba")
+    r = await store.move_root(nueva, [a.ruta_relativa, "Apuntes/no-existe.pdf"])
+    assert r == Success([a.ruta_relativa])  # el que ya no está se omite
+    assert (vieja / "Apuntes" / "mio.pdf").read_bytes() == b"del tutor"
+    # Volver atrás con lo movido deja la nueva como estaba.
+    atras = await store.move_root(vieja, r.unwrap())
+    assert atras == Success([a.ruta_relativa])
+    assert store.root() == vieja
+    assert (vieja / a.ruta_relativa).exists()
+    assert (nueva / "Apuntes" / "otro.pdf").read_bytes() == b"ya estaba"
+    assert not (vieja / "Apuntes" / "otro.pdf").exists()
+
+
+async def test_move_root_rechaza_rutas_que_escapan(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    (tmp_path / "fuera.pdf").write_bytes(b"x")
+    r = await store.move_root(tmp_path / "nueva", ["../fuera.pdf"])
+    assert isinstance(r, Failure) and r.failure().code == "IO"
+    assert (tmp_path / "fuera.pdf").exists()
     assert store.root() == tmp_path / "docs"
 
 
@@ -341,13 +371,19 @@ async def test_move_root_fallo_a_medias_hace_rollback(
         llamadas.append(1)
         return real(src, dst)
 
+    (tmp_path / "nueva" / "Apuntes").mkdir(parents=True)
+    (tmp_path / "nueva" / "Apuntes" / "ajeno.pdf").write_bytes(b"ajeno")
+    (tmp_path / "docs" / "Apuntes" / "mio.pdf").write_bytes(b"mio")
     monkeypatch.setattr(shutil, "move", move_falla_3a)
-    r = await store.move_root(tmp_path / "nueva", True)
+    r = await store.move_root(tmp_path / "nueva", [f.ruta_relativa for f in fs])
     assert isinstance(r, Failure) and r.failure().code == "IO"
     assert store.root() == tmp_path / "docs"
     for f in fs:
         assert await store.check(f, str(tmp_path / "docs")) == "ok"
         assert not (tmp_path / "nueva" / f.ruta_relativa).exists()
+    # Solo se deshicieron los pares movidos: lo ajeno sigue donde estaba.
+    assert (tmp_path / "nueva" / "Apuntes" / "ajeno.pdf").read_bytes() == b"ajeno"
+    assert (tmp_path / "docs" / "Apuntes" / "mio.pdf").read_bytes() == b"mio"
 
 
 async def test_fake_cumple_el_protocolo_saga(tmp_path: Path) -> None:

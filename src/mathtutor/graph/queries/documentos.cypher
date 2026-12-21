@@ -71,10 +71,18 @@ RETURN d.id AS id, d.titulo AS titulo, d.tipo AS tipo, d.version AS version,
        d.created_at AS fecha, d.archivos_json AS archivos_json, conceptos, valoraciones
 ORDER BY fecha DESC, id DESC
 
-// Los PDFs se movieron de la carpeta $anterior a $nueva (Ajustes, "Mover"): los documentos que
-// estaban en $anterior pasan a $nueva (decisión R25). Devuelve cuántos se actualizaron.
+// Documentos de la app cuya raíz es $raiz, con sus archivos (mover la carpeta, R26). Columnas:
+// id, archivos_json.
+-- name: documentos_en_raiz
+MATCH (d:Documento {raiz_documentos: $raiz})
+RETURN d.id AS id, d.archivos_json AS archivos_json
+ORDER BY id
+
+// Sus PDFs se movieron a $nueva: cambia raiz_documentos SOLO en los documentos $ids (R25, R26).
+// Una única sentencia: o se actualizan todos o ninguno. Devuelve cuántos se actualizaron.
 -- name: actualizar_raiz_documentos
-OPTIONAL MATCH (d:Documento {raiz_documentos: $anterior})
+UNWIND $ids AS id
+MATCH (d:Documento {id: id})
 SET d.raiz_documentos = $nueva
 RETURN count(d) AS n
 

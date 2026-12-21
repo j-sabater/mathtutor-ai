@@ -74,9 +74,9 @@ class FakeDocumentStore:
             return "no_encontrado"
         return "ok" if hashlib.sha256(datos).hexdigest() == f.sha256 else "modificado"
 
-    async def move_root(self, nueva: Path, mover_existentes: bool) -> Result[int, StoreError]:
+    async def move_root(self, nueva: Path, archivos: list[str]) -> Result[list[str], StoreError]:
         self._root = nueva
-        return Success(len(self.pdfs) if mover_existentes else 0)
+        return Success([r for r in dict.fromkeys(archivos) if r in self.pdfs])
 
     async def save_tex(
         self, documento_id: str, tex: dict[str, str]

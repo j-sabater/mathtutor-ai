@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Final, Literal
 
@@ -38,6 +39,7 @@ from mathtutor.core.user_config import (
     save_user_config,
 )
 from mathtutor.documents.store import DocumentStoreSaga, probe_writable
+from mathtutor.domain.memory import DocumentoEnRaiz
 from mathtutor.graph.repositories import MemoryRepository
 from mathtutor.llm.agent_factory import AgentLLMFactory
 from mathtutor.llm.catalog import list_models
@@ -47,6 +49,7 @@ logger = get_logger(__name__)
 router = APIRouter(prefix="/api/v2/settings", tags=["v2-settings"])
 
 APP_VERSION: Final = "0.1.0"
+_SIN_MEMORIA = "No se pudo registrar el cambio de carpeta en la memoria."
 
 Ajustes = Annotated[Settings, Depends(get_settings)]
 Factoria = Annotated[AgentLLMFactory, Depends(get_llm_factory)]
@@ -103,19 +106,37 @@ async def _carpeta_nueva(valor: str | None, actual: Path | None) -> Path | None:
     return nueva
 
 
+@dataclass(frozen=True)
+class _CambioCarpeta:
+    """Lo que hizo un cambio de carpeta, para deshacerlo exactamente (R26)."""
+
+    movidos: list[str]
+    ids: list[str]
+
+
 async def _cambiar_carpeta(
     documentos: DocumentStoreSaga,
     memoria: MemoryRepository,
     actual: Path | None,
     nueva: Path,
     mover: bool,
-) -> None:
-    """Pasa el almacén a ``nueva``; al mover, actualiza ``raiz_documentos`` en el grafo (R25).
+) -> _CambioCarpeta:
+    """Pasa el almacén a ``nueva``; al mover, solo los PDFs de la app (R25, R26).
 
-    Si mover falla: 409 y nada cambia. Si el grafo falla tras mover: los PDFs vuelven a
-    ``actual`` y 503.
+    Lee del grafo los documentos con raíz ``actual`` y mueve exactamente sus archivos: los PDFs
+    propios del tutor no se tocan. Actualiza ``raiz_documentos`` por id solo en los documentos
+    cuyos archivos se movieron. Si mover falla: 409 y nada cambia. Si el grafo falla tras mover:
+    vuelven exactamente los archivos movidos, el grafo no cambia y 503.
     """
-    movido = await documentos.move_root(nueva, mover)
+    docs: list[DocumentoEnRaiz] = []
+    if mover and actual is not None:
+        leidos = await memoria.list_documentos_en_raiz(str(actual))
+        if isinstance(leidos, Failure):
+            logger.error("documents_root_graph_failed", error=leidos.failure().message)
+            raise HTTPException(503, detail=_SIN_MEMORIA + " La carpeta sigue siendo la anterior.")
+        docs = leidos.unwrap()
+    rutas = list(dict.fromkeys(a.ruta_relativa for d in docs for a in d.archivos))
+    movido = await documentos.move_root(nueva, rutas)
     if isinstance(movido, Failure):
         logger.warning("documents_root_move_failed", error=movido.failure().message)
         raise HTTPException(
@@ -123,11 +144,14 @@ async def _cambiar_carpeta(
             detail="No se pudieron mover los documentos a la carpeta nueva "
             f"({movido.failure().message}). La carpeta sigue siendo la anterior.",
         )
-    if mover and actual is not None:
-        grafo = await memoria.update_raiz_documentos(str(actual), str(nueva))
+    movidos = movido.unwrap()
+    hechos = set(movidos)
+    ids = [d.id for d in docs if any(a.ruta_relativa in hechos for a in d.archivos)]
+    if ids and actual is not None:  # solo hay ``ids`` si se movió desde ``actual``
+        grafo = await memoria.update_raiz_documentos(ids, str(nueva))
         if isinstance(grafo, Failure):
             logger.error("documents_root_graph_failed", error=grafo.failure().message)
-            atras = await documentos.move_root(actual, True)
+            atras = await documentos.move_root(actual, movidos)
             if isinstance(atras, Failure):
                 logger.error("documents_root_rollback_failed", error=atras.failure().message)
                 raise HTTPException(
@@ -137,25 +161,25 @@ async def _cambiar_carpeta(
                 )
             raise HTTPException(
                 503,
-                detail="No se pudo registrar la carpeta nueva en la memoria; los documentos se "
-                "han devuelto a la carpeta anterior, que sigue siendo la elegida.",
+                detail=_SIN_MEMORIA + " Los documentos se han devuelto a la carpeta anterior, "
+                "que sigue siendo la elegida.",
             )
-    logger.info("documents_root_changed", movidos=movido.unwrap())
+    logger.info("documents_root_changed", movidos=len(movidos), documentos=len(ids))
+    return _CambioCarpeta(movidos=movidos, ids=ids)
 
 
 async def _deshacer_cambio(
     documentos: DocumentStoreSaga,
     memoria: MemoryRepository,
     actual: Path,
-    nueva: Path,
-    mover: bool,
+    cambio: _CambioCarpeta,
 ) -> None:
-    """Vuelve a la carpeta ``actual`` (mejor esfuerzo) si no se pudo guardar ``config.json``."""
-    if mover:
-        grafo = await memoria.update_raiz_documentos(str(nueva), str(actual))
+    """Deshace exactamente ``cambio`` (mejor esfuerzo) si no se pudo guardar ``config.json``."""
+    if cambio.ids:
+        grafo = await memoria.update_raiz_documentos(cambio.ids, str(actual))
         if isinstance(grafo, Failure):
             logger.error("documents_root_rollback_failed", error=grafo.failure().message)
-    atras = await documentos.move_root(actual, mover)
+    atras = await documentos.move_root(actual, cambio.movidos)
     if isinstance(atras, Failure):
         logger.error("documents_root_rollback_failed", error=atras.failure().message)
 
@@ -196,12 +220,13 @@ async def guardar_ajustes(
         llm_model_vision=_limpio(body.llm_model_vision),
         documents_root=raiz_config,
     )
+    cambio: _CambioCarpeta | None = None
     if nueva is not None:
-        await _cambiar_carpeta(documentos, memoria, actual, nueva, body.mover_documentos)
+        cambio = await _cambiar_carpeta(documentos, memoria, actual, nueva, body.mover_documentos)
     guardado = save_user_config(settings.app_data_dir, config)
     if isinstance(guardado, Failure):
-        if nueva is not None and actual is not None:
-            await _deshacer_cambio(documentos, memoria, actual, nueva, body.mover_documentos)
+        if cambio is not None and actual is not None:
+            await _deshacer_cambio(documentos, memoria, actual, cambio)
         raise HTTPException(500, detail=guardado.failure())
 
     if body.nvidia_api_key is not None:

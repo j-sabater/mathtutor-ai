@@ -19,6 +19,7 @@ from mathtutor.domain.memory import (
     Conversacion,
     Documento,
     DocumentoDetalle,
+    DocumentoEnRaiz,
     DocumentoListado,
     DocumentoResumen,
     EstadoAlumna,
@@ -547,12 +548,22 @@ class InMemoryMemoryRepository:
             ]
         )
 
-    async def update_raiz_documentos(self, anterior: str, nueva: str) -> Result[int, GraphError]:
+    async def list_documentos_en_raiz(self, raiz: str) -> Result[list[DocumentoEnRaiz], GraphError]:
+        return Success(
+            [
+                DocumentoEnRaiz(id=d.id, archivos=d.archivos)
+                for d in sorted(self.detalles.values(), key=lambda d: d.id)
+                if d.raiz_documentos == raiz
+            ]
+        )
+
+    async def update_raiz_documentos(self, ids: list[str], nueva: str) -> Result[int, GraphError]:
         if self.fail_update_raiz is not None:
             return Failure(self.fail_update_raiz)
         n = 0
-        for id, d in list(self.detalles.items()):
-            if d.raiz_documentos == anterior:
+        for id in dict.fromkeys(ids):
+            d = self.detalles.get(id)
+            if d is not None:
                 self.detalles[id] = d.model_copy(update={"raiz_documentos": nueva})
                 n += 1
         return Success(n)

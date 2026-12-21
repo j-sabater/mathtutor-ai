@@ -24,6 +24,7 @@ from mathtutor.domain.memory import (
     Conversacion,
     Direccion,
     DocumentoDetalle,
+    DocumentoEnRaiz,
     DocumentoListado,
     DocumentoResumen,
     EstadoAlumna,
@@ -250,6 +251,13 @@ def map_record_to_documento_detalle(row: dict[str, Any]) -> DocumentoDetalle:
         patrones=list(row["patrones"]),
         ejercicios_ids=list(row["ejercicios_ids"]),
         valoraciones=[map_record_to_valoracion(v) for v in row["valoraciones"]],
+    )
+
+
+def map_record_to_documento_en_raiz(row: dict[str, Any]) -> DocumentoEnRaiz:
+    return DocumentoEnRaiz(
+        id=row["id"],
+        archivos=[ArchivoDocumento.model_validate(a) for a in json.loads(row["archivos_json"])],
     )
 
 

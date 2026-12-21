@@ -13,7 +13,8 @@ pytestmark = pytest.mark.contract
 EXPECTED_PARAMS: dict[str, set[str]] = {
     "get_documento": {"id"},
     "list_documentos": {"tipo", "texto", "limite"},
-    "actualizar_raiz_documentos": {"anterior", "nueva"},
+    "documentos_en_raiz": {"raiz"},
+    "actualizar_raiz_documentos": {"ids", "nueva"},
     "crear_documento": {
         "id",
         "conversacion_id",
@@ -97,8 +98,17 @@ def test_text_search_also_matches_concept_code_and_name() -> None:
     assert "AS conceptos" in code
 
 
-def test_update_root_only_touches_documents_with_the_old_root() -> None:
+def test_update_root_only_touches_the_given_ids() -> None:
+    """R26: se actualiza por id (los documentos cuyos PDFs se movieron), no por la raíz."""
     code = _code(CYPHER_QUERIES["documentos"]["actualizar_raiz_documentos"])
-    assert "(d:Documento {raiz_documentos: $anterior})" in code
+    assert "UNWIND $ids AS id" in code
+    assert "(d:Documento {id: id})" in code
     assert "SET d.raiz_documentos = $nueva" in code
+    assert "raiz_documentos:" not in code
     assert "DELETE" not in code.upper()
+
+
+def test_documents_in_root_is_read_only() -> None:
+    code = _code(CYPHER_QUERIES["documentos"]["documentos_en_raiz"])
+    assert "(d:Documento {raiz_documentos: $raiz})" in code
+    assert not any(w in code.upper() for w in ("SET ", "CREATE", "DELETE", "MERGE"))

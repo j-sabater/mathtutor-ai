@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
@@ -14,6 +16,7 @@ from tests.fakes.api_v2 import V2Env, build_v2_env
 
 from mathtutor.core.user_config import CONFIG_FILE, NVIDIA_API_KEY, UserConfig, save_user_config
 from mathtutor.documents.store import FileDocumentStore
+from mathtutor.domain.memory import ArchivoDocumento, DocumentoDetalle, VerificacionDocumento
 
 pytestmark = pytest.mark.contract
 
@@ -147,6 +150,32 @@ def _env_con_carpeta(tmp_path: Path) -> tuple[V2Env, Path]:
     return env, vieja
 
 
+def _registrar(env: V2Env, raiz: Path, ruta: str, datos: bytes) -> None:
+    """Un documento de la app con su PDF en ``raiz`` (solo esos se mueven, R26)."""
+    destino = raiz / ruta
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    destino.write_bytes(datos)
+    env.repo.detalles["doc-1"] = DocumentoDetalle(
+        id="doc-1",
+        tipo="serie_ejercicios",
+        titulo="Serie",
+        version=1,
+        archivos=[
+            ArchivoDocumento(
+                variante="enunciados",
+                ruta_relativa=ruta,
+                sha256=hashlib.sha256(datos).hexdigest(),
+                paginas=1,
+            )
+        ],
+        raiz_documentos=str(raiz),
+        plantilla_version="v1",
+        prompt_version="v1",
+        verificacion=VerificacionDocumento(total=1, verificados=1),
+        created_at=datetime(2026, 12, 21, tzinfo=UTC),
+    )
+
+
 def _config(env: V2Env) -> dict[str, object]:
     leido: dict[str, object] = json.loads(
         (env.settings.app_data_dir / CONFIG_FILE).read_text(encoding="utf-8")
@@ -186,8 +215,8 @@ def test_carpeta_nueva_se_aplica_en_caliente_sin_mover(tmp_path: Path) -> None:
 
 def test_carpeta_nueva_moviendo_documentos(tmp_path: Path) -> None:
     env, vieja = _env_con_carpeta(tmp_path)
-    (vieja / "Ejercicios").mkdir()
-    (vieja / "Ejercicios" / "a.pdf").write_bytes(b"%PDF")
+    _registrar(env, vieja, "Ejercicios/a.pdf", b"%PDF")
+    (vieja / "Ejercicios" / "del-tutor.pdf").write_bytes(b"%PDF tutor")
     nueva = tmp_path / "nueva"
     nueva.mkdir()
     with TestClient(env.app) as client:
@@ -199,12 +228,15 @@ def test_carpeta_nueva_moviendo_documentos(tmp_path: Path) -> None:
     assert env.store.root() == nueva
     assert (nueva / "Ejercicios" / "a.pdf").is_file()
     assert not (vieja / "Ejercicios" / "a.pdf").exists()
+    assert env.repo.detalles["doc-1"].raiz_documentos == str(nueva)
+    # Un PDF que el grafo no conoce es del tutor: no se mueve.
+    assert (vieja / "Ejercicios" / "del-tutor.pdf").read_bytes() == b"%PDF tutor"
+    assert not (nueva / "Ejercicios" / "del-tutor.pdf").exists()
 
 
 def test_fallo_al_mover_conserva_la_carpeta_vieja(tmp_path: Path) -> None:
     env, vieja = _env_con_carpeta(tmp_path)
-    (vieja / "Ejercicios").mkdir()
-    (vieja / "Ejercicios" / "a.pdf").write_bytes(b"%PDF vieja")
+    _registrar(env, vieja, "Ejercicios/a.pdf", b"%PDF vieja")
     nueva = tmp_path / "nueva"
     (nueva / "Ejercicios").mkdir(parents=True)
     (nueva / "Ejercicios" / "a.pdf").write_bytes(b"%PDF ya estaba")
@@ -223,6 +255,8 @@ def test_fallo_al_mover_conserva_la_carpeta_vieja(tmp_path: Path) -> None:
     assert env.store.root() == vieja
     assert _config(env)["documents_root"] == str(vieja)
     assert (vieja / "Ejercicios" / "a.pdf").read_bytes() == b"%PDF vieja"
+    assert (nueva / "Ejercicios" / "a.pdf").read_bytes() == b"%PDF ya estaba"
+    assert env.repo.detalles["doc-1"].raiz_documentos == str(vieja)
     assert env.app.state.secret_store.get(NVIDIA_API_KEY) is None
 
 

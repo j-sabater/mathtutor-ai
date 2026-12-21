@@ -72,7 +72,9 @@ class DocumentStore(Protocol):
         self, f: StoredFile, raiz: str
     ) -> Literal["ok", "no_encontrado", "modificado"]: ...
 
-    async def move_root(self, nueva: Path, mover_existentes: bool) -> Result[int, StoreError]: ...
+    async def move_root(
+        self, nueva: Path, archivos: list[str]
+    ) -> Result[list[str], StoreError]: ...
 
 
 class DocumentStoreSaga(DocumentStore, Protocol):
@@ -295,54 +297,58 @@ class FileDocumentStore:
             return Failure(_io(exc))
         return Success(borrados)
 
-    async def move_root(self, nueva: Path, mover_existentes: bool) -> Result[int, StoreError]:
+    async def move_root(self, nueva: Path, archivos: list[str]) -> Result[list[str], StoreError]:
+        """Pasa la raíz a ``nueva`` moviendo exactamente ``archivos`` (rutas relativas).
+
+        Nunca recorre la carpeta (los PDFs propios del tutor no se tocan) ni sobrescribe: si un
+        destino ya existe no se mueve nada. Un archivo que ya no está en la raíz actual se omite.
+        Si falla a medias, deshace solo lo que movió y la raíz no cambia. Devuelve las rutas
+        movidas; ``move_root(anterior, movidas)`` las devuelve a su sitio (R26).
+        """
         antigua = self._root
-        resultado = await asyncio.to_thread(self._move_sync, antigua, nueva, mover_existentes)
+        resultado = await asyncio.to_thread(self._move_sync, antigua, nueva, archivos)
         if isinstance(resultado, Success):
             self._root = nueva
         return resultado
 
     @staticmethod
     def _move_sync(
-        antigua: Path | None, nueva: Path, mover_existentes: bool
-    ) -> Result[int, StoreError]:
+        antigua: Path | None, nueva: Path, archivos: list[str]
+    ) -> Result[list[str], StoreError]:
         try:
             nueva.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
             return Failure(StoreError(code="NOT_WRITABLE", message=f"{type(exc).__name__}: {exc}"))
-        if not mover_existentes or antigua is None or not antigua.is_dir():
-            return Success(0)
-        if antigua.resolve() == nueva.resolve():
-            return Success(0)
+        if not archivos or antigua is None:
+            return Success([])
+        candidatos: list[tuple[str, Path, Path]] = []
+        for ruta in dict.fromkeys(archivos):
+            origen, destino = _dentro_de(antigua, ruta), _dentro_de(nueva, ruta)
+            if origen is None or destino is None:
+                return Failure(StoreError(code="IO", message=f"Ruta fuera de la raíz: {ruta!r}"))
+            candidatos.append((ruta, origen, destino))
+        if not antigua.is_dir() or antigua.resolve() == nueva.resolve():
+            return Success([])
+        pares = [(r, o, d) for r, o, d in candidatos if o.is_file()]
+        existentes = [r for r, _, d in pares if d.exists()]
+        if existentes:
+            return Failure(StoreError(code="IO", message=f"Ya existen en destino: {existentes}"))
+        movidos: list[tuple[str, Path, Path]] = []
         try:
-            origenes = [
-                p
-                for carpeta in _SUBCARPETAS.values()
-                for p in sorted((antigua / carpeta).glob("*.pdf"))
-                if p.is_file()
-            ]
-            pares = [(p, nueva / p.parent.name / p.name) for p in origenes]
-            existentes = [d.name for _, d in pares if d.exists()]
-            if existentes:
-                return Failure(
-                    StoreError(code="IO", message=f"Ya existen en destino: {existentes}")
-                )
-            movidos: list[tuple[Path, Path]] = []
-            try:
-                for origen, destino in pares:
-                    destino.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.move(origen, destino)
-                    movidos.append((origen, destino))
-            except OSError:
-                for origen, destino in reversed(movidos):
-                    try:
-                        shutil.move(destino, origen)
-                    except OSError as exc_rb:
-                        logger.error("store.rollback_failed", path=str(destino), error=str(exc_rb))
-                raise
+            for ruta, origen, destino in pares:
+                destino.parent.mkdir(parents=True, exist_ok=True)
+                if destino.exists():  # apareció entre la comprobación y el movimiento
+                    raise FileExistsError(errno.EEXIST, "Ya existe en destino", str(destino))
+                shutil.move(origen, destino)
+                movidos.append((ruta, origen, destino))
         except OSError as exc:
+            for _, origen, destino in reversed(movidos):
+                try:
+                    shutil.move(destino, origen)
+                except OSError as exc_rb:
+                    logger.error("store.rollback_failed", path=str(destino), error=str(exc_rb))
             return Failure(_error_os(exc))
-        return Success(len(pares))
+        return Success([ruta for ruta, _, _ in movidos])
 
     # ── .tex ────────────────────────────────────────────────────────────
     async def save_tex(

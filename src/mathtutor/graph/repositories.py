@@ -17,6 +17,7 @@ from mathtutor.domain.memory import (
     Conversacion,
     Documento,
     DocumentoDetalle,
+    DocumentoEnRaiz,
     DocumentoListado,
     EstadoAlumna,
     EstadoLinea,
@@ -129,9 +130,12 @@ class MemoryRepository(Protocol):
         trabajado (subcadena literal, sin distinguir mayúsculas); ``limite`` se acota a 1..200.
         Cada elemento trae sus conceptos y las variantes de sus archivos (sin N+1)."""
 
-    async def update_raiz_documentos(self, anterior: str, nueva: str) -> Result[int, GraphError]:
-        """Cambia ``raiz_documentos`` de ``anterior`` a ``nueva`` en todos los documentos que la
-        tenían (sus PDFs se movieron con la carpeta, decisión R25). Devuelve cuántos."""
+    async def list_documentos_en_raiz(self, raiz: str) -> Result[list[DocumentoEnRaiz], GraphError]:
+        """Documentos cuya ``raiz_documentos`` es ``raiz``, con sus archivos (R26)."""
+
+    async def update_raiz_documentos(self, ids: list[str], nueva: str) -> Result[int, GraphError]:
+        """Pone ``raiz_documentos = nueva`` solo en los documentos ``ids`` (sus PDFs se movieron,
+        R25/R26), todos o ninguno. Devuelve cuántos."""
 
     async def create_valoracion(
         self, v: Valoracion, documento_id: str

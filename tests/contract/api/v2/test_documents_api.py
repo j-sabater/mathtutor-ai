@@ -254,12 +254,43 @@ _AJUSTES = {
 }
 
 
+ENUNCIADOS = "Ejercicios/2026-12-21 Regla de la cadena - enunciados.pdf"
+APUNTES = "Apuntes/2026-12-21 Integración por partes.pdf"
+OTRO_B = "Apuntes/2026-12-20 Otro.pdf"
+
+
+def _ajenos_y_doc_en_b(env: V2Env, raiz_a: Path, raiz_b: Path) -> None:
+    """Un PDF del tutor en A, otro en B y un documento de la app ya con raíz B (R26)."""
+    (raiz_a / "Ejercicios" / "mio.pdf").write_bytes(b"del tutor en A")
+    (raiz_b / "Ejercicios").mkdir(parents=True)
+    (raiz_b / "Ejercicios" / "suyo.pdf").write_bytes(b"del tutor en B")
+    base = env.repo.detalles["doc-apuntes"]
+    env.repo.detalles["doc-b"] = base.model_copy(
+        update={
+            "id": "doc-b",
+            "titulo": "Otro",
+            "archivos": [_archivo(raiz_b, "unico", OTRO_B, b"%PDF-1.7 otro")],
+            "raiz_documentos": str(raiz_b),
+        }
+    )
+
+
+def _intactos_ajenos(env: V2Env, raiz_a: Path, raiz_b: Path) -> None:
+    assert (raiz_a / "Ejercicios" / "mio.pdf").read_bytes() == b"del tutor en A"
+    assert (raiz_b / "Ejercicios" / "suyo.pdf").read_bytes() == b"del tutor en B"
+    assert not (raiz_a / "Ejercicios" / "suyo.pdf").exists()
+    assert not (raiz_b / "Ejercicios" / "mio.pdf").exists()
+    assert (raiz_b / OTRO_B).read_bytes() == b"%PDF-1.7 otro"
+    assert not (raiz_a / OTRO_B).exists()
+    assert env.repo.detalles["doc-b"].raiz_documentos == str(raiz_b)
+
+
 def test_mover_y_luego_dejar_sigue_encontrando_los_documentos(tmp_path: Path) -> None:
     """A → B moviendo y B → C dejándolos (spec 05 §9.6, R25): los PDFs siguen en B."""
     env, raiz_a = _env(tmp_path)
     raiz_b, raiz_c = tmp_path / "b", tmp_path / "c"
-    raiz_b.mkdir()
     raiz_c.mkdir()
+    _ajenos_y_doc_en_b(env, raiz_a, raiz_b)
     with TestClient(env.app) as client:
         mover = client.put(
             "/api/v2/settings",
@@ -275,19 +306,23 @@ def test_mover_y_luego_dejar_sigue_encontrando_los_documentos(tmp_path: Path) ->
     assert dejar.status_code == 200, dejar.text
     assert env.store.root() == raiz_c
     assert env.repo.detalles["doc-serie"].raiz_documentos == str(raiz_b)
-    assert (raiz_b / "Ejercicios/2026-12-21 Regla de la cadena - enunciados.pdf").is_file()
-    assert not (raiz_a / "Ejercicios/2026-12-21 Regla de la cadena - enunciados.pdf").exists()
+    assert env.repo.detalles["doc-apuntes"].raiz_documentos == str(raiz_b)
+    assert (raiz_b / ENUNCIADOS).is_file() and (raiz_b / APUNTES).is_file()
+    assert not (raiz_a / ENUNCIADOS).exists()
     assert [a["estado"] for a in detalle["archivos"]] == ["ok", "ok"]
     assert pdf.status_code == 200 and pdf.content == PDF_ENUNCIADOS
+    # Solo se movieron los PDFs de la app que estaban en A.
+    _intactos_ajenos(env, raiz_a, raiz_b)
+    assert list(raiz_c.iterdir()) == []
 
 
 def test_fallo_del_grafo_al_mover_devuelve_los_archivos(tmp_path: Path) -> None:
     env, raiz_a = _env(tmp_path)
+    raiz_b = tmp_path / "b"
+    _ajenos_y_doc_en_b(env, raiz_a, raiz_b)
     env.repo.fail_update_raiz = GraphError(
         code="DB_ERROR", message="caído", operation="update_raiz_documentos"
     )
-    raiz_b = tmp_path / "b"
-    raiz_b.mkdir()
     with TestClient(env.app) as client:
         resp = client.put(
             "/api/v2/settings",
@@ -298,9 +333,27 @@ def test_fallo_del_grafo_al_mover_devuelve_los_archivos(tmp_path: Path) -> None:
     assert "anterior" in resp.json()["detail"]
     assert env.store.root() == raiz_a
     assert env.repo.detalles["doc-serie"].raiz_documentos == str(raiz_a)
-    assert (raiz_a / "Ejercicios/2026-12-21 Regla de la cadena - enunciados.pdf").is_file()
-    assert not (raiz_b / "Ejercicios/2026-12-21 Regla de la cadena - enunciados.pdf").exists()
+    # Vuelven exactamente los archivos movidos; lo demás de A y de B, intacto.
+    assert (raiz_a / ENUNCIADOS).is_file() and (raiz_a / APUNTES).is_file()
+    assert not (raiz_b / ENUNCIADOS).exists() and not (raiz_b / APUNTES).exists()
     assert [a["estado"] for a in detalle["archivos"]] == ["ok", "ok"]
+    _intactos_ajenos(env, raiz_a, raiz_b)
+
+
+def test_mover_sin_documentos_de_la_app_solo_cambia_la_carpeta(tmp_path: Path) -> None:
+    env, raiz_a = _env(tmp_path)
+    env.repo.detalles.clear()
+    raiz_b = tmp_path / "b"
+    raiz_b.mkdir()
+    with TestClient(env.app) as client:
+        resp = client.put(
+            "/api/v2/settings",
+            json={**_AJUSTES, "documents_root": str(raiz_b), "mover_documentos": True},
+        )
+    assert resp.status_code == 200, resp.text
+    assert env.store.root() == raiz_b
+    assert (raiz_a / ENUNCIADOS).is_file()  # sin registrar en el grafo: es del tutor
+    assert list(raiz_b.iterdir()) == []
 
 
 # ── Valorar ──────────────────────────────────────────────────────────────────
