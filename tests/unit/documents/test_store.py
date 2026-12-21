@@ -259,21 +259,59 @@ async def test_titulo_con_surrogate_no_lanza(tmp_path: Path) -> None:
     assert isinstance(r, Failure) and r.failure().code == "IO"
 
 
-async def test_fallo_al_limpiar_no_lanza(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    store = _store(tmp_path)
-    reales = Path.unlink
-
-    def unlink_falla(self: Path, missing_ok: bool = False) -> None:
-        raise PermissionError("no se puede borrar")
-
+async def test_save_no_depende_de_hard_links(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     def link_falla(*_a: object, **_k: object) -> None:
-        raise OSError(errno.EIO, "disco")
+        raise OSError(errno.EPERM, "sin hard links")
 
     monkeypatch.setattr(os, "link", link_falla)
-    monkeypatch.setattr(Path, "unlink", unlink_falla)
+    store = _store(tmp_path)
     r = await store.save("apuntes", "X", FECHA, {"unico": _pdf()})
-    monkeypatch.setattr(Path, "unlink", reales)
+    assert isinstance(r, Success)
+    assert await store.check(r.unwrap()[0], str(tmp_path / "docs")) == "ok"
+
+
+async def test_fallo_de_escritura_tras_reclamar_no_deja_fichero(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real_fdopen = os.fdopen
+
+    class _Falla:
+        def __init__(self, fd: int) -> None:
+            self._f = real_fdopen(fd, "wb")
+
+        def __enter__(self) -> _Falla:
+            return self
+
+        def __exit__(self, *a: object) -> None:
+            self._f.close()
+
+        def write(self, _d: bytes) -> int:
+            raise OSError(errno.ENOSPC, "disco lleno")
+
+    monkeypatch.setattr(os, "fdopen", lambda fd, _m: _Falla(fd))
+    store = _store(tmp_path)
+    r = await store.save(
+        "serie_ejercicios", "X", FECHA, {"enunciados": _pdf(), "soluciones": _pdf()}
+    )
     assert isinstance(r, Failure) and r.failure().code == "IO"
+    assert not list((tmp_path / "docs").rglob("*.pdf"))
+    assert not list((tmp_path / "docs").rglob("*.tmp"))
+
+
+async def test_variante_ocupada_libera_la_primera_y_sube_n(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    carpeta = tmp_path / "docs" / "Ejercicios"
+    carpeta.mkdir(parents=True)
+    (carpeta / "2026-12-21 S - soluciones.pdf").write_bytes(b"ajeno")
+    r = await store.save(
+        "serie_ejercicios", "S", FECHA, {"enunciados": _pdf(), "soluciones": _pdf()}
+    )
+    nombres = sorted(f.ruta_relativa.split("/")[-1] for f in r.unwrap())
+    assert nombres == ["2026-12-21 S - enunciados (2).pdf", "2026-12-21 S - soluciones (2).pdf"]
+    assert not (carpeta / "2026-12-21 S - enunciados.pdf").exists()
+    assert (carpeta / "2026-12-21 S - soluciones.pdf").read_bytes() == b"ajeno"
 
 
 async def test_move_root_fallo_a_medias_hace_rollback(

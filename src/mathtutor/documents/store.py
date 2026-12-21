@@ -108,15 +108,20 @@ def _borrar_mejor_esfuerzo(rutas: list[Path]) -> None:
             logger.warning("store.cleanup_failed", path=str(ruta), error=str(exc))
 
 
-def _escribir_temporal(carpeta: Path, datos: bytes) -> Path:
-    fd, tmp = tempfile.mkstemp(dir=carpeta, suffix=".tmp")
+def _reclamar_y_escribir(destino: Path, datos: bytes, reclamados: list[Path]) -> None:
+    """Crea ``destino`` en exclusiva (``FileExistsError`` si ya existe) y escribe ``datos``.
+
+    Si la escritura falla, el fichero reclamado se borra (mejor esfuerzo) antes de propagar.
+    """
+    flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0)
+    fd = os.open(destino, flags, 0o644)
+    reclamados.append(destino)
     try:
         with os.fdopen(fd, "wb") as fh:
             fh.write(datos)
     except BaseException:
-        Path(tmp).unlink(missing_ok=True)
+        _borrar_mejor_esfuerzo([reclamados.pop()])
         raise
-    return Path(tmp)
 
 
 def _sha256(path: Path) -> str:
@@ -204,11 +209,8 @@ class FileDocumentStore:
             carpeta.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
             return Failure(StoreError(code="NOT_WRITABLE", message=f"{type(exc).__name__}: {exc}"))
-        temporales: dict[str, Path] = {}
         reclamados: list[Path] = []
         try:
-            for variante, compilado in pdfs.items():
-                temporales[variante] = _escribir_temporal(carpeta, compilado.pdf)
             n = 1
             while True:
                 destinos = {
@@ -217,8 +219,7 @@ class FileDocumentStore:
                 }
                 try:
                     for variante, destino in destinos.items():
-                        os.link(temporales[variante], destino)  # falla si ya existe
-                        reclamados.append(destino)
+                        _reclamar_y_escribir(destino, pdfs[variante].pdf, reclamados)
                     break
                 except FileExistsError:
                     _borrar_mejor_esfuerzo(reclamados)
@@ -236,8 +237,6 @@ class FileDocumentStore:
         except (OSError, UnicodeError) as exc:
             _borrar_mejor_esfuerzo(reclamados)
             return Failure(_error_os(exc))
-        finally:
-            _borrar_mejor_esfuerzo(list(temporales.values()))
         return Success(guardados)
 
     def resolve(self, f: StoredFile, raiz: str) -> Path:
