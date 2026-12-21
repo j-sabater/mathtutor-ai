@@ -11,7 +11,8 @@ import pytest
 import sympy as sp
 from returns.result import Success
 
-from mathtutor.agent.tools.protocols import ParseLatexRequest
+from mathtutor.agent.tools import sympy_ops
+from mathtutor.agent.tools.protocols import EqualsRequest, ParseLatexRequest
 from mathtutor.agent.tools.sympy_tool import Latex2SymPyTool
 from mathtutor.graph.seed import EJERCICIOS
 
@@ -57,3 +58,71 @@ async def test_parse_normalizes_handwriting_ocr_variants(latex: str, equivalent:
     parsed = await _parse(latex)
 
     assert sp.simplify(parsed - l2s.latex2sympy(equivalent)) == 0
+
+
+# ── Números acotados: se evalúan en el proceso de trabajo ──────────────
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("latex", "esperado"),
+    [
+        (r"e^{10}", sp.exp(10)),
+        (r"2^{20}", sp.Integer(2**20)),
+        (r"10^{6}", sp.Integer(10**6)),
+        (r"10^{29}", sp.Integer(10**29)),  # 30 cifras: justo en el límite
+        (r"5!", sp.Integer(120)),
+        (r"\binom{100}{50}", sp.binomial(100, 50)),
+        (r"(1+\sqrt{2})^{40}", (1 + sp.sqrt(2)) ** 40),
+        (r"e^{10^{7}}", sp.exp(10**7)),  # constante simbólica: se queda simbólica
+    ],
+)
+async def test_numeros_legitimos_pasan(latex: str, esperado: sp.Expr) -> None:
+    result = await _TOOL.parse_latex(ParseLatexRequest(latex=latex, variables={}))
+    assert isinstance(result, Success), result
+    assert result.unwrap().expr_serialized == sp.srepr(esperado)
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "latex",
+    [
+        r"10^{30}",
+        r"(10!)!",
+        r"((4!)!)!",
+        r"2^{500!}",
+        r"(500!)^{10^{7}}",
+        r"x^{500!}",
+        r"\frac{10^{40}}{3}",
+        r"1.5^{10^{7}}",
+        "0." + "1" * 5000,
+    ],
+)
+async def test_numeros_enormes_se_rechazan(latex: str) -> None:
+    result = await _TOOL.parse_latex(ParseLatexRequest(latex=latex, variables={}))
+    assert not isinstance(result, Success)
+    assert "demasiado grande" in str(result.failure())
+
+
+@pytest.mark.unit
+def test_equals_con_diferencia_enorme_es_distinto_sin_error() -> None:
+    x = sp.Symbol("x")
+    r = sympy_ops.equals(
+        EqualsRequest(
+            expr1_serialized=sp.srepr(10**40 * x**2),
+            expr2_serialized=sp.srepr(sp.Integer(0)),
+            method="symbolic",
+        )
+    )
+    assert not r.are_equal
+    assert r.difference_simplified is None
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_entero_de_mas_de_4300_cifras_falla_limpio() -> None:
+    # ``latex2sympy2`` ya no puede leerlo: error de interpretación, no excepción.
+    result = await _TOOL.parse_latex(ParseLatexRequest(latex="7" * 5000, variables={}))
+    assert not isinstance(result, Success)

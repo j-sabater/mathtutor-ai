@@ -69,70 +69,119 @@ def preprocess_latex(latex: str) -> str:
 #: Más cifras que esto no es un número de Bachillerato: se rechaza antes de serializar.
 LIMITE_CIFRAS = 30
 
-_LOG10_2 = math.log10(2)
+_TOPE = 10**LIMITE_CIFRAS
 
-_COMBINATORIAS = (
-    sp.factorial,
-    sp.factorial2,
-    sp.subfactorial,
-    sp.binomial,
-    sp.RisingFactorial,
-    sp.FallingFactorial,
-)
+#: Funciones enteras que ``sympify`` evaluaría al reconstruir (``(10!)!`` no acabaría).
+#: Con argumento entero mayor que este tope su valor pasa de ``LIMITE_CIFRAS`` cifras.
+_TOPE_COMBINATORIO = 100
+
+_COMBINATORIAS_1 = (sp.factorial, sp.factorial2, sp.subfactorial, sp.gamma)
 
 
-def _cifras(e: Any) -> float | None:
-    """Cota superior de ``log10`` del tamaño de ``e`` (``max(|e|, 1/|e|)``) si ``e`` es un
-    subárbol de racionales con ``+``, ``·`` y potencias.
+def _demasiado_grande() -> ValueError:
+    return ValueError(f"número demasiado grande (más de {LIMITE_CIFRAS} cifras)")
 
-    ``latex2sympy2`` deja potencias enteras sin evaluar (``10^{10^{7}}``): se acotan sin
-    calcularlas. ``None`` si el subárbol tiene variables, funciones o constantes.
-    """
+
+def _comprobar_numero(e: Any) -> None:
+    """Rechaza un racional con numerador o denominador de más de ``LIMITE_CIFRAS`` cifras
+    (comparación exacta con ``10^LIMITE_CIFRAS``) o un ``Float`` con más de
+    ``LIMITE_CIFRAS`` cifras significativas o un exponente fuera de ese rango."""
     if isinstance(e, sp.Rational):
-        return max(abs(int(e.p)).bit_length(), int(e.q).bit_length()) * _LOG10_2
-    if isinstance(e, _COMBINATORIAS):  # ``sympify`` evaluaría ``(10^{6})!``
-        argumentos = [_cifras(a) for a in e.args]
-        if any(c is None for c in argumentos):
-            return None
-        return math.inf if max(c for c in argumentos if c is not None) > 3 else 0.0
-    if isinstance(e, (sp.Pow, sp.Add, sp.Mul)):
-        partes = [_cifras(a) for a in e.args]
-        if any(c is None for c in partes):
-            return None
-        cotas = [c for c in partes if c is not None]
-        if isinstance(e, sp.Pow):
-            base, exponente = cotas
-            if isinstance(e.exp, sp.Rational):  # valor exacto del exponente
-                return base * abs(float(e.exp))
-            return math.inf if exponente > 300 else base * 10**exponente
-        return sum(cotas) if isinstance(e, sp.Mul) else max(cotas) + _LOG10_2
-    return None
+        if abs(int(e.p)) >= _TOPE or int(e.q) >= _TOPE:
+            raise _demasiado_grande()
+    elif isinstance(e, sp.Float):
+        if round(e._prec / math.log2(10)) - 1 > LIMITE_CIFRAS:  # bits → cifras (mpmath)
+            raise _demasiado_grande()
+        _, mantisa, exponente, bits = e._mpf_
+        # |e| ≈ 2^(exponente + bits); 100 bits ≈ 30 cifras decimales.
+        if mantisa and abs(exponente + bits) > 100:
+            raise _demasiado_grande()
 
 
-def _serializar(expr: Any) -> str:
-    """``srepr`` de ``expr`` si ningún número pasa de ``LIMITE_CIFRAS`` cifras.
+def _sin_explosion(func: Any, args: tuple[Any, ...]) -> None:
+    """Rechaza, sin calcularlas, las evaluaciones exactas cuyo resultado tendría seguro más
+    de ``LIMITE_CIFRAS`` cifras (``2^{10^{20}}``, ``(10^{6})!``). Lo que se escape de
+    estas cotas lo para el timeout del proceso de trabajo."""
+    if func is sp.Pow:
+        base, exp = args
+        if isinstance(base, sp.Rational) and isinstance(exp, sp.Rational):
+            m = max(abs(int(base.p)), int(base.q))
+            if m > 1 and abs(exp) * math.log10(m) > LIMITE_CIFRAS + 1:
+                raise _demasiado_grande()
+    elif func in _COMBINATORIAS_1:
+        (n,) = args
+        if isinstance(n, sp.Rational) and abs(n) > _TOPE_COMBINATORIO:
+            raise _demasiado_grande()
+    elif func is sp.binomial:
+        n, k = args
+        if isinstance(n, sp.Integer) and isinstance(k, sp.Integer):
+            if n > 2 * _TOPE_COMBINATORIO and min(abs(k), abs(n - k)) > _TOPE_COMBINATORIO:
+                raise _demasiado_grande()
+    elif func in (sp.RisingFactorial, sp.FallingFactorial):
+        _, k = args
+        if isinstance(k, sp.Rational) and abs(k) > _TOPE_COMBINATORIO:
+            raise _demasiado_grande()
 
-    El proceso principal reconstruye la expresión con ``sympify``, que **evalúa** las
-    potencias pendientes: ``10^{10^{7}}`` lo bloquearía segundos (y ``srepr`` no puede
-    escribir enteros de más de 4300 cifras). Por eso se comprueba aquí, en el proceso de
-    trabajo y bajo el timeout.
+
+def _acotar(expr: Any) -> Any:
+    """``expr`` reconstruida de abajo arriba **evaluando** lo que ``sympify`` evaluaría
+    (potencias enteras, factoriales, binomiales…), rechazando cualquier número de más de
+    ``LIMITE_CIFRAS`` cifras.
+
+    Se ejecuta en el proceso de trabajo, bajo el timeout: si una evaluación se dispara, el
+    proceso muere y la comprobación falla (lo seguro). Las constantes simbólicas
+    (``e^{10^{7}}``, ``\\pi``) se quedan como están.
 
     Raises:
         ValueError: si hay un número demasiado grande.
     """
-    for nodo in sp.preorder_traversal(expr):
-        cifras = _cifras(nodo)
-        if cifras is not None and cifras > LIMITE_CIFRAS:
-            raise ValueError(f"número demasiado grande (más de {LIMITE_CIFRAS} cifras)")
-    return str(sp.srepr(expr))
+    hechos: dict[Any, Any] = {}
+
+    def visitar(e: Any) -> Any:
+        if e in hechos:
+            return hechos[e]
+        if not isinstance(e, sp.Basic) or not e.args:
+            if isinstance(e, sp.Number):
+                _comprobar_numero(e)
+            hechos[e] = e
+            return e
+        args = tuple(visitar(a) for a in e.args)
+        _sin_explosion(e.func, args)
+        r = e.func(*args) if args != e.args or e.is_number else e
+        if isinstance(r, sp.Basic):
+            for a in (r, *r.args):
+                if isinstance(a, sp.Number):
+                    _comprobar_numero(a)
+        hechos[e] = r
+        return r
+
+    resultado = visitar(expr)
+    for nodo in sp.preorder_traversal(resultado):
+        if isinstance(nodo, sp.Number):
+            _comprobar_numero(nodo)
+    return resultado
+
+
+def _serializar(expr: Any) -> str:
+    """``srepr`` de ``expr`` evaluada y acotada (``_acotar``).
+
+    El proceso principal reconstruye la expresión con ``sympify``, que **evalúa** las
+    operaciones pendientes: ``(10!)!`` o ``10^{10^{7}}`` lo bloquearían (y ``srepr`` no
+    puede escribir enteros de más de 4300 cifras). Por eso se evalúa y comprueba aquí, en
+    el proceso de trabajo y bajo el timeout: al principal solo llegan números acotados.
+
+    Raises:
+        ValueError: si hay un número demasiado grande.
+    """
+    return str(sp.srepr(_acotar(expr)))
 
 
 def _respuesta(expr: SymPyExpr) -> ParseLatexResponse:
-    serializada = _serializar(expr)
+    acotada = _acotar(expr)
     return ParseLatexResponse(
-        expr_repr=repr(expr),
-        expr_serialized=serializada,
-        free_symbols=[str(s) for s in expr.free_symbols],
+        expr_repr=repr(acotada),
+        expr_serialized=str(sp.srepr(acotada)),
+        free_symbols=[str(s) for s in acotada.free_symbols],
     )
 
 
@@ -190,11 +239,17 @@ def equals(req: EqualsRequest) -> EqualsResponse:
                 break
 
     are_equal = symbolic_equal and numeric_equal
+    diferencia: str | None = None
+    if not are_equal:
+        try:
+            diferencia = _serializar(sp.simplify(e1 - e2))
+        except ValueError:  # diferencia con números enormes (10^{40}x^2): distintas igual
+            diferencia = None
     return EqualsResponse(
         are_equal=are_equal,
         confidence=1.0 if symbolic_equal else (0.9 if numeric_equal else 0.0),
         method_used=req.method,
-        difference_simplified=None if are_equal else _serializar(sp.simplify(e1 - e2)),
+        difference_simplified=diferencia,
     )
 
 

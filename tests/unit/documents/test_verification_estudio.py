@@ -339,6 +339,12 @@ async def test_error_tipico_mal_planteado_falla(error: str, correccion: str, mot
         ("crecimiento", r"(0, 10^{10^{7}})"),
         ("asintota_vertical", r"x = 7^{7^{8}}"),
         ("maximo", r"(9^{9^{7}}, 1)"),
+        # Factoriales: el valor, no el argumento, es lo que explota.
+        ("crecimiento", r"(0, (10!)!)"),
+        ("maximo", r"(((4!)!)!, 1)"),
+        ("crecimiento", r"(0, 2^{500!})"),
+        ("crecimiento", r"(0, (500!)^{10^{7}})"),
+        ("asintota_vertical", "x = " + "7" * 5000),  # srepr no escribe >4300 cifras
     ],
 )
 async def test_afirmacion_adversaria_no_bloquea_el_bucle(tipo: str, latex: str) -> None:
