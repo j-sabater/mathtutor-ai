@@ -8,8 +8,10 @@ con ``\\input``, ``\\openin`` u ``\\openout``, ni sus variantes ofuscadas (``\\^
 ``\\@@input``). La defensa principal es la lista blanca de Task 4 (``render``); el filtro de
 ``_motivo_rechazo`` es defensa en profundidad (R17/R19) y rechaza, antes de lanzar el proceso,
 primitivas de ficheros, ``^^``, secuencias de control con ``@``, definiciones/expansión y
-paquetes o clases fuera del preámbulo. Nada lanza por un fallo controlado: binario ausente,
-timeout y error de LaTeX son ``Failure``.
+paquetes o clases fuera del preámbulo. Además el preámbulo debe ser exactamente uno de
+``allowed_preambles`` (R20; por defecto el de las plantillas v1), porque cualquier paquete
+cargado en el preámbulo (``fancyvrb``, ``csvsimple``…) puede leer ficheros.
+Nada lanza por un fallo controlado: binario ausente, timeout y error de LaTeX son ``Failure``.
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ import re
 import shutil
 import signal
 import tempfile
+from importlib import resources
 from pathlib import Path
 from typing import Literal, Protocol
 
@@ -86,8 +89,25 @@ _RE_FUERA_DE_PREAMBULO = re.compile(
 )
 _BEGIN_DOCUMENT = re.compile(r"\\begin\s*\{document\}")
 
+_RE_COMENTARIO_JINJA = re.compile(r"^\\#\{.*\}[ \t]*$", re.MULTILINE)
 
-def _motivo_rechazo(tex: str) -> str | None:
+
+def _normalizar_preambulo(texto: str) -> str:
+    return " ".join(texto.split())
+
+
+def preambulo_v1() -> str:
+    """Preámbulo constante de las plantillas v1, normalizado (sin ``\\VAR``)."""
+    base = (
+        resources.files("mathtutor.documents")
+        .joinpath("templates", "v1", "_base.tex.j2")
+        .read_text(encoding="utf-8")
+    )
+    base = _RE_COMENTARIO_JINJA.sub("", base)
+    return _normalizar_preambulo(base.split("\\begin{document}", 1)[0])
+
+
+def _motivo_rechazo(tex: str, allowed_preambles: frozenset[str]) -> str | None:
     """Motivo por el que ``tex`` no se compila, o ``None`` si pasa el filtro."""
     if "^^" in tex:
         return "secuencia ^^ prohibida"
@@ -100,6 +120,10 @@ def _motivo_rechazo(tex: str) -> str | None:
     inicio = _BEGIN_DOCUMENT.search(tex)
     if inicio is not None and (m := _RE_FUERA_DE_PREAMBULO.search(tex, inicio.end())) is not None:
         return f"{m.group(0)} no permitido dentro del documento"
+    if inicio is None:
+        return "falta \\begin{document}"
+    if _normalizar_preambulo(tex[: inicio.start()]) not in allowed_preambles:
+        return "el preámbulo no es uno de los permitidos"
     return None
 
 
@@ -141,13 +165,24 @@ def _contar_paginas(pdf: bytes) -> int:
 class TectonicCompiler:
     """Compila ``.tex`` con el binario Tectonic."""
 
-    def __init__(self, binary: Path | None, cache_dir: Path) -> None:
+    def __init__(
+        self,
+        binary: Path | None,
+        cache_dir: Path,
+        *,
+        allowed_preambles: frozenset[str] | None = None,
+    ) -> None:
         """Crea el compilador.
 
         Args:
             binary: Ruta al ejecutable; ``None`` lo busca en ``PATH``.
             cache_dir: Caché de paquetes de Tectonic (``TECTONIC_CACHE_DIR``).
+            allowed_preambles: Preámbulos admitidos (espacios normalizados); ``None`` usa
+                el de las plantillas v1.
         """
+        self._allowed = (
+            allowed_preambles if allowed_preambles is not None else frozenset({preambulo_v1()})
+        )
         self._binary = binary
         self._cache_dir = cache_dir
 
@@ -168,7 +203,7 @@ class TectonicCompiler:
         Returns:
             ``CompiledPdf`` o ``CompileError`` (``NOT_INSTALLED``, ``TIMEOUT``, ``LATEX``).
         """
-        motivo = _motivo_rechazo(tex)
+        motivo = _motivo_rechazo(tex, self._allowed)
         if motivo is not None:
             return Failure(CompileError(code="LATEX", log=f"Documento rechazado: {motivo}"))
         binario = self._resolver_binario()

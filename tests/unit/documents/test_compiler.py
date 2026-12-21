@@ -13,12 +13,16 @@ import pytest
 from returns.result import Failure, Success
 from tests.fakes.compiler import FakeLatexCompiler, minimal_pdf
 
-from mathtutor.documents.compiler import CompileError, TectonicCompiler
+from mathtutor.documents.compiler import CompileError, TectonicCompiler, preambulo_v1
 
 pytestmark = [
     pytest.mark.asyncio,
     pytest.mark.skipif(sys.platform == "win32", reason="ejecutables falsos son scripts POSIX"),
 ]
+
+
+_BASE = preambulo_v1()
+TEX_OK = _BASE + "\\begin{document}x\\end{document}"
 
 
 def _script(tmp_path: Path, cuerpo: str) -> Path:
@@ -30,7 +34,7 @@ def _script(tmp_path: Path, cuerpo: str) -> Path:
 
 async def test_binario_ausente_not_installed(tmp_path: Path) -> None:
     comp = TectonicCompiler(tmp_path / "no-existe", tmp_path / "cache")
-    r = await comp.compile("\\documentclass{article}")
+    r = await comp.compile(TEX_OK)
     assert isinstance(r, Failure)
     assert r.failure().code == "NOT_INSTALLED"
 
@@ -39,7 +43,7 @@ async def test_sin_binario_en_path_not_installed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("PATH", str(tmp_path))
-    r = await TectonicCompiler(None, tmp_path / "cache").compile("x")
+    r = await TectonicCompiler(None, tmp_path / "cache").compile(TEX_OK)
     assert isinstance(r, Failure)
     assert r.failure().code == "NOT_INSTALLED"
 
@@ -48,7 +52,7 @@ async def test_timeout_mata_proceso(tmp_path: Path) -> None:
     pidfile = tmp_path / "pid"
     binario = _script(tmp_path, f'echo $$ > "{pidfile}"\nexec sleep 30\n')
     t0 = time.monotonic()
-    r = await TectonicCompiler(binario, tmp_path / "cache").compile("x", timeout_s=0.5)
+    r = await TectonicCompiler(binario, tmp_path / "cache").compile(TEX_OK, timeout_s=0.5)
     assert time.monotonic() - t0 < 10
     assert isinstance(r, Failure)
     assert r.failure().code == "TIMEOUT"
@@ -58,7 +62,7 @@ async def test_timeout_mata_proceso(tmp_path: Path) -> None:
 
 async def test_error_latex_devuelve_log(tmp_path: Path) -> None:
     binario = _script(tmp_path, 'echo "! Undefined control sequence."\nexit 1\n')
-    r = await TectonicCompiler(binario, tmp_path / "cache").compile("\\foo")
+    r = await TectonicCompiler(binario, tmp_path / "cache").compile(TEX_OK)
     assert isinstance(r, Failure)
     assert r.failure().code == "LATEX"
     assert "Undefined control sequence" in r.failure().log
@@ -74,7 +78,7 @@ async def test_exito_cuenta_paginas_y_usa_flags_seguros(tmp_path: Path) -> None:
         f'cp "{origen}" documento.pdf\n',
     )
     cache = tmp_path / "cache"
-    r = await TectonicCompiler(binario, cache).compile("hola")
+    r = await TectonicCompiler(binario, cache).compile(TEX_OK)
     assert isinstance(r, Success)
     assert r.unwrap().paginas == 2
     assert r.unwrap().pdf.startswith(b"%PDF")
@@ -86,14 +90,14 @@ async def test_exito_cuenta_paginas_y_usa_flags_seguros(tmp_path: Path) -> None:
 
 async def test_exito_sin_pdf_es_error_latex(tmp_path: Path) -> None:
     binario = _script(tmp_path, "exit 0\n")
-    r = await TectonicCompiler(binario, tmp_path / "cache").compile("x")
+    r = await TectonicCompiler(binario, tmp_path / "cache").compile(TEX_OK)
     assert isinstance(r, Failure)
     assert r.failure().code == "LATEX"
 
 
 async def test_pdf_corrupto_es_error_latex(tmp_path: Path) -> None:
     binario = _script(tmp_path, "echo basura > documento.pdf\n")
-    r = await TectonicCompiler(binario, tmp_path / "cache").compile("x")
+    r = await TectonicCompiler(binario, tmp_path / "cache").compile(TEX_OK)
     assert isinstance(r, Failure)
     assert r.failure().code == "LATEX"
 
@@ -133,7 +137,7 @@ async def test_inputenc_y_prefijos_no_son_primitivas_prohibidas(tmp_path: Path) 
     origen = tmp_path / "o.pdf"
     origen.write_bytes(minimal_pdf())
     binario = _script(tmp_path, f'cp "{origen}" documento.pdf\n')
-    tex = "\\usepackage[utf8]{inputenc}\\readable\\writer"
+    tex = TEX_OK.replace("x\\end", "\\readable\\writer\\end")
     r = await TectonicCompiler(binario, tmp_path / "cache").compile(tex)
     assert isinstance(r, Success)
 
@@ -176,7 +180,7 @@ async def test_timeout_con_nieto_reteniendo_stdout_vuelve_pronto(tmp_path: Path)
     pids = tmp_path / "pids"
     binario = _script(tmp_path, f'sleep 30 &\necho $! > "{pids}"\nexec sleep 30\n')
     t0 = time.monotonic()
-    r = await TectonicCompiler(binario, tmp_path / "cache").compile("x", timeout_s=0.5)
+    r = await TectonicCompiler(binario, tmp_path / "cache").compile(TEX_OK, timeout_s=0.5)
     assert time.monotonic() - t0 < 0.5 + 3.5
     assert isinstance(r, Failure)
     assert r.failure().code == "TIMEOUT"
@@ -187,7 +191,7 @@ async def test_timeout_con_nieto_reteniendo_stdout_vuelve_pronto(tmp_path: Path)
 async def test_cancelacion_mata_proceso_y_nieto(tmp_path: Path) -> None:
     pids = tmp_path / "pids"
     binario = _script(tmp_path, f'sleep 30 &\necho $! > "{pids}"\nexec sleep 30\n')
-    tarea = asyncio.create_task(TectonicCompiler(binario, tmp_path / "cache").compile("x"))
+    tarea = asyncio.create_task(TectonicCompiler(binario, tmp_path / "cache").compile(TEX_OK))
     for _ in range(100):
         if pids.exists() and pids.read_text().strip():
             break
@@ -204,7 +208,7 @@ async def test_binario_no_ejecutable_not_installed(tmp_path: Path) -> None:
     malo = tmp_path / "malo"
     malo.write_bytes(b"\x00\x01basura")
     malo.chmod(0o755)
-    r = await TectonicCompiler(malo, tmp_path / "cache").compile("x")
+    r = await TectonicCompiler(malo, tmp_path / "cache").compile(TEX_OK)
     assert isinstance(r, Failure)
     assert r.failure().code == "NOT_INSTALLED"
 
@@ -213,7 +217,7 @@ async def test_cache_dir_no_creable_es_error_controlado(tmp_path: Path) -> None:
     bloque = tmp_path / "fichero"
     bloque.write_text("no soy un directorio")
     binario = _script(tmp_path, "exit 0\n")
-    r = await TectonicCompiler(binario, bloque / "cache").compile("x")
+    r = await TectonicCompiler(binario, bloque / "cache").compile(TEX_OK)
     assert isinstance(r, Failure)
     assert r.failure().code == "LATEX"
     assert "preparar" in r.failure().log
@@ -263,13 +267,47 @@ async def test_r19_rechazado_sin_lanzar_binario(tmp_path: Path, cuerpo: str) -> 
     assert not marca.exists()
 
 
-async def test_preambulo_con_usepackage_y_left_right_pasan(tmp_path: Path) -> None:
+async def test_preambulo_propio_permitido_y_left_right_pasan(tmp_path: Path) -> None:
     origen = tmp_path / "o.pdf"
     origen.write_bytes(minimal_pdf())
     binario = _script(tmp_path, f'cp "{origen}" documento.pdf\n')
-    tex = (
-        "\\documentclass{article}\\usepackage{amsmath}"
-        "\\begin{document}$\\left(x\\right)$\\end{document}"
-    )
-    r = await TectonicCompiler(binario, tmp_path / "cache").compile(tex)
+    pre = "\\documentclass{article}\\usepackage{amsmath}"
+    tex = pre + "\\begin{document}$\\left(x\\right)$\\end{document}"
+    comp = TectonicCompiler(binario, tmp_path / "cache", allowed_preambles=frozenset({pre}))
+    r = await comp.compile(tex)
     assert isinstance(r, Success), r
+    r2 = await TectonicCompiler(binario, tmp_path / "cache").compile(tex)
+    assert isinstance(r2, Failure)
+
+
+_PRE_MALOS = {
+    "extra_paquete": _BASE + "\\usepackage{fancyvrb}",
+    "opciones_distintas": _BASE.replace("a4paper,margin=2.5cm", "a4paper,margin=0cm"),
+    "paquete_ruta": _BASE + "\\usepackage{/tmp/x}",
+    "clase_ruta": _BASE.replace(
+        "\\documentclass[12pt,a4paper]{article}", "\\documentclass{/tmp/x}"
+    ),
+}
+
+
+@pytest.mark.parametrize("nombre", list(_PRE_MALOS))
+async def test_preambulo_no_permitido_rechazado_sin_lanzar_binario(
+    tmp_path: Path, nombre: str
+) -> None:
+    marca = tmp_path / "lanzado"
+    binario = _script(tmp_path, f'touch "{marca}"\nexit 0\n')
+    tex = _PRE_MALOS[nombre] + "\\begin{document}x\\end{document}"
+    r = await TectonicCompiler(binario, tmp_path / "cache").compile(tex)
+    assert isinstance(r, Failure)
+    assert r.failure().code == "LATEX"
+    assert "preámbulo" in r.failure().log
+    assert not marca.exists()
+
+
+async def test_sin_begin_document_rechazado(tmp_path: Path) -> None:
+    marca = tmp_path / "lanzado"
+    binario = _script(tmp_path, f'touch "{marca}"\nexit 0\n')
+    r = await TectonicCompiler(binario, tmp_path / "cache").compile(_BASE + "x")
+    assert isinstance(r, Failure)
+    assert "begin{document}" in r.failure().log
+    assert not marca.exists()

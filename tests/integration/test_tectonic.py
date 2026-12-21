@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from returns.result import Failure, Success
 
-from mathtutor.documents.compiler import TectonicCompiler
+from mathtutor.documents.compiler import TectonicCompiler, preambulo_v1
 from mathtutor.documents.models import EjercicioGenerado, PasoSolucion, SerieEjercicios
 from mathtutor.documents.render import render_documento
 from mathtutor.documents.verification import CheckResult, VerificacionEjercicio
@@ -56,7 +56,7 @@ async def test_compila_documento_real(tmp_path: Path) -> None:
 
 
 async def test_error_latex_real(tmp_path: Path) -> None:
-    tex = "\\documentclass{article}\\begin{document}\\nonexistentcommand\\end{document}"
+    tex = preambulo_v1() + "\\begin{document}\\nonexistentcommand\\end{document}"
     r = await _compilador(tmp_path).compile(tex, timeout_s=120)
     assert isinstance(r, Failure)
     assert r.failure().code == "LATEX"
