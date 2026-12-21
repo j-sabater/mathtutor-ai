@@ -131,9 +131,9 @@ def test_afirmaciones_en_soluciones() -> None:
         afirmaciones=[Afirmacion(tipo="asintota_vertical", latex="x=2")],
     )
     t = _tex(render_documento(_serie(ejercicios=[ej]), [_ver()], FECHA), "soluciones")
-    assert "Asintota vertical" in t
+    assert "Asíntota vertical" in t
     assert "$x=2$" in t
-    assert "Asintota vertical" not in _tex(
+    assert "Asíntota vertical" not in _tex(
         render_documento(_serie(ejercicios=[ej]), [_ver()], FECHA), "enunciados"
     )
 
@@ -290,6 +290,98 @@ def test_fragmento_peligroso_en_cada_campo_se_rechaza() -> None:
     r = render_documento(_serie(titulo=f"T ${mal}$"), [_ver(), _ver()], FECHA)
     assert isinstance(r, Failure)
     assert "titulo" in r.failure()
+
+
+@pytest.mark.parametrize(
+    "texto",
+    [
+        "a\x0b\x0b5cinput{/etc/passwd} b",
+        "a\x0cb",
+        "a\x00b",
+        "a\x01b",
+        "a\x7fb",
+        "a\u2028b",
+        "a\u2029b",
+        "a\u200bb",
+    ],
+)
+def test_caracteres_de_control_rechazados(texto: str) -> None:
+    assert isinstance(texto_con_formulas(texto), Failure)
+    assert isinstance(texto_con_formulas(f"a ${texto}$"), Failure)
+    assert isinstance(fragmento_matematico_seguro(texto), Failure)
+    assert texto_con_formulas("a\nb\tc") == Success("a\nb\tc")
+
+
+@pytest.mark.parametrize(
+    "frag",
+    [
+        "\\lvert x \\rvert",
+        "\\lVert x \\rVert",
+        "x\\geqslant 0",
+        "x\\leqslant 0",
+        "\\searrow",
+        "\\nearrow",
+        "\\nexists",
+        "\\longrightarrow",
+        "\\Longrightarrow",
+        "\\Longleftrightarrow",
+        "\\boxed{x}",
+        "\\colon",
+        "\\stackrel{L'H}{=}",
+        "\\overset{L'H}{=}",
+        "\\underset{x}{=}",
+        "\\operatorname{Dom} f",
+        "\\operatorname{Im} f",
+        "\\operatorname{Rec} f",
+        "\\operatorname{sgn} x",
+        "\\begin{array}{c|l} 1 \\\\ \\hline 2 & 3 \\end{array}",
+        "1\\\\[1.5em] 2",
+        "\\left.\\frac{x}{2}\\right|_0^1",
+        "\\left\\{ x \\right\\}",
+        "\\left\\lvert x \\right\\rvert",
+    ],
+)
+def test_notacion_evau_admitida(frag: str) -> None:
+    assert isinstance(fragmento_matematico_seguro(frag), Success), frag
+
+
+@pytest.mark.parametrize(
+    "frag",
+    [
+        "x²",
+        "é",
+        "½",
+        "\\fracé{1}{2}",
+        "\\left\\begin{pmatrix}1\\end{pmatrix}\\right.",
+        "\\begin{array}{p{2.5cm}}1\\end{array}",
+        "\\begin{array}{*{99}{c}}1\\end{array}",
+        "\\begin{array}{@{\\input}c}1\\end{array}",
+        "\\begin{array}{>{x}c}1\\end{array}",
+        "\\begin{array}1\\end{array}",
+        "1\\\\[99cm]2",
+        "1\\\\[\\dimexpr 1pt]2",
+        "\\left x",
+    ],
+)
+def test_mas_rechazos(frag: str) -> None:
+    assert isinstance(fragmento_matematico_seguro(frag), Failure), frag
+
+
+def test_decimal_solo_en_contenido() -> None:
+    r = fragmento_matematico_seguro("1\\\\[1.5em] 2.5 \\text{3.14}")
+    assert r == Success("1\\\\[1.5em] 2{,}5 \\text{3{,}14}")
+
+
+def test_etiquetas_con_acentos() -> None:
+    ej = _ej(
+        afirmaciones=[
+            Afirmacion(tipo="asintota_vertical", latex="x=2"),
+            Afirmacion(tipo="maximo", latex="x=1"),
+        ]
+    )
+    t = _tex(render_documento(_serie(ejercicios=[ej]), [_ver()], FECHA), "soluciones")
+    assert "Asíntota vertical" in t
+    assert "Máximo" in t
 
 
 def test_comando_se_compara_por_token() -> None:

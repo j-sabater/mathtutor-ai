@@ -16,13 +16,14 @@ práctica y, al final, un ``VerificacionEjercicio`` por error típico (checks de
 
 from __future__ import annotations
 
+import unicodedata
 from datetime import date
 from typing import Any, Final
 
 from jinja2 import Environment, PackageLoader, StrictUndefined
 from returns.result import Failure, Result, Success
 
-from mathtutor.documents.latex_safe import sanear_fragmento
+from mathtutor.documents.latex_safe import caracteres_invalidos, sanear_fragmento
 from mathtutor.documents.models import (
     Apuntes,
     EjemploResuelto,
@@ -50,6 +51,22 @@ _ENV: Final = Environment(
     lstrip_blocks=True,
     keep_trailing_newline=True,
 )
+
+_ETIQUETAS: Final = {
+    "dominio": "Dominio",
+    "corte_eje_x": "Corte con el eje X",
+    "corte_eje_y": "Corte con el eje Y",
+    "asintota_vertical": "Asíntota vertical",
+    "asintota_horizontal": "Asíntota horizontal",
+    "asintota_oblicua": "Asíntota oblicua",
+    "crecimiento": "Crecimiento",
+    "decrecimiento": "Decrecimiento",
+    "maximo": "Máximo",
+    "minimo": "Mínimo",
+    "concavidad": "Concavidad",
+    "convexidad": "Convexidad",
+    "punto_inflexion": "Punto de inflexión",
+}
 
 _ESCAPES: Final = {
     "\\": r"\textbackslash{}",
@@ -85,11 +102,13 @@ def fragmento_matematico_seguro(latex: str) -> Result[str, str]:
 def texto_con_formulas(texto: str) -> Result[str, str]:
     """Escapa la prosa y valida cada fórmula ``$…$``.
 
-    Un ``$`` sin pareja es un error. Las fórmulas de la prosa (``x \\in \\mathbb{R}``,
-    ``f(x)=…``) no son expresiones de ``latex2sympy``: aquí solo rigen la lista de comandos
-    prohibidos y la sintaxis; RV-04 se aplica a los pasos y la solución, que SymPy lee.
+    Un ``$`` sin pareja es un error, igual que los caracteres de control. Cada fórmula
+    pasa por la lista blanca de ``latex_safe`` (sin ``latex2sympy``).
     """
-    partes = texto.split("$")
+    motivo = caracteres_invalidos(texto)
+    if motivo is not None:
+        return Failure(motivo)
+    partes = unicodedata.normalize("NFC", texto).split("$")
     if len(partes) % 2 == 0:
         return Failure("'$' sin pareja en el texto")
     salida: list[str] = []
@@ -159,7 +178,7 @@ def _ejercicio(
         "pasos": pasos,
         "afirmaciones": [
             {
-                "tipo": a.tipo.replace("_", " ").capitalize(),
+                "tipo": _ETIQUETAS[a.tipo],
                 "latex": s.mate(f"{campo}.afirmaciones[{i}].latex", a.latex),
             }
             for i, a in enumerate(ej.afirmaciones)

@@ -17,6 +17,7 @@ y el punto decimal entre dígitos pasa a ``{,}``.
 from __future__ import annotations
 
 import re
+import unicodedata
 from typing import Final
 
 from returns.result import Failure, Result, Success
@@ -39,11 +40,13 @@ _SIMBOLOS_TEX: Final = (
     "to rightarrow leftarrow Rightarrow Leftarrow Leftrightarrow leftrightarrow mapsto "
     "implies iff pm mp cdot cdots ldots dots vdots ddots times div infty partial nabla "
     "prime circ ast star bullet angle perp parallel mid lfloor rfloor lceil rceil langle "
-    "rangle vert Vert"
+    "rangle vert Vert lvert rvert lVert rVert geqslant leqslant searrow nearrow nexists "
+    "longrightarrow Longrightarrow Longleftrightarrow colon hline"
 )
 _ESTRUCTURA: Final = (
     "sum prod int iint oint frac dfrac tfrac sqrt left right big Big bigg Bigg mathbb mathrm "
-    "mathbf mathcal mathit overline underline hat bar vec tilde binom limits nolimits "
+    "mathbf mathcal mathit overline underline hat bar vec tilde binom limits nolimits boxed "
+    "stackrel overset underset "
     "displaystyle quad qquad"
 )
 
@@ -53,7 +56,9 @@ _PALABRAS: Final = frozenset(" ".join((_GRIEGAS, _FUNCIONES, _SIMBOLOS_TEX, _EST
 #: ``\\%`` y ``\\#`` se rechazan: ``%`` no tiene sitio en un fragmento.
 _SIMBOLOS_PERMITIDOS: Final = frozenset(",;:! {}|&_\\")
 
-_ENTORNOS: Final = frozenset({"pmatrix", "matrix", "cases", "array", "aligned"})
+_ENTORNOS: Final = frozenset(
+    {"pmatrix", "bmatrix", "vmatrix", "Vmatrix", "matrix", "cases", "array", "aligned"}
+)
 _NOMBRES_OPERADOR: Final = frozenset(
     {
         "sen",
@@ -70,6 +75,8 @@ _NOMBRES_OPERADOR: Final = frozenset(
         "rg",
         "Re",
         "Im",
+        "Dom",
+        "Rec",
         "sin",
         "tan",
         "cot",
@@ -93,6 +100,15 @@ _ESPANOL: Final = {
 _PALABRA: Final = re.compile(r"[A-Za-z]+")
 _GRUPO_NOMBRE: Final = re.compile(r"\s*\{([A-Za-z]+)\}")
 _GRUPO_TEXTO: Final = re.compile(r"\s*\{([^\\{}$%&#_^~@`]*)\}")
+_COLUMNAS: Final = re.compile(r"\s*\{([lcr|]+)\}")
+#: ``\\[<longitud>]``: número <= 10 y unidad simple. Cualquier otro ``\\[`` se rechaza.
+_SALTO_OPCIONAL: Final = re.compile(r"\s*\[\s*(\d+(?:\.\d+)?)\s*(pt|em|ex|cm|mm|in)\s*\]")
+_CON_DELIMITADOR: Final = frozenset({"left", "right", "big", "Big", "bigg", "Bigg"})
+_DECIMAL: Final = re.compile(r"(?<=\d)\.(?=\d)")
+_DELIM_LETRAS: Final = frozenset(
+    "lvert rvert lVert rVert langle rangle lfloor rfloor lceil rceil vert Vert".split()
+)
+_TRAS_DELIMITADOR: Final = re.compile(r"\s*(?:[()\[\].|/<>]|\\[{}|]|\\([A-Za-z]+))")
 _PUNTUACION: Final = frozenset("+-*/=<>()[]|.,;:!'?^_ ")
 
 
@@ -100,9 +116,25 @@ def _caracter_texto_valido(c: str) -> bool:
     return c.isalnum() or c in _PUNTUACION
 
 
+def caracteres_invalidos(texto: str) -> str | None:
+    """Motivo si hay caracteres de control o de formato (salvo ``\\n`` y ``\\t``) o separadores.
+
+    ``^^K`` (U+000B) es de categoría 7 para TeX y escribe ``\\``: se rechazan todos.
+    """
+    for c in texto:
+        if c in "\n\t":
+            continue
+        if unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp"):
+            return f"carácter de control no permitido: U+{ord(c):04X}"
+    return None
+
+
 def sanear_fragmento(latex: str) -> Result[str, str]:
     """Devuelve el fragmento con notación española o ``Failure`` con el motivo."""
-    frag = " ".join(latex.split())
+    motivo = caracteres_invalidos(latex)
+    if motivo is not None:
+        return Failure(motivo)
+    frag = " ".join(unicodedata.normalize("NFC", latex).split())
     if not frag:
         return Failure("fragmento vacío")
     if len(frag) > MAX_CARACTERES:
@@ -122,6 +154,16 @@ def sanear_fragmento(latex: str) -> Result[str, str]:
             palabra = _PALABRA.match(frag, i + 1)
             if palabra is None:
                 simbolo = frag[i + 1]
+                if simbolo == "\\":
+                    salto = _SALTO_OPCIONAL.match(frag, i + 2)
+                    if salto is not None:
+                        if float(salto.group(1)) > 10:
+                            return Failure("salto de línea demasiado largo")
+                        salida.append(frag[i : salto.end()])
+                        i = salto.end()
+                        continue
+                    if frag[i + 2 :].lstrip().startswith("["):
+                        return Failure("\\\\[ no permitido salvo con una longitud simple")
                 if simbolo not in _SIMBOLOS_PERMITIDOS:
                     return Failure(f"secuencia no permitida: \\{simbolo}")
                 salida.append(c + simbolo)
@@ -140,6 +182,12 @@ def sanear_fragmento(latex: str) -> Result[str, str]:
                     return Failure(f"\\end{{{entorno}}} sin emparejar")
                 salida.append(f"\\{nombre}{{{entorno}}}")
                 i = grupo.end()
+                if nombre == "begin" and entorno == "array":
+                    cols = _COLUMNAS.match(frag, i)
+                    if cols is None:
+                        return Failure("\\begin{array} necesita columnas l, c, r y |")
+                    salida.append(f"{{{cols.group(1)}}}")
+                    i = cols.end()
             elif nombre == "operatorname":
                 grupo = _GRUPO_NOMBRE.match(frag, i)
                 if grupo is None or grupo.group(1) not in _NOMBRES_OPERADOR:
@@ -151,11 +199,15 @@ def sanear_fragmento(latex: str) -> Result[str, str]:
                 grupo = _GRUPO_TEXTO.match(frag, i)
                 if grupo is None or not all(_caracter_texto_valido(t) for t in grupo.group(1)):
                     return Failure("\\text solo admite texto simple")
-                salida.append(f"\\text{{{grupo.group(1)}}}")
+                salida.append(f"\\text{{{_DECIMAL.sub('{,}', grupo.group(1))}}}")
                 i = grupo.end()
             elif nombre in _ESPANOL:
                 salida.append(f"\\operatorname{{{_ESPANOL[nombre]}}}")
             elif nombre in _PALABRAS:
+                if nombre in _CON_DELIMITADOR:
+                    delim = _TRAS_DELIMITADOR.match(frag, i)
+                    if delim is None or (delim.group(1) and delim.group(1) not in _DELIM_LETRAS):
+                        return Failure(f"\\{nombre} necesita un delimitador")
                 salida.append(f"\\{nombre}")
             else:
                 return Failure(f"comando no permitido: \\{nombre}")
@@ -175,7 +227,7 @@ def sanear_fragmento(latex: str) -> Result[str, str]:
             salida.append("{,}")
             i += 1
             continue
-        elif not (c.isalnum() or c in "+-*/=<>()[]|.,;:!'?^_ {}"):
+        elif not (c.isascii() and (c.isalnum() or c in "+-*/=<>()[]|.,;:!'?^_ {}")):
             return Failure(f"carácter no permitido: {c!r}")
         salida.append(c)
         i += 1
