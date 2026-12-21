@@ -221,3 +221,12 @@ async def test_verificar_ejercicio_rechaza_copia_de_una_referencia() -> None:
     assert not v.verificado
     anticopia = [c for c in v.checks if c.nombre == "anticopia"]
     assert [c.ok for c in anticopia] == [True, False]
+
+
+async def test_limite_en_el_infinito_no_es_copia_de_limite_en_un_punto() -> None:
+    gen = _generado(r"\lim_{x \to \infty} \frac{\sin(3x)}{x}")
+    ref = _referencia(r"\lim_{x \to 0} \frac{\sin(x)}{x}")
+
+    c = await es_copia(gen, ref, _TOOL)
+
+    assert c.ok, c.detalle

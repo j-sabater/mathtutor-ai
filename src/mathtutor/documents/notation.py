@@ -196,10 +196,18 @@ async def leer_restriccion(o: Oraculo, latex: str, var: SymPyExpr) -> Result[Con
         if isinstance(n, Failure):
             return Failure(f"restricción no reconocida: {n.failure()}")
         valores.append(str(sp.srepr(n.unwrap())))
-    piezas = tuple(
-        _semirrecta(valores[k], op, valores[k + 1], var.name) for k, op in enumerate(ops)
-    )
-    return Success(("interseccion", piezas))
+    if len(ops) == 1:
+        return Success(_semirrecta(valores[0], ops[0], valores[1], var.name))
+    # Cadena ``a < x < b`` (o ``a > x > b``): un solo intervalo, cuyo orden comprueba
+    # ``construir_conjunto``; ``10 < x < 5`` o ``0 < x > 5`` no son restricciones válidas.
+    if (ops[0] in _MENOR) != (ops[1] in _MENOR):
+        return Failure(
+            f"restricción no reconocida: {latex!r} (desigualdades en sentidos distintos)"
+        )
+    estrictos = [_MENOR.get(op, _MAYOR.get(op)) in ("<", ">") for op in ops]
+    if ops[0] in _MENOR:
+        return Success(("intervalo", valores[0], valores[2], estrictos[0], estrictos[1]))
+    return Success(("intervalo", valores[2], valores[0], estrictos[1], estrictos[0]))
 
 
 async def leer_asintota(

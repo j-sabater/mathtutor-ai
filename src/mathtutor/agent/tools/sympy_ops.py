@@ -7,6 +7,7 @@ modo que puedan cruzar la frontera entre procesos. ``Latex2SymPyTool`` las lanza
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Callable
 from typing import Any
@@ -65,10 +66,72 @@ def preprocess_latex(latex: str) -> str:
     return result.strip()
 
 
+#: Más cifras que esto no es un número de Bachillerato: se rechaza antes de serializar.
+LIMITE_CIFRAS = 30
+
+_LOG10_2 = math.log10(2)
+
+_COMBINATORIAS = (
+    sp.factorial,
+    sp.factorial2,
+    sp.subfactorial,
+    sp.binomial,
+    sp.RisingFactorial,
+    sp.FallingFactorial,
+)
+
+
+def _cifras(e: Any) -> float | None:
+    """Cota superior de ``log10`` del tamaño de ``e`` (``max(|e|, 1/|e|)``) si ``e`` es un
+    subárbol de racionales con ``+``, ``·`` y potencias.
+
+    ``latex2sympy2`` deja potencias enteras sin evaluar (``10^{10^{7}}``): se acotan sin
+    calcularlas. ``None`` si el subárbol tiene variables, funciones o constantes.
+    """
+    if isinstance(e, sp.Rational):
+        return max(abs(int(e.p)).bit_length(), int(e.q).bit_length()) * _LOG10_2
+    if isinstance(e, _COMBINATORIAS):  # ``sympify`` evaluaría ``(10^{6})!``
+        argumentos = [_cifras(a) for a in e.args]
+        if any(c is None for c in argumentos):
+            return None
+        return math.inf if max(c for c in argumentos if c is not None) > 3 else 0.0
+    if isinstance(e, (sp.Pow, sp.Add, sp.Mul)):
+        partes = [_cifras(a) for a in e.args]
+        if any(c is None for c in partes):
+            return None
+        cotas = [c for c in partes if c is not None]
+        if isinstance(e, sp.Pow):
+            base, exponente = cotas
+            if isinstance(e.exp, sp.Rational):  # valor exacto del exponente
+                return base * abs(float(e.exp))
+            return math.inf if exponente > 300 else base * 10**exponente
+        return sum(cotas) if isinstance(e, sp.Mul) else max(cotas) + _LOG10_2
+    return None
+
+
+def _serializar(expr: Any) -> str:
+    """``srepr`` de ``expr`` si ningún número pasa de ``LIMITE_CIFRAS`` cifras.
+
+    El proceso principal reconstruye la expresión con ``sympify``, que **evalúa** las
+    potencias pendientes: ``10^{10^{7}}`` lo bloquearía segundos (y ``srepr`` no puede
+    escribir enteros de más de 4300 cifras). Por eso se comprueba aquí, en el proceso de
+    trabajo y bajo el timeout.
+
+    Raises:
+        ValueError: si hay un número demasiado grande.
+    """
+    for nodo in sp.preorder_traversal(expr):
+        cifras = _cifras(nodo)
+        if cifras is not None and cifras > LIMITE_CIFRAS:
+            raise ValueError(f"número demasiado grande (más de {LIMITE_CIFRAS} cifras)")
+    return str(sp.srepr(expr))
+
+
 def _respuesta(expr: SymPyExpr) -> ParseLatexResponse:
+    serializada = _serializar(expr)
     return ParseLatexResponse(
         expr_repr=repr(expr),
-        expr_serialized=str(sp.srepr(expr)),
+        expr_serialized=serializada,
         free_symbols=[str(s) for s in expr.free_symbols],
     )
 
@@ -131,7 +194,7 @@ def equals(req: EqualsRequest) -> EqualsResponse:
         are_equal=are_equal,
         confidence=1.0 if symbolic_equal else (0.9 if numeric_equal else 0.0),
         method_used=req.method,
-        difference_simplified=None if are_equal else str(sp.srepr(sp.simplify(e1 - e2))),
+        difference_simplified=None if are_equal else _serializar(sp.simplify(e1 - e2)),
     )
 
 
@@ -527,10 +590,10 @@ def extremo_absoluto(
         + [lim for lim in limites if _es_finito(lim)]
     )
     return (
-        sp.srepr(x_opt),
-        sp.srepr(v_opt),
-        [sp.srepr(f), sp.srepr(f1), sp.srepr(f2)],
-        [sp.srepr(n) for n in numeros],
+        _serializar(x_opt),
+        _serializar(v_opt),
+        [_serializar(f), _serializar(f1), _serializar(f2)],
+        [_serializar(n) for n in numeros],
     )
 
 
@@ -617,24 +680,24 @@ def analizar_funcion(f_serialized: str, variable: str) -> dict[str, str]:
             oblicuas.append((m, n))
 
     def puntos(ps: list[tuple[SymPyExpr, SymPyExpr]]) -> str:
-        return str(sp.srepr(sp.FiniteSet(*(sp.Tuple(a, b) for a, b in ps))))
+        return _serializar(sp.FiniteSet(*(sp.Tuple(a, b) for a, b in ps)))
 
     def numeros_srepr(ns: list[SymPyExpr]) -> str:
-        return str(sp.srepr(sp.Tuple(*ns)))
+        return _serializar(sp.Tuple(*ns))
 
     return {
-        "dominio": sp.srepr(dominio),
-        "f": sp.srepr(f),
-        "f1": sp.srepr(f1),
-        "f2": sp.srepr(f2),
+        "dominio": _serializar(dominio),
+        "f": _serializar(f),
+        "f1": _serializar(f1),
+        "f2": _serializar(f2),
         "cortes_x": puntos([(c, sp.Integer(0)) for c in ceros_f]),
         "corte_y": puntos(corte_y),
-        "f1_pos": sp.srepr(_union(tramos_f1, 1)),
-        "f1_neg": sp.srepr(_union(tramos_f1, -1)),
-        "f1_ceros": sp.srepr(sp.FiniteSet(*ceros_f1)),
-        "f2_pos": sp.srepr(_union(tramos_f2, 1)),
-        "f2_neg": sp.srepr(_union(tramos_f2, -1)),
-        "f2_ceros": sp.srepr(sp.FiniteSet(*ceros_f2)),
+        "f1_pos": _serializar(_union(tramos_f1, 1)),
+        "f1_neg": _serializar(_union(tramos_f1, -1)),
+        "f1_ceros": _serializar(sp.FiniteSet(*ceros_f1)),
+        "f2_pos": _serializar(_union(tramos_f2, 1)),
+        "f2_neg": _serializar(_union(tramos_f2, -1)),
+        "f2_ceros": _serializar(sp.FiniteSet(*ceros_f2)),
         "maximos": puntos(cambios_f1.get((1, -1), [])),
         "minimos": puntos(cambios_f1.get((-1, 1), [])),
         "inflexiones": puntos(inflexiones),
@@ -740,7 +803,7 @@ def evaluar(expr_serialized: str) -> str:
     v = sp.sympify(expr_serialized).doit()
     if v.has(sp.Limit, sp.Integral, sp.Derivative, *_RAROS):
         raise ValueError(f"no se puede evaluar: {sp.sstr(v)}")
-    return str(sp.srepr(v))
+    return _serializar(v)
 
 
 def testigo_distintas(a_serialized: str, b_serialized: str) -> bool:
@@ -826,7 +889,7 @@ def recta_oblicua(expr_serialized: str, variable: str) -> tuple[str, str]:
             raise ValueError("no es una recta mx + n")
     if _signo(m) == 0:
         raise ValueError("pendiente nula")
-    return str(sp.srepr(m)), str(sp.srepr(n))
+    return _serializar(m), _serializar(n)
 
 
 #: Operaciones sin evaluar que la anti-copia compara por su cuerpo (sin lateralidad).
@@ -839,7 +902,8 @@ def estructura_canonica(expr_serialized: str) -> str:
     Se expande y se lee cada sumando como ``coeficiente·término``: el coeficiente (con su
     signo, también ``1`` implícito) y todo número son un mismo comodín ``K``. Las
     variables se renombran ``_0``, ``_1``… por orden alfabético; los sumandos y factores
-    se ordenan. De un límite se ignora la lateralidad. Así ``x^2+3x``, ``x^2-5x``,
+    se ordenan. De un límite se ignora la lateralidad, pero ``±\\infty`` no es un número
+    más (``x \\to 0`` y ``x \\to \\infty`` son distintos). Así ``x^2+3x``, ``x^2-5x``,
     ``2x^2+x`` y ``t^2+3t`` dan la misma estructura, y ``e^{2x}\\cos x`` otra.
     """
     expr = sp.sympify(expr_serialized)
@@ -847,6 +911,8 @@ def estructura_canonica(expr_serialized: str) -> str:
     renombrar = {n: f"_{i}" for i, n in enumerate(nombres)}
 
     def termino(e: SymPyExpr) -> str:
+        if e in (sp.oo, -sp.oo, sp.zoo):  # un punto infinito no es una constante más
+            return str(e)
         coef, resto = e.as_coeff_Mul()
         del coef  # cualquier número (y signo) es el comodín
         if resto.is_Number or resto == 1:
@@ -854,6 +920,8 @@ def estructura_canonica(expr_serialized: str) -> str:
         return f"K*{nucleo(resto)}"
 
     def nucleo(e: SymPyExpr) -> str:
+        if e in (sp.oo, -sp.oo, sp.zoo):
+            return str(e)
         if e.is_Number:
             return "K"
         if isinstance(e, sp.Symbol):

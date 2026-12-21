@@ -129,6 +129,9 @@ async def test_optimizacion_minimo_con_restricciones_en_desigualdades() -> None:
         ([r"x(20-x)", r"0 < x < 20"], r"\text{mejor}", "objetivo"),
         ([r"x(20-x)", r"x + y = 20"], r"\max", "restricción"),
         ([r"x y", r"0 < x < 20"], r"\max", "una variable"),
+        ([r"x(20-x)", r"10 < x < 5"], r"\max", "intervalo vacío"),  # cadena falsa
+        ([r"x(20-x)", r"0 < x > 5"], r"\max", "restricción"),  # sentidos distintos
+        ([r"x(20-x)", r"10 < 5 < x"], r"\max", "restricción"),
     ],
 )
 async def test_optimizacion_mal_planteada(
@@ -332,16 +335,24 @@ async def test_error_tipico_mal_planteado_falla(error: str, correccion: str, mot
     [
         ("asintota_oblicua", "y = (x+1)^{3000}"),  # expandir: decenas de segundos
         ("crecimiento", r"(-\infty, \sin(10^{20}) - (1+\sqrt{2})^{900})"),
+        # Potencias enteras sin evaluar: ``sympify`` las calcularía en este proceso.
+        ("crecimiento", r"(0, 10^{10^{7}})"),
+        ("asintota_vertical", r"x = 7^{7^{8}}"),
+        ("maximo", r"(9^{9^{7}}, 1)"),
     ],
 )
 async def test_afirmacion_adversaria_no_bloquea_el_bucle(tipo: str, latex: str) -> None:
-    latidos = 0
+    await _TOOL.runner.iniciar()  # el arranque en frío no cuenta
+    hueco_max = 0.0
 
     async def latido() -> None:
-        nonlocal latidos
+        nonlocal hueco_max
+        anterior = time.monotonic()
         while True:
             await asyncio.sleep(0.05)
-            latidos += 1
+            ahora = time.monotonic()
+            hueco_max = max(hueco_max, ahora - anterior)
+            anterior = ahora
 
     tarea = asyncio.create_task(latido())
     inicio = time.monotonic()
@@ -353,5 +364,6 @@ async def test_afirmacion_adversaria_no_bloquea_el_bucle(tipo: str, latex: str) 
     transcurrido = time.monotonic() - inicio
 
     assert not v.verificado
+    assert not any("error interno" in c.detalle for c in v.checks), v.checks
     assert transcurrido < 12, transcurrido
-    assert latidos >= transcurrido / 0.05 * 0.5  # el bucle siguió vivo
+    assert hueco_max < 1.0, hueco_max  # el bucle nunca se bloqueó
