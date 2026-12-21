@@ -306,3 +306,479 @@ def continuidad_cubre(
     if decision is None:
         raise ValueError("SymPy no sabe comparar los dominios de continuidad")
     return bool(decision)
+
+
+# ── Análisis de funciones: optimización y estudio de función ──────────
+#
+# Todo lo que sigue se ejecuta en el proceso de trabajo. Ante cualquier duda (SymPy no
+# sabe resolver, devuelve conjuntos infinitos, un signo no se puede decidir) se lanza
+# ``ValueError``: el llamador lo convierte en un ejercicio no verificado.
+
+#: Valores no válidos como resultado de un límite o de una evaluación.
+_RAROS = (sp.nan, sp.zoo, sp.AccumBounds)
+
+#: Puntos de prueba para buscar un testigo numérico de que dos expresiones difieren.
+_PRUEBAS = tuple(
+    sp.Rational(p, q)
+    for p, q in ((7, 3), (-5, 2), (1, 7), (13, 5), (-2, 7), (11, 4), (-19, 6), (3, 11))
+)
+
+
+def _signo(v: SymPyExpr) -> int:
+    """Signo exacto (−1, 0, 1) de un número real o ±∞.
+
+    Raises:
+        ValueError: si no es un número real o el signo no se puede decidir.
+    """
+    v = sp.sympify(v)
+    if v == sp.oo:
+        return 1
+    if v == -sp.oo:
+        return -1
+    if v.free_symbols or v.has(*_RAROS, sp.Limit, sp.Integral, sp.Derivative):
+        raise ValueError(f"no es un número real: {sp.sstr(v)}")
+    if v.is_zero:
+        return 0
+    if v.is_positive:
+        return 1
+    if v.is_negative:
+        return -1
+    if sp.simplify(v) == 0:
+        return 0
+    n = v.evalf(60)
+    if n.is_real and n.is_Number and abs(n) > sp.Float("1e-45", 60):
+        return 1 if n > 0 else -1
+    raise ValueError(f"no se puede decidir el signo de {sp.sstr(v)}")
+
+
+def _iguales_num(a: SymPyExpr, b: SymPyExpr) -> bool:
+    """``a = b`` para números reales o ±∞ (``False`` si no se puede demostrar)."""
+    a, b = sp.sympify(a), sp.sympify(b)
+    if a in (sp.oo, -sp.oo) or b in (sp.oo, -sp.oo):
+        return bool(a == b)
+    try:
+        return _signo(a - b) == 0
+    except ValueError:
+        return False
+
+
+def _componentes(dominio: Any) -> list[Any]:
+    """Intervalos (no degenerados) que forman ``dominio``.
+
+    Raises:
+        ValueError: si el dominio no es una unión finita de intervalos.
+    """
+    partes = dominio.args if isinstance(dominio, sp.Union) else (dominio,)
+    if dominio is sp.S.EmptySet or not all(
+        isinstance(p, sp.Interval) and p.measure.is_extended_positive for p in partes
+    ):
+        raise ValueError(f"dominio no calculable como unión de intervalos: {dominio}")
+    return list(partes)
+
+
+def _ceros(g: SymPyExpr, var: SymPyExpr, dominio: Any) -> list[SymPyExpr]:
+    ceros = sp.solveset(g, var, dominio)
+    if not isinstance(ceros, sp.FiniteSet) and ceros is not sp.S.EmptySet:
+        raise ValueError(f"no se pueden calcular los ceros de {sp.sstr(g)}: {ceros}")
+    return sorted(ceros, key=lambda c: float(c))  # reales: ``solveset`` en un dominio real
+
+
+def _punto_de_prueba(tramo: Any) -> SymPyExpr:
+    a, b = tramo.start, tramo.end
+    if a == -sp.oo and b == sp.oo:
+        return sp.Integer(0)
+    if a == -sp.oo:
+        return sp.floor(b) - 1
+    if b == sp.oo:
+        return sp.ceiling(a) + 1
+    return (a + b) / 2
+
+
+def _tramos(
+    g: SymPyExpr, var: SymPyExpr, dominio: Any, ceros: list[SymPyExpr]
+) -> list[tuple[Any, int]]:
+    """Intervalos abiertos de ``dominio`` sin los ``ceros`` de ``g``, con el signo de ``g``.
+
+    ``g`` es continua en ``dominio`` y solo se anula en ``ceros``: su signo es constante
+    en cada tramo y basta con evaluarla en un punto.
+    """
+    resto = dominio - sp.FiniteSet(*ceros)
+    tramos = []
+    for c in _componentes(resto):
+        abierto = sp.Interval.open(c.start, c.end)
+        signo = _signo(g.xreplace({var: _punto_de_prueba(abierto)}))
+        if signo == 0:
+            raise ValueError(f"{sp.sstr(g)} se anula fuera de sus ceros calculados")
+        tramos.append((abierto, signo))
+    return tramos
+
+
+def _union(tramos: list[tuple[Any, int]], signo: int) -> Any:
+    return sp.Union(*(t for t, s in tramos if s == signo))
+
+
+def _signo_en(tramos: list[tuple[Any, int]], extremo: SymPyExpr, lado: str) -> int | None:
+    """Signo en el tramo que acaba (``lado='-'``) o empieza (``'+'``) en ``extremo``."""
+    for t, s in tramos:
+        if (lado == "-" and t.end == extremo) or (lado == "+" and t.start == extremo):
+            return s
+    return None
+
+
+def _cambios_de_signo(
+    f: SymPyExpr, var: SymPyExpr, ceros: list[SymPyExpr], tramos: list[tuple[Any, int]]
+) -> dict[tuple[int, int], list[tuple[SymPyExpr, SymPyExpr]]]:
+    """Puntos ``(c, f(c))`` agrupados por (signo a la izquierda, signo a la derecha)."""
+    grupos: dict[tuple[int, int], list[tuple[SymPyExpr, SymPyExpr]]] = {}
+    for c in ceros:
+        izq, der = _signo_en(tramos, c, "-"), _signo_en(tramos, c, "+")
+        if izq is None or der is None or izq == der:
+            continue
+        grupos.setdefault((izq, der), []).append((c, sp.simplify(f.xreplace({var: c}))))
+    return grupos
+
+
+def _limite(f: SymPyExpr, var: SymPyExpr, punto: SymPyExpr, lado: str) -> SymPyExpr:
+    """Límite lateral: número real, ±∞ o ``AccumBounds`` (no existe).
+
+    Raises:
+        ValueError: si SymPy no lo resuelve o da algo que no es un límite real.
+    """
+    v = sp.limit(f, var, punto, dir=lado)
+    if isinstance(v, sp.AccumBounds):
+        return v
+    if v in (sp.oo, -sp.oo):
+        return v
+    if v.has(sp.Limit, sp.nan, sp.zoo) or v.free_symbols or v.is_real is not True:
+        raise ValueError(f"límite no calculable en {sp.sstr(punto)}{lado}: {sp.sstr(v)}")
+    return v
+
+
+def _es_finito(v: SymPyExpr) -> bool:
+    return not isinstance(v, sp.AccumBounds) and v not in (sp.oo, -sp.oo)
+
+
+def extremo_absoluto(
+    f_serialized: str, variable: str, dominio_serialized: str, buscar: str
+) -> tuple[str, str, list[str], list[str]]:
+    """Extremo absoluto (``buscar`` = ``"max"`` o ``"min"``) de ``f`` en un intervalo.
+
+    Puntos críticos con ``solve(f' = 0)`` en el interior; el extremo se decide comparando
+    ``f`` en ellos y en los extremos cerrados del intervalo, y con los límites en los
+    extremos abiertos o infinitos (criterio de los extremos).
+
+    Returns:
+        ``(x*, f(x*), [f, f', f''], números notables)`` serializados. Los números
+        notables son los que un paso puede citar: puntos críticos, ``f`` en cada
+        candidato, ``f''`` en los críticos y los límites finitos en los extremos.
+
+    Raises:
+        ValueError: si el problema no está bien planteado o SymPy no puede decidirlo.
+    """
+    f = sp.sympify(f_serialized)
+    var = _variable(f, variable)
+    dominio = sp.sympify(dominio_serialized)
+    if not isinstance(dominio, sp.Interval) or not dominio.measure.is_extended_positive:
+        raise ValueError(f"el dominio debe ser un intervalo: {dominio}")
+    if continuous_domain(f, var, dominio) != dominio:
+        raise ValueError("la función no es continua en todo el dominio")
+    f1 = sp.diff(f, var)
+    f2 = sp.diff(f1, var)
+    interior = sp.Interval.open(dominio.start, dominio.end)
+    if continuous_domain(f1, var, interior) != interior:
+        raise ValueError("la función no es derivable en el interior del dominio")
+    criticos = _ceros(f1, var, interior)
+    if not criticos:
+        raise ValueError("no hay puntos críticos en el interior del dominio")
+
+    candidatos = list(criticos)
+    limites: list[SymPyExpr] = []
+    for extremo, abierto, lado in (
+        (dominio.start, dominio.left_open, "+"),
+        (dominio.end, dominio.right_open, "-"),
+    ):
+        if abierto or extremo in (sp.oo, -sp.oo):
+            limites.append(_limite(f, var, extremo, lado))
+        else:
+            candidatos.append(extremo)
+
+    sentido = 1 if buscar == "max" else -1
+    valores = [(c, sp.simplify(f.xreplace({var: c}))) for c in candidatos]
+    mejor: list[tuple[SymPyExpr, SymPyExpr]] = []
+    for c, v in valores:
+        comparacion = _signo(v - mejor[0][1]) * sentido if mejor else 1
+        if comparacion > 0:
+            mejor = [(c, v)]
+        elif comparacion == 0:
+            mejor.append((c, v))
+    nombre = "máximo" if sentido == 1 else "mínimo"
+    if len(mejor) > 1:
+        raise ValueError(f"el {nombre} absoluto se alcanza en varios puntos")
+    x_opt, v_opt = mejor[0]
+    for lim in limites:
+        if isinstance(lim, sp.AccumBounds):
+            raise ValueError("la función oscila en un extremo del dominio")
+        if _signo(lim - v_opt) * sentido > 0:
+            raise ValueError(f"no hay {nombre} absoluto: en un extremo abierto f lo supera")
+    numeros = (
+        criticos
+        + [v for _, v in valores]
+        + [sp.simplify(f2.xreplace({var: c})) for c in criticos]
+        + [lim for lim in limites if _es_finito(lim)]
+    )
+    return (
+        sp.srepr(x_opt),
+        sp.srepr(v_opt),
+        [sp.srepr(f), sp.srepr(f1), sp.srepr(f2)],
+        [sp.srepr(n) for n in numeros],
+    )
+
+
+def analizar_funcion(f_serialized: str, variable: str) -> dict[str, str]:
+    """Estudio completo de ``f`` (dominio, cortes, asíntotas, monotonía, curvatura).
+
+    Exige que ``f``, ``f'`` y ``f''`` sean continuas en todo el dominio, que el dominio
+    sea una unión finita de intervalos y que los ceros de ``f``, ``f'`` y ``f''`` sean
+    finitos: así el signo de ``f'`` y ``f''`` en cada tramo es exacto. Los extremos y
+    puntos de inflexión son interiores (cambio de signo a ambos lados).
+
+    Returns:
+        Diccionario de ``srepr``: ``dominio``, ``f``, ``f1``, ``f2``, ``cortes_x`` (ceros
+        de ``f``), ``corte_y``, ``f1_pos``, ``f1_neg``, ``f1_ceros``, ``f2_pos``,
+        ``f2_neg``, ``f2_ceros``, ``maximos``, ``minimos``, ``inflexiones``,
+        ``asintotas_v``, ``asintotas_h``, ``asintotas_o`` (pares ``(m, n)``) y
+        ``numeros`` (los que un paso puede citar).
+
+    Raises:
+        ValueError: si algo de lo anterior no se puede calcular.
+    """
+    f = sp.sympify(f_serialized)
+    var = _variable(f, variable)
+    try:
+        dominio = continuous_domain(f, var, sp.S.Reals)
+    except NotImplementedError as e:
+        raise ValueError("dominio no calculable") from e
+    componentes = _componentes(dominio)
+    f1 = sp.diff(f, var)
+    f2 = sp.diff(f1, var)
+    for g, nombre in ((f1, "f'"), (f2, "f''")):
+        if continuous_domain(g, var, dominio) != dominio:
+            raise ValueError(f"{nombre} no es continua en todo el dominio")
+    ceros_f = _ceros(f, var, dominio)
+    ceros_f1 = _ceros(f1, var, dominio)
+    ceros_f2 = _ceros(f2, var, dominio)
+    tramos_f1 = _tramos(f1, var, dominio, ceros_f1)
+    tramos_f2 = _tramos(f2, var, dominio, ceros_f2)
+    cambios_f1 = _cambios_de_signo(f, var, ceros_f1, tramos_f1)
+    cambios_f2 = _cambios_de_signo(f, var, ceros_f2, tramos_f2)
+    inflexiones = cambios_f2.get((1, -1), []) + cambios_f2.get((-1, 1), [])
+
+    numeros: list[SymPyExpr] = [*ceros_f, *ceros_f1, *ceros_f2]
+    corte_y: list[tuple[SymPyExpr, SymPyExpr]] = []
+    if dominio.contains(0) is sp.true:
+        corte_y.append((sp.Integer(0), sp.simplify(f.xreplace({var: 0}))))
+    for c in ceros_f1:
+        numeros += [sp.simplify(f.xreplace({var: c})), sp.simplify(f2.xreplace({var: c}))]
+    numeros += [v for _, v in inflexiones] + [v for _, v in corte_y]
+
+    verticales: list[SymPyExpr] = []
+    for c in componentes:
+        for extremo, lado in ((c.start, "+"), (c.end, "-")):
+            if extremo in (sp.oo, -sp.oo):
+                continue
+            lim = _limite(f, var, extremo, lado)
+            if _es_finito(lim):
+                numeros.append(lim)
+            elif lim in (sp.oo, -sp.oo) and extremo not in verticales:
+                verticales.append(extremo)
+            numeros.append(extremo)
+
+    horizontales: list[SymPyExpr] = []
+    oblicuas: list[tuple[SymPyExpr, SymPyExpr]] = []
+    for infinito, lado, acotado in ((sp.oo, "-", dominio.sup), (-sp.oo, "+", dominio.inf)):
+        if acotado != infinito:
+            continue
+        lim = _limite(f, var, infinito, lado)
+        if isinstance(lim, sp.AccumBounds):
+            continue
+        if _es_finito(lim):
+            numeros.append(lim)
+            if not any(_iguales_num(lim, h) for h in horizontales):
+                horizontales.append(lim)
+            continue
+        m = _limite(f / var, var, infinito, lado)
+        if not _es_finito(m) or _signo(m) == 0:
+            continue
+        n = _limite(f - m * var, var, infinito, lado)
+        if not _es_finito(n):
+            continue
+        numeros += [m, n]
+        if not any(_iguales_num(m, a) and _iguales_num(n, b) for a, b in oblicuas):
+            oblicuas.append((m, n))
+
+    def puntos(ps: list[tuple[SymPyExpr, SymPyExpr]]) -> str:
+        return str(sp.srepr(sp.FiniteSet(*(sp.Tuple(a, b) for a, b in ps))))
+
+    def numeros_srepr(ns: list[SymPyExpr]) -> str:
+        return str(sp.srepr(sp.Tuple(*ns)))
+
+    return {
+        "dominio": sp.srepr(dominio),
+        "f": sp.srepr(f),
+        "f1": sp.srepr(f1),
+        "f2": sp.srepr(f2),
+        "cortes_x": puntos([(c, sp.Integer(0)) for c in ceros_f]),
+        "corte_y": puntos(corte_y),
+        "f1_pos": sp.srepr(_union(tramos_f1, 1)),
+        "f1_neg": sp.srepr(_union(tramos_f1, -1)),
+        "f1_ceros": sp.srepr(sp.FiniteSet(*ceros_f1)),
+        "f2_pos": sp.srepr(_union(tramos_f2, 1)),
+        "f2_neg": sp.srepr(_union(tramos_f2, -1)),
+        "f2_ceros": sp.srepr(sp.FiniteSet(*ceros_f2)),
+        "maximos": puntos(cambios_f1.get((1, -1), [])),
+        "minimos": puntos(cambios_f1.get((-1, 1), [])),
+        "inflexiones": puntos(inflexiones),
+        "asintotas_v": numeros_srepr(verticales),
+        "asintotas_h": numeros_srepr(horizontales),
+        "asintotas_o": puntos(oblicuas),
+        "numeros": numeros_srepr(numeros),
+    }
+
+
+def _mismos_puntos(afirmados: Any, reales: Any) -> bool:
+    """Mismo conjunto de puntos (o de números), con igualdad exacta coordenada a coordenada."""
+    a = [p if isinstance(p, sp.Tuple) else sp.Tuple(p) for p in afirmados]
+    r = [p if isinstance(p, sp.Tuple) else sp.Tuple(p) for p in reales]
+    if len(a) != len(r):
+        return False
+    libres = list(r)
+    for p in a:
+        par = next(
+            (
+                q
+                for q in libres
+                if len(q) == len(p) and all(_iguales_num(u, v) for u, v in zip(p, q, strict=True))
+            ),
+            None,
+        )
+        if par is None:
+            return False
+        libres.remove(par)
+    return True
+
+
+def _subconjunto(a: Any, b: Any) -> bool:
+    """``a ⊆ b``. Raises ValueError si SymPy no lo puede decidir."""
+    decision = a.is_subset(b)
+    if decision is None:
+        decision = sp.Complement(a, b).is_empty
+    if decision is None:
+        raise ValueError(f"no se puede comparar {a} con {b}")
+    return bool(decision)
+
+
+#: Afirmación de intervalos → (conjunto donde el signo es estricto, ceros que se toleran).
+_INTERVALOS = {
+    "crecimiento": ("f1_pos", "f1_ceros"),
+    "decrecimiento": ("f1_neg", "f1_ceros"),
+    "convexidad": ("f2_pos", "f2_ceros"),
+    "concavidad": ("f2_neg", "f2_ceros"),
+}
+
+#: Afirmación de puntos o valores → clave del análisis.
+_PUNTOS = {
+    "corte_eje_x": "cortes_x",
+    "corte_eje_y": "corte_y",
+    "maximo": "maximos",
+    "minimo": "minimos",
+    "punto_inflexion": "inflexiones",
+    "asintota_vertical": "asintotas_v",
+    "asintota_horizontal": "asintotas_h",
+    "asintota_oblicua": "asintotas_o",
+}
+
+
+def comprobar_afirmacion(analisis: dict[str, str], tipo: str, afirmado_serialized: str) -> bool:
+    """¿Es ``afirmado`` la respuesta completa y correcta para ``tipo``?
+
+    * ``dominio``: el mismo conjunto.
+    * Intervalos (crecimiento…): ``S ⊆ C ⊆ S ∪ Z``, con ``S`` donde ``f'`` (o ``f''``)
+      tiene el signo estricto y ``Z`` sus ceros: se admiten extremos cerrados.
+    * Puntos y asíntotas: el mismo conjunto, coordenada a coordenada.
+
+    Raises:
+        ValueError: si el tipo no existe o SymPy no puede decidir.
+    """
+    afirmado = sp.sympify(afirmado_serialized)
+    if tipo == "dominio":
+        dominio = sp.sympify(analisis["dominio"])
+        return _subconjunto(afirmado, dominio) and _subconjunto(dominio, afirmado)
+    if tipo in _INTERVALOS:
+        estricto, ceros = (sp.sympify(analisis[k]) for k in _INTERVALOS[tipo])
+        return _subconjunto(estricto, afirmado) and _subconjunto(
+            afirmado, sp.Union(estricto, ceros)
+        )
+    if tipo in _PUNTOS:
+        return _mismos_puntos(afirmado, sp.sympify(analisis[_PUNTOS[tipo]]))
+    raise ValueError(f"tipo de afirmación desconocido: {tipo}")
+
+
+def indice_igual(expr_serialized: str, candidatos_serialized: list[str]) -> int | None:
+    """Índice del primer candidato numéricamente igual (exacto) a ``expr``, o ``None``."""
+    expr = sp.sympify(expr_serialized)
+    for i, c in enumerate(candidatos_serialized):
+        if _iguales_num(expr, sp.sympify(c)):
+            return i
+    return None
+
+
+def evaluar(expr_serialized: str) -> str:
+    """``doit()`` de ``expr``. Raises ValueError si queda algo sin evaluar."""
+    v = sp.sympify(expr_serialized).doit()
+    if v.has(sp.Limit, sp.Integral, sp.Derivative, *_RAROS):
+        raise ValueError(f"no se puede evaluar: {sp.sstr(v)}")
+    return str(sp.srepr(v))
+
+
+def testigo_distintas(a_serialized: str, b_serialized: str) -> bool:
+    """¿Hay un punto donde ``a`` y ``b`` valen números reales finitos distintos?
+
+    Es una prueba positiva de que no son equivalentes (un ``False`` no prueba nada).
+    Con valores sin variables, ±∞ cuenta como valor (límites infinitos).
+    """
+    a = sp.sympify(a_serialized).doit()
+    b = sp.sympify(b_serialized).doit()
+    variables = sorted(a.free_symbols | b.free_symbols, key=lambda s: s.name)
+    if not variables:
+        validos = all(
+            v in (sp.oo, -sp.oo) or (not v.has(*_RAROS) and v.is_real is True) for v in (a, b)
+        )
+        if not validos:
+            return False
+        if a in (sp.oo, -sp.oo) or b in (sp.oo, -sp.oo):
+            return bool(a != b)
+    for i in range(len(_PRUEBAS)):
+        sustitucion = {v: _PRUEBAS[(i + 3 * j) % len(_PRUEBAS)] for j, v in enumerate(variables)}
+        va = a.xreplace(sustitucion).evalf(30)
+        vb = b.xreplace(sustitucion).evalf(30)
+        if not all(v.is_Number and v.is_real and v.is_finite for v in (va, vb)):
+            continue
+        if abs(va - vb) > sp.Float("1e-12") * (1 + abs(va) + abs(vb)):
+            return True
+    return False
+
+
+def estructura_sin_numeros(expr_serialized: str) -> str:
+    """``srepr`` con cada ``Integer``, ``Rational`` y ``Float`` sustituido por ``Num``.
+
+    Dos expresiones que solo difieren en constantes (``x^2+3x`` y ``x^2+5x``) dan la
+    misma cadena (anti-copia, spec 03 §A9 regla 2).
+    """
+    texto = str(sp.srepr(sp.sympify(expr_serialized)))
+    return _NUMEROS_SREPR.sub("Num", texto)
+
+
+_NUMEROS_SREPR = re.compile(
+    r"Integer\(-?\d+\)|Rational\(-?\d+, \d+\)|Float\('[^']*', precision=\d+\)"
+    r"|\b(?:Zero|One|NegativeOne|Half)\(\)"
+)

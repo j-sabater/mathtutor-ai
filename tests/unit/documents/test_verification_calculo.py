@@ -245,13 +245,14 @@ async def test_objetivo_no_parseable_no_bien_planteado() -> None:
     assert not _checks(v.checks, "bien_planteado")[0].ok
 
 
-async def test_tipo_no_soportado_todavia() -> None:
+async def test_optimizacion_con_objetivo_de_calculo_no_verifica() -> None:
+    # Optimización tiene su propia convención (test_verification_estudio.py).
     ej = _ej("optimizacion", "x^2", "0")
 
     v = await verificar_ejercicio(ej, _tool(), [])
 
     assert not v.verificado
-    assert "tipo no soportado todavía" in v.checks[0].detalle
+    assert "\\max o \\min" in v.checks[0].detalle
 
 
 class _LimiteColgado(Latex2SymPyTool):
