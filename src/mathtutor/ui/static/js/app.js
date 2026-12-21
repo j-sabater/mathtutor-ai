@@ -81,7 +81,8 @@
       try { data = JSON.parse(text); } catch (_e) { data = text; }
     }
     if (!resp.ok) {
-      const msg = (data && (data.message || (data.detail && JSON.stringify(data.detail)))) || "Error HTTP " + resp.status;
+      const detail = data && data.detail;
+      const msg = (data && (data.message || (typeof detail === "string" ? detail : detail && JSON.stringify(detail)))) || "Error HTTP " + resp.status;
       const err = new Error(msg);
       err.status = resp.status;
       err.data = data;
@@ -459,6 +460,7 @@
     if (ev.type === "memory.updated") {
       refreshStatus();
       refreshCards();
+      window.Documents.reloadArchive();
       if (window.GraphPanel.isOpen()) window.GraphPanel.reload(false);
       return;
     }
@@ -483,7 +485,8 @@
       case "tool.progress": {
         const t = ensureTurn(ev.turn_id);
         const li = t.tools.get(d.tool_call_id || d.nombre);
-        if (li && d.etiqueta) li.textContent = d.etiqueta + "…";
+        // ``texto``: "Verificando ejercicio 3/5…", "Compilando PDF…" (generar_documento).
+        if (li && (d.texto || d.etiqueta)) li.textContent = d.texto || d.etiqueta + "…";
         break;
       }
       case "tool.finished": {
@@ -493,6 +496,17 @@
           li.textContent = (d.etiqueta || d.nombre || "").replace(/(…|\.\.\.)$/, "");
           li.classList.add(d.ok === false ? "failed" : "done");
         }
+        if (d.ok === false && d.error && d.nombre === "generar_documento") {
+          t.cards.appendChild(window.Documents.errorCard(d.error));
+          scrollToBottom(false);
+        }
+        break;
+      }
+      case "document.created": {
+        const t = ensureTurn(ev.turn_id);
+        t.cards.appendChild(window.Documents.card(d));
+        scrollToBottom(false);
+        window.Documents.reloadArchive();
         break;
       }
       case "proposal.created": {
@@ -736,9 +750,19 @@
     setBusy(S.busy);
   }
 
-  function openSettings() {
+  function openSettings(seccion) {
     $("#settings-modal").hidden = false;
     renderSettings();
+    if (seccion === "documentos") {
+      const f = $("#documents-root");
+      if (f) { f.scrollIntoView({ block: "center" }); f.focus(); }
+    }
+  }
+
+  /** Abre una conversación y espera a su WebSocket (regenerar desde el Archivo). */
+  async function openConversation(id) {
+    await selectConversation(id);
+    try { await S.wsReady; } catch (_e) { /* el historial manda */ }
   }
   function closeSettings() { $("#settings-modal").hidden = true; }
 
@@ -831,12 +855,74 @@
       cargar.disabled = false;
     });
 
+    // ── Documentos (spec 05 §8.4, §9.6): ruta escrita a mano (el diálogo nativo es de la fase 7) ──
+    const enWsl = (s.app_data_dir || "").charAt(0) === "/";
+    const carpeta = h("input", {
+      id: "documents-root", type: "text", value: s.documents_root || "", spellcheck: "false",
+      placeholder: enWsl ? "/mnt/c/Users/…/Documents/MathTutor" : "C:\\Users\\…\\Documents\\MathTutor",
+      "aria-describedby": "documents-root-help documents-root-error",
+    });
+    const carpetaWsl = h("small", { class: "muted" });
+    const carpetaErr = h("small", { id: "documents-root-error", class: "field-error", role: "alert" });
+    carpetaErr.hidden = true;
+    const carpetaAyuda = h("small", { id: "documents-root-help", class: "muted" },
+      "Ruta completa de una carpeta que ya exista. En Windows se escribe así: ",
+      h("code", {}, "C:\\Users\\tu-usuario\\Documents\\MathTutor"),
+      ". Si la app corre en WSL, la misma carpeta es ",
+      h("code", {}, "/mnt/c/Users/tu-usuario/Documents/MathTutor"),
+      " (la unidad C: está en /mnt/c y las barras van al revés).");
+    /** En WSL, una ruta de Windows (``C:\…``) se guarda como su equivalente ``/mnt/c/…``. */
+    function rutaCarpeta() {
+      const v = carpeta.value.trim();
+      const m = /^([A-Za-z]):[\\/](.*)$/.exec(v);
+      if (enWsl && m) return "/mnt/" + m[1].toLowerCase() + "/" + m[2].replace(/\\/g, "/").replace(/\/+$/, "");
+      return v;
+    }
+    function syncCarpeta() {
+      const r = rutaCarpeta();
+      carpetaWsl.textContent = r !== carpeta.value.trim() ? "Se guardará como " + r : "";
+      carpetaErr.hidden = true;
+    }
+    carpeta.addEventListener("input", syncCarpeta);
+    const docsBox = h("fieldset", { class: "settings-fieldset" }, h("legend", {}, "Documentos"),
+      h("label", { class: "settings-field" }, h("span", { class: "settings-label" }, "Carpeta de documentos"),
+        carpeta, carpetaWsl, carpetaErr, carpetaAyuda));
+    const moverBox = h("div", { class: "move-choice", role: "group", "aria-label": "Documentos existentes" });
+    moverBox.hidden = true;
+
     // ── Guardar ──
     const guardar = h("button", { class: "btn btn-primary", type: "button" }, "Guardar");
     const guardarMsg = h("span", { class: "muted" });
+    /** Si la carpeta cambia y ya había una: "¿Mover los documentos existentes o dejarlos?" */
+    function preguntarMover() {
+      return new Promise(function (resolve) {
+        moverBox.textContent = "";
+        const mover = h("button", { class: "btn btn-primary btn-small", type: "button" }, "Mover los documentos existentes");
+        const dejar = h("button", { class: "btn btn-small", type: "button" }, "Dejarlos donde están");
+        const cancelar = h("button", { class: "btn btn-small", type: "button" }, "Cancelar");
+        function fin(v) { moverBox.hidden = true; resolve(v); }
+        mover.addEventListener("click", function () { fin(true); });
+        dejar.addEventListener("click", function () { fin(false); });
+        cancelar.addEventListener("click", function () { fin(null); });
+        moverBox.append(h("p", {}, h("strong", {}, "¿Mover los documentos existentes o dejarlos?")),
+          h("p", { class: "muted" }, "Si los dejas, el Archivo los sigue mostrando desde la carpeta anterior."),
+          h("div", { class: "row" }, mover, dejar, cancelar));
+        moverBox.hidden = false;
+        mover.focus();
+      });
+    }
+
     guardar.addEventListener("click", async function () {
+      const ruta = rutaCarpeta();
+      const cambiaCarpeta = ruta !== (s.documents_root || "");
+      let mover = false;
+      if (cambiaCarpeta && ruta && s.documents_root) {
+        guardar.disabled = true;
+        mover = await preguntarMover();
+        if (mover === null) { guardar.disabled = false; return; }
+      }
       guardar.disabled = true;
-      guardarMsg.textContent = "Guardando…";
+      guardarMsg.textContent = mover ? "Moviendo documentos y guardando…" : "Guardando…";
       const payload = {
         llm_provider: provider(),
         nvidia_base_url: nvUrl.value.trim(),
@@ -846,16 +932,28 @@
       };
       if (borrarKey) payload.nvidia_api_key = "";
       else if (nvKey.value.trim()) payload.nvidia_api_key = nvKey.value.trim();
+      if (cambiaCarpeta) {
+        payload.documents_root = ruta;
+        payload.mover_documentos = mover;
+      }
       try {
         S.settings = await api("PUT", "/api/v2/settings", payload);
         applyLlmState();
         $("#llm-banner").hidden = true;
         toast("Ajustes guardados: se aplican desde el próximo mensaje");
+        if (cambiaCarpeta) window.Documents.reloadArchive();
         renderSettings();
       } catch (err) {
         guardarMsg.textContent = "";
-        toast("No se pudieron guardar los ajustes: " + err.message, true);
         guardar.disabled = false;
+        // 422: la carpeta no existe o no admite escritura; 409: no se pudieron mover los PDFs.
+        if (cambiaCarpeta && (err.status === 422 || err.status === 409) && typeof (err.data && err.data.detail) === "string") {
+          carpetaErr.textContent = "⚠ " + err.message;
+          carpetaErr.hidden = false;
+          carpeta.focus();
+          return;
+        }
+        toast("No se pudieron guardar los ajustes: " + err.message, true);
       }
     });
 
@@ -900,13 +998,12 @@
     // ── Información ──
     const info = h("dl", { class: "settings-grid settings-info" });
     [
-      ["Carpeta de documentos", s.documents_root || "se elegirá con la generación de PDFs (fase 4)"],
       ["Datos de la app", s.app_data_dir],
       ["Versión", s.version],
     ].forEach(function (r) { info.append(h("dt", {}, r[0]), h("dd", {}, r[1])); });
 
     body.append(
-      h("h3", { class: "settings-h" }, "Proveedor de IA"), providers, nvBox, lmBox, modelBox,
+      h("h3", { class: "settings-h" }, "Proveedor de IA"), providers, nvBox, lmBox, modelBox, docsBox, moverBox,
       acciones, h("div", { class: "muted small" }, "“Probar” comprueba los modelos guardados."), out,
       h("h3", { class: "settings-h" }, "Información"), info);
   }
@@ -949,6 +1046,7 @@
         document.querySelectorAll(".tab").forEach(function (t) { t.classList.toggle("active", t === tab); });
         $("#tab-conversaciones").hidden = tab.dataset.tab !== "conversaciones";
         $("#tab-archivo").hidden = tab.dataset.tab !== "archivo";
+        if (tab.dataset.tab === "archivo") window.Documents.showArchive();
       });
     });
   }
@@ -963,6 +1061,7 @@
   // ── Arranque ──────────────────────────────────────────────────────────
   async function init() {
     window.GraphPanel.init();
+    window.Documents.init();
     initTabs();
     initResizer();
     const input = $("#input");
@@ -992,6 +1091,7 @@
     $("#settings-modal").addEventListener("click", function (e) { if (e.target.id === "settings-modal") closeSettings(); });
     document.addEventListener("keydown", function (e) {
       if (e.key !== "Escape") return;
+      if (window.Documents.handleEscape()) return;
       if (!$("#settings-modal").hidden) closeSettings();
       else if (window.GraphPanel.isOpen()) window.GraphPanel.close();
     });
@@ -1004,6 +1104,10 @@
     setBusy(false);
   }
 
-  window.App = { api: api, h: h, escapeHtml: escapeHtml, levelChip: levelChip, toast: toast };
+  window.App = {
+    api: api, h: h, escapeHtml: escapeHtml, levelChip: levelChip, toast: toast, errorBox: errorBox,
+    openSettings: openSettings, openConversation: openConversation,
+    settings: function () { return S.settings; },
+  };
   document.addEventListener("DOMContentLoaded", init);
 })();
