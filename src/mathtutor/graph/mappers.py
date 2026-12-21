@@ -9,7 +9,13 @@ from typing import Any
 from neo4j import Record
 from neo4j.time import DateTime as Neo4jDateTime
 
-from mathtutor.domain.entities import BloqueConcepto, Concepto, Ejercicio
+from mathtutor.domain.entities import (
+    BloqueConcepto,
+    Concepto,
+    Ejercicio,
+    FuenteEjercicio,
+    TipoEjercicio,
+)
 from mathtutor.domain.memory import (
     ArchivoDocumento,
     CambioPropuesto,
@@ -255,21 +261,29 @@ def map_record_to_documento_resumen(row: dict[str, Any]) -> DocumentoResumen:
 
 
 def map_record_to_ejercicio(row: dict[str, Any]) -> Ejercicio:
-    return Ejercicio(
-        id=row["id"],
+    """``Ejercicio`` leído del grafo, sin volver a interpretar su LaTeX (R12).
+
+    ``LatexString`` se valida con ``latex2sympy2`` al construir un ``Ejercicio``; los generados
+    vienen del LLM y ya se validaron al escribirlos (en el proceso de SymPy), así que leerlos
+    no debe ejecutar ``latex2sympy2`` en el proceso principal. Se construye con
+    ``model_construct`` convirtiendo cada campo a su tipo; el resto de la entrada (LLM,
+    importación) sigue pasando por la validación completa.
+
+    Raises:
+        ValueError: si el tipo, la fuente o un número de la fila no son válidos.
+    """
+    solucion = row.get("solucion_canonica_latex")
+    return Ejercicio.model_construct(
+        id=str(row["id"]),
         enunciado_latex=LatexString(row["enunciado_latex"]),
-        enunciado_texto=row["enunciado_texto"],
-        tipo=row["tipo"],
-        dificultad=row["dificultad"],
-        tiempo_estimado=row["tiempo_estimado"],
-        fuente=row["fuente"],
+        enunciado_texto=str(row["enunciado_texto"]),
+        tipo=TipoEjercicio(row["tipo"]),
+        dificultad=int(row["dificultad"]),
+        tiempo_estimado=int(row["tiempo_estimado"]),
+        fuente=FuenteEjercicio(row["fuente"]),
         metadata_json=row.get("metadata_json") or "{}",
-        solucion_canonica_latex=(
-            LatexString(row["solucion_canonica_latex"])
-            if row.get("solucion_canonica_latex")
-            else None
-        ),
-        pasos_solucion=list(row.get("pasos_solucion") or []),
+        solucion_canonica_latex=LatexString(solucion) if solucion else None,
+        pasos_solucion=[str(x) for x in row.get("pasos_solucion") or []],
         created_at=_dt(row["created_at"]),
         updated_at=_dt(row["updated_at"]),
     )

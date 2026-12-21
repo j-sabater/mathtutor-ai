@@ -352,3 +352,45 @@ async def test_fake_cumple_el_protocolo_saga(tmp_path: Path) -> None:
     assert await fake.remove(fs) == Success(1)
     assert await fake.check(fs[0], "/fake-docs") == "no_encontrado"
     assert real.root() is not None
+
+
+# ── check_writable (sonda real antes de generar) ───────────────────────
+
+
+async def test_check_writable_ok_no_deja_rastro(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    (tmp_path / "docs").mkdir()
+
+    r = await store.check_writable()
+
+    assert isinstance(r, Success)
+    assert list((tmp_path / "docs").iterdir()) == []
+
+
+async def test_check_writable_sin_raiz_es_no_root(tmp_path: Path) -> None:
+    r = await _store(tmp_path, con_raiz=False).check_writable()
+
+    assert isinstance(r, Failure) and r.failure().code == "NO_ROOT"
+
+
+async def test_check_writable_carpeta_inexistente_no_escribible(tmp_path: Path) -> None:
+    r = await _store(tmp_path).check_writable()
+
+    assert isinstance(r, Failure) and r.failure().code == "NOT_WRITABLE"
+    assert not (tmp_path / "docs").exists()  # la sonda no crea la carpeta
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+    reason="chmod sin efecto",
+)
+async def test_check_writable_carpeta_de_solo_lectura(tmp_path: Path) -> None:
+    raiz = tmp_path / "docs"
+    raiz.mkdir()
+    raiz.chmod(0o500)
+    try:
+        r = await _store(tmp_path).check_writable()
+    finally:
+        raiz.chmod(0o700)
+
+    assert isinstance(r, Failure) and r.failure().code == "NOT_WRITABLE"

@@ -2,7 +2,7 @@
 
 ``plan`` (LLM: documento JSON con briefing + referencias) → por elemento: normalizar, ``verify``
 (SymPy, con la anti-copia de spec 03 §A9) y comprobar que se puede imprimir → si falla,
-regenerar ese elemento (máximo ``MAX_INTENTOS`` intentos en total) o descartarlo → ``render``
+regenerar ese elemento (como máximo ``MAX_REGENERACIONES`` veces) o descartarlo → ``render``
 → ``compile`` (si falla, ``corregir_latex`` con el log, máximo ``MAX_CORRECCIONES_LATEX``) →
 ``store`` (PDFs + ``.tex`` + nodo ``Documento``; si el grafo falla, se borran los archivos).
 
@@ -12,9 +12,15 @@ o de uso privado, o si es demasiado largo (las expresiones regulares del proceso
 deben ver entradas enormes). Este módulo no usa SymPy (R12): el ``Ejercicio`` del grafo, cuyo
 ``LatexString`` se valida con ``latex2sympy2``, se construye en el proceso de SymPy.
 
-Presupuesto de intentos: el plan es el primer intento de cada elemento. Si el reparto (o un
-campo del documento) no es válido, se pide una corrección y cuenta como un intento más de
-todos. Cada regeneración de un elemento suma uno a ese elemento.
+Presupuesto de intentos (ruling R24, spec 02 §A5 "regenerar … máx. 3"): cada elemento tiene
+``MAX_INTENTOS`` = la generación inicial + ``MAX_REGENERACIONES``. El plan es el primer intento de
+cada elemento. Si el reparto (o un campo del documento) no es válido, se pide una corrección y
+cuenta como un intento más de todos. Cada regeneración de un elemento suma uno a ese elemento.
+
+Reglas de contenido (spec 03 §A3.1): el plan se valida antes de verificar. Un ejercicio que lo
+sustituye (regenerado o cambiado por ``corregir_latex``) debe conservar el tipo y la dificultad
+pedidos, de modo que el orden y el reparto se mantienen; si no, es un intento fallido (o, en la
+corrección, se revierte). El documento final se vuelve a validar antes de compilar.
 
 ``run`` nunca lanza salvo ``CancelledError``: antes de guardar no hay archivos; el guardado
 (PDFs, ``.tex`` y grafo, con su compensación) no se interrumpe a medias: si cancelan durante
@@ -25,7 +31,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 import unicodedata
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -81,8 +86,10 @@ logger = structlog.get_logger(__name__)
 T = TypeVar("T")
 M = TypeVar("M", bound=BaseModel)
 
-#: Intentos por elemento (el del plan incluido); después se descarta (spec 05 §13).
-MAX_INTENTOS: Final = 3
+#: Regeneraciones por elemento (spec 02 §A5, spec 05 §9.5: "máx. 3"; ruling R24).
+MAX_REGENERACIONES: Final = 3
+#: Intentos por elemento: la generación inicial + las regeneraciones; después se descarta.
+MAX_INTENTOS: Final = 1 + MAX_REGENERACIONES
 #: Reintentos de compilación con el log del error (spec 05 §9.5).
 MAX_CORRECCIONES_LATEX: Final = 2
 #: Longitud máxima de un campo LaTeX y de un campo de prosa del LLM (tras normalizar).
@@ -306,6 +313,12 @@ class _Elemento:
     verificacion: VerificacionEjercicio | None = None
     ejercicio_grafo: Ejercicio | None = None
     descartado: str | None = None
+    #: Tipo y dificultad que pidió el plan (A3.1); un sustituto debe conservarlos.
+    pedido: tuple[str, int] | None = None
+
+    def __post_init__(self) -> None:
+        if self.pedido is None and isinstance(self.valor, EjercicioGenerado):
+            self.pedido = (self.valor.tipo, self.valor.dificultad)
 
     @property
     def es_error(self) -> bool:
@@ -328,6 +341,18 @@ class _Contexto:
 def _motivo(v: VerificacionEjercicio) -> str:
     fallos = [f"{c.nombre}: {c.detalle}" if c.detalle else c.nombre for c in v.checks if not c.ok]
     return ("; ".join(fallos) or "sin comprobaciones")[:MAX_MOTIVO]
+
+
+def _reglas_serie_entregada(serie: SerieEjercicios, total: int) -> Result[None, str]:
+    """A3.1 sobre la serie que se va a entregar: de fácil a difícil y, si no se descartó nada,
+    el reparto completo. Con descartes el reparto ya no puede cumplirse (spec 05 §13: se
+    descarta y la tarjeta lo dice), pero el orden sí."""
+    if len(serie.ejercicios) == total:
+        return validar_reparto(serie, total)
+    dificultades = [e.dificultad for e in serie.ejercicios]
+    if dificultades != sorted(dificultades):
+        return Failure("Los ejercicios deben ir ordenados de fácil a difícil.")
+    return Success(None)
 
 
 def _verificaciones(ctx: _Contexto) -> list[VerificacionEjercicio]:
@@ -415,6 +440,7 @@ class DocumentGeneration:
         raiz = await self._raiz_escribible()
         if raiz is None:
             return Failure(GenerationError(code="NO_FOLDER", message=MENSAJE_SIN_CARPETA))
+        # A partir de aquí la carpeta existe y admite escritura (sonda real del store).
         runner, propio = self._resolver_runner()
         try:
             return await self._run(encargo, conversacion_id, on_progress, raiz, runner)
@@ -588,6 +614,13 @@ class DocumentGeneration:
             return f"texto no válido: {normal.failure()}"
         valor = normal.unwrap()
         e.valor = valor
+        if isinstance(valor, EjercicioGenerado) and e.pedido is not None:
+            tipo, dificultad = e.pedido
+            if (valor.tipo, valor.dificultad) != (tipo, dificultad):
+                return (
+                    f"reglas de contenido (A3.1): se pidió tipo {tipo} y dificultad {dificultad}, "
+                    f"y llegó tipo {valor.tipo} y dificultad {valor.dificultad}"
+                )
         if isinstance(valor, ErrorTipico):
             checks = await verificar_error_tipico(
                 valor, self._sympy, timeout_s=self._sympy_timeout, runner=ctx.runner
@@ -663,7 +696,17 @@ class DocumentGeneration:
         if isinstance(doc, SerieEjercicios):
             if not ejercicios:
                 return sin_bastantes("se descartaron todos los ejercicios")
-            return Success((doc.model_copy(update={"ejercicios": ejercicios}), verificaciones))
+            serie = doc.model_copy(update={"ejercicios": ejercicios})
+            reglas = _reglas_serie_entregada(serie, total=len(elementos))
+            if isinstance(reglas, Failure):
+                return Failure(
+                    GenerationError(
+                        code="LLM",
+                        message=f"El documento no cumple las reglas de contenido: "
+                        f"{reglas.failure()}",
+                    )
+                )
+            return Success((serie, verificaciones))
         if isinstance(doc, EjemploResuelto):
             if not ejercicios:
                 return sin_bastantes("se descartó el ejemplo")
@@ -760,7 +803,7 @@ class DocumentGeneration:
         for elemento, anterior, propuesto in zip(buenos, anteriores, nuevos, strict=True):
             if propuesto == anterior:
                 continue
-            prueba = _Elemento(elemento.etiqueta, propuesto, MAX_INTENTOS)
+            prueba = _Elemento(elemento.etiqueta, propuesto, MAX_INTENTOS, pedido=elemento.pedido)
             if await self._comprobar(ctx, prueba) is None:
                 elemento.valor = prueba.valor
                 elemento.verificacion = prueba.verificacion
@@ -789,8 +832,12 @@ class DocumentGeneration:
             return Failure(GenerationError(code="STORE", message=f"Error al guardar: {exc}"))
         if isinstance(guardado, Failure):
             err = guardado.failure()
-            if err.code == "NO_ROOT":
-                return Failure(GenerationError(code="NO_FOLDER", message=MENSAJE_SIN_CARPETA))
+            if err.code in ("NO_ROOT", "NOT_WRITABLE"):
+                return Failure(
+                    GenerationError(
+                        code="NO_FOLDER", message=f"{MENSAJE_SIN_CARPETA} ({err.message})"
+                    )
+                )
             return Failure(
                 GenerationError(
                     code="STORE",
@@ -858,7 +905,8 @@ class DocumentGeneration:
         for e in ctx.elementos:
             if e.descartado is not None or e.ejercicio_grafo is None:
                 continue
-            assert isinstance(e.valor, EjercicioGenerado)
+            if not isinstance(e.valor, EjercicioGenerado):
+                continue
             propios = [c for c in e.valor.conceptos if c in conceptos]
             ejercicios.append(
                 EjercicioDocumento(
@@ -999,21 +1047,22 @@ class DocumentGeneration:
             logger.exception("on_progress_error")
 
     async def _raiz_escribible(self) -> Path | None:
+        """Raíz del store si admite escritura (``check_writable``); si no, ``None``.
+
+        Cualquier fallo de la sonda (``NO_ROOT``, ``NOT_WRITABLE``, ``IO``) deja la carpeta
+        inutilizable: el tutor debe elegir otra (``NO_FOLDER``).
+        """
         try:
+            sonda = await self._store.check_writable()
             raiz = self._store.root()
         except Exception:
-            logger.exception("store_root_error")
+            logger.exception("store_check_writable_error")
             return None
-        if raiz is None:
+        if isinstance(sonda, Failure):
+            err = sonda.failure()
+            logger.info("carpeta_no_escribible", code=err.code, error=err.message)
             return None
-
-        def accesible() -> bool:
-            return raiz.is_dir() and os.access(raiz, os.W_OK | os.X_OK)
-
-        try:
-            return raiz if await asyncio.to_thread(accesible) else None
-        except OSError:
-            return None
+        return raiz
 
     def _resolver_runner(self) -> tuple[SymPyProcessRunner, bool]:
         if self._runner is not None:

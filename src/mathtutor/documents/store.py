@@ -86,6 +86,10 @@ class DocumentStoreSaga(DocumentStore, Protocol):
 
     async def remove_tex(self, documento_id: str) -> Result[None, StoreError]: ...
 
+    async def check_writable(self) -> Result[None, StoreError]:
+        """Comprueba de verdad que se puede escribir en la raíz (antes de generar)."""
+        ...
+
 
 def _io(exc: Exception) -> StoreError:
     return StoreError(code="IO", message=f"{type(exc).__name__}: {exc}")
@@ -361,6 +365,32 @@ class FileDocumentStore:
             shutil.rmtree(carpeta, ignore_errors=True)
             return Failure(_io(exc))
         return Success([f"{k}.tex" for k in datos])
+
+    # ── Escritura ───────────────────────────────────────────────────────
+    async def check_writable(self) -> Result[None, StoreError]:
+        """Crea y borra un archivo temporal en la raíz (fuera del bucle de eventos).
+
+        Es la única comprobación fiable en Windows: ``os.access`` ignora las ACL.
+        ``NO_ROOT`` sin carpeta; ``NOT_WRITABLE`` si no existe o no se puede escribir.
+        """
+        if self._root is None:
+            return Failure(StoreError(code="NO_ROOT", message="No hay carpeta de documentos"))
+        return await asyncio.to_thread(self._check_writable_sync, self._root)
+
+    @staticmethod
+    def _check_writable_sync(root: Path) -> Result[None, StoreError]:
+        if not root.is_dir():
+            return Failure(StoreError(code="NOT_WRITABLE", message=f"No existe la carpeta {root}"))
+        try:
+            fd, nombre = tempfile.mkstemp(prefix=".mathtutor-prueba-", dir=root)
+        except OSError as exc:
+            error = _error_os(exc)
+            return Failure(StoreError(code="NOT_WRITABLE", message=error.message))
+        try:
+            os.close(fd)
+        finally:
+            _borrar_mejor_esfuerzo([Path(nombre)])
+        return Success(None)
 
     async def remove_tex(self, documento_id: str) -> Result[None, StoreError]:
         """Borra el directorio de ``.tex`` de un documento (saga)."""

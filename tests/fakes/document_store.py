@@ -25,10 +25,12 @@ class FakeDocumentStore:
         *,
         fail_save: StoreError | None = None,
         fail_tex: StoreError | None = None,
+        fail_writable: StoreError | None = None,
     ) -> None:
         self._root = root
         self.fail_save = fail_save
         self.fail_tex = fail_tex
+        self.fail_writable = fail_writable
         self.pdfs: dict[str, bytes] = {}
         self.tex: dict[str, dict[str, str]] = {}
         self.removed: list[StoredFile] = []
@@ -93,4 +95,11 @@ class FakeDocumentStore:
 
     async def remove_tex(self, documento_id: str) -> Result[None, StoreError]:
         self.tex.pop(documento_id, None)
+        return Success(None)
+
+    async def check_writable(self) -> Result[None, StoreError]:
+        if self._root is None:
+            return Failure(StoreError(code="NO_ROOT"))
+        if self.fail_writable is not None:
+            return Failure(self.fail_writable)
         return Success(None)

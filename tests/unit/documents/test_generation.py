@@ -8,6 +8,8 @@ ejercicios son derivadas sencillas para que verificar sea rápido.
 from __future__ import annotations
 
 import asyncio
+import os
+import sys
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -15,6 +17,7 @@ from pathlib import Path
 import pytest
 from returns.result import Failure, Result, Success
 from tests.fakes.compiler import FakeLatexCompiler
+from tests.fakes.document_store import FakeDocumentStore
 from tests.fakes.llm import FakeAgentLLM
 from tests.fakes.memory import InMemoryMemoryRepository
 
@@ -26,6 +29,8 @@ from mathtutor.core.config import Settings
 from mathtutor.documents.compiler import CompileError
 from mathtutor.documents.generation import (
     MAX_CARACTERES_LATEX,
+    MAX_INTENTOS,
+    MAX_REGENERACIONES,
     MENSAJE_SIN_CARPETA,
     DocumentGeneration,
     Encargo,
@@ -42,7 +47,7 @@ from mathtutor.documents.models import (
     PasoSolucion,
     SerieEjercicios,
 )
-from mathtutor.documents.store import FileDocumentStore
+from mathtutor.documents.store import DocumentStoreSaga, FileDocumentStore, StoreError
 from mathtutor.domain.entities import Ejercicio, FuenteEjercicio, TipoEjercicio
 from mathtutor.domain.memory import Conversacion, Documento
 from mathtutor.graph.repositories import GraphError
@@ -114,6 +119,7 @@ class _Env:
         raiz: Path | None | bool = True,
         compiler: FakeLatexCompiler | None = None,
         repo: InMemoryMemoryRepository | None = None,
+        store: DocumentStoreSaga | None = None,
     ) -> None:
         self.llm = FakeAgentLLM()
         settings = Settings(_env_file=None).model_copy(
@@ -136,7 +142,7 @@ class _Env:
             root = None
         else:
             root = raiz
-        self.store = FileDocumentStore(root, self.tex)
+        self.store: DocumentStoreSaga = store or FileDocumentStore(root, self.tex)
         self.compiler = compiler or FakeLatexCompiler()
         self.progreso: list[str] = []
         self.gen = DocumentGeneration(
@@ -271,21 +277,73 @@ async def test_sin_carpeta_falla_antes_del_llm(tmp_path: Path, raiz: str) -> Non
     assert env.compiler.llamadas == []
 
 
+async def test_carpeta_no_escribible_falla_antes_del_llm(tmp_path: Path) -> None:
+    store = FakeDocumentStore(fail_writable=StoreError(code="NOT_WRITABLE", message="ACL"))
+    env = _Env(tmp_path, store=store)
+    env.llm.script_structured(_serie())
+
+    r = await env.run()
+
+    assert isinstance(r, Failure)
+    assert r.failure().code == "NO_FOLDER" and r.failure().message == MENSAJE_SIN_CARPETA
+    assert env.llm.calls == []
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+    reason="chmod sin efecto",
+)
+async def test_carpeta_sin_permiso_de_escritura_real(tmp_path: Path) -> None:
+    env = _Env(tmp_path)
+    env.docs.chmod(0o500)
+    try:
+        env.llm.script_structured(_serie())
+        r = await env.run()
+    finally:
+        env.docs.chmod(0o700)
+
+    assert isinstance(r, Failure) and r.failure().code == "NO_FOLDER"
+    assert env.llm.calls == []
+
+
+async def test_fake_store_por_defecto_sirve_sin_sistema_de_archivos(tmp_path: Path) -> None:
+    store = FakeDocumentStore()
+    env = _Env(tmp_path, store=store)
+    env.llm.script_structured(_serie())
+
+    r = await env.run()
+
+    assert isinstance(r, Success), r
+    assert len(store.pdfs) == 2
+
+
+async def test_save_no_escribible_despues_es_no_folder(tmp_path: Path) -> None:
+    store = FakeDocumentStore(fail_save=StoreError(code="NOT_WRITABLE", message="ACL"))
+    env = _Env(tmp_path, store=store)
+    env.llm.script_structured(_serie())
+
+    r = await env.run()
+
+    assert isinstance(r, Failure)
+    assert r.failure().code == "NO_FOLDER"
+    assert r.failure().message.startswith(MENSAJE_SIN_CARPETA)
+
+
 # ── Reintentos de verificación ─────────────────────────────────────────
 
 
 async def test_ejercicio_falla_3_veces_se_descarta_y_se_informa(tmp_path: Path) -> None:
     env = _Env(tmp_path)
     malo = _ej(3, "x^{3}-2x", "7x")
-    env.llm.script_structured(_serie(_con_fallo(1)), malo, malo)
+    env.llm.script_structured(_serie(_con_fallo(1)), malo, malo, malo)
 
     r = await env.run()
 
     assert isinstance(r, Success), r
     res = r.unwrap()
-    # Plan + 2 regeneraciones = 3 intentos del ejercicio 2; después se descarta.
-    assert len(env.llm.calls) == 3
-    assert [c.schema for c in env.llm.calls[1:]] == [EjercicioGenerado, EjercicioGenerado]
+    # R24: plan + 3 regeneraciones (spec 02 §A5 "máx. 3"); después se descarta.
+    assert len(env.llm.calls) == 1 + MAX_REGENERACIONES == 4
+    assert [c.schema for c in env.llm.calls[1:]] == [EjercicioGenerado] * 3
     assert "Motivo: solucion" in env.systems()[1]
     assert res.verificados == 4
     assert len(res.descartados) == 1
@@ -315,7 +373,7 @@ async def test_reparto_incorrecto_pide_correccion_y_cuenta_reintento(tmp_path: P
     env = _Env(tmp_path)
     todos_medios = [(3, f, d) for _, f, d in _DERIVADAS]
     malo = _ej(3, "x^{3}-2x", "7x")
-    env.llm.script_structured(_serie(todos_medios), _serie(_con_fallo(1)), malo)
+    env.llm.script_structured(_serie(todos_medios), _serie(_con_fallo(1)), malo, malo)
 
     r = await env.run()
 
@@ -324,8 +382,8 @@ async def test_reparto_incorrecto_pide_correccion_y_cuenta_reintento(tmp_path: P
     assert "Corrección pedida" not in systems[0]
     assert "Corrección pedida" in systems[1]
     assert "Reparto (fácil, medio, difícil) esperado (1, 1, 3)" in systems[1]
-    # La corrección del reparto gastó un intento: el ejercicio 2 solo se regenera una vez.
-    assert len(env.llm.calls) == 3
+    # La corrección del reparto gastó un intento: el ejercicio 2 solo se regenera 2 veces.
+    assert len(env.llm.calls) == 4
     assert r.unwrap().verificados == 4
     assert r.unwrap().descartados[0].startswith("Ejercicio 2/5")
 
@@ -333,13 +391,13 @@ async def test_reparto_incorrecto_pide_correccion_y_cuenta_reintento(tmp_path: P
 async def test_reparto_incorrecto_siempre_falla_con_llm(tmp_path: Path) -> None:
     env = _Env(tmp_path)
     todos_medios = _serie([(3, f, d) for _, f, d in _DERIVADAS])
-    env.llm.script_structured(todos_medios, todos_medios, todos_medios)
+    env.llm.script_structured(*[todos_medios] * MAX_INTENTOS)
 
     r = await env.run()
 
     assert isinstance(r, Failure)
     assert r.failure().code == "LLM"
-    assert len(env.llm.calls) == 3
+    assert len(env.llm.calls) == MAX_INTENTOS == 4
     assert env.pdfs() == []
 
 
@@ -347,8 +405,7 @@ async def test_todos_descartados(tmp_path: Path) -> None:
     env = _Env(tmp_path)
     env.llm.script_structured(
         EjemploResuelto(titulo="Cadena", ejercicio=_ej(3, "x^{3}", "7x"), por_que="."),
-        _ej(3, "x^{3}", "7x"),
-        _ej(3, "x^{3}", "7x"),
+        *[_ej(3, "x^{3}", "7x")] * MAX_REGENERACIONES,
     )
 
     r = await env.run(Encargo(tipo="ejemplo_resuelto", encargo="Un ejemplo", conceptos=["DER-02"]))
@@ -383,7 +440,7 @@ async def test_anticopia_contra_referencias_del_concepto(tmp_path: Path) -> None
         ),
     )
     copia = _ej(4, r"\sin(x^{2})", r"2x\cos(x^{2})")
-    env.llm.script_structured(_serie(), copia, copia)
+    env.llm.script_structured(_serie(), copia, copia, copia)
 
     r = await env.run()
 
@@ -391,6 +448,45 @@ async def test_anticopia_contra_referencias_del_concepto(tmp_path: Path) -> None
     assert "evau-1" in env.systems()[0]  # referencia de estilo en el prompt
     assert r.unwrap().verificados == 4
     assert "copia de evau-1" in r.unwrap().descartados[0]
+
+
+async def test_regenerado_que_cambia_la_dificultad_se_rechaza(tmp_path: Path) -> None:
+    env = _Env(tmp_path)
+    mas_dificil = _ej(5, "x^{3}-5x", "3x^{2}-5")  # correcto, pero rompe el reparto 1/1/3
+    bueno = _ej(3, "x^{3}-4x", "3x^{2}-4")
+    env.llm.script_structured(_serie(_con_fallo(1)), mas_dificil, bueno)
+
+    r = await env.run()
+
+    assert isinstance(r, Success), r
+    assert len(env.llm.calls) == 3
+    assert "reglas de contenido (A3.1)" in env.systems()[2]
+    assert "dificultad 3" in env.systems()[2]
+    ejercicios = r.unwrap().documento.ejercicios
+    assert [e.ejercicio.dificultad for e in ejercicios] == [1, 3, 4, 4, 5]
+    assert ejercicios[1].ejercicio.enunciado_latex == "x^{3}-4x"
+
+
+async def test_regenerado_que_cambia_el_tipo_se_rechaza(tmp_path: Path) -> None:
+    env = _Env(tmp_path)
+    limite = EjercicioGenerado(
+        tipo="calculo_limite",
+        dificultad=3,
+        enunciado="Calcula el límite.",
+        objetivo_latex=r"\lim_{x \to 2} \frac{x^2-4}{x-2}",
+        solucion_latex="4",
+        pasos=[PasoSolucion(latex="4")],
+        conceptos=["DER-02"],
+    )
+    env.llm.script_structured(_serie(_con_fallo(1)), limite, _ej(3, "x^{3}-4x", "3x^{2}-4"))
+
+    r = await env.run()
+
+    assert isinstance(r, Success), r
+    assert "tipo derivar_funcion" in env.systems()[2]
+    assert all(
+        e.ejercicio.tipo == TipoEjercicio.DERIVAR_FUNCION for e in r.unwrap().documento.ejercicios
+    )
 
 
 # ── Compilación ────────────────────────────────────────────────────────
@@ -456,6 +552,20 @@ async def test_correccion_latex_que_rompe_un_ejercicio_se_revierte(tmp_path: Pat
     assert r.unwrap().verificados == 5
     soluciones = env.compiler.llamadas[-1]
     assert "7x" not in soluciones and "4x^{3}+6x" in soluciones
+
+
+async def test_correccion_latex_que_cambia_la_dificultad_se_revierte(tmp_path: Path) -> None:
+    errores = [CompileError(code="LATEX", log="! error")]
+    env = _Env(tmp_path, compiler=FakeLatexCompiler(errores=errores))
+    cambiada = list(_DERIVADAS)
+    cambiada[2] = (5, cambiada[2][1], cambiada[2][2])  # 4 → 5: misma matemática
+    env.llm.script_structured(_serie(), _serie(cambiada))
+
+    r = await env.run()
+
+    assert isinstance(r, Success), r
+    dificultades = [e.ejercicio.dificultad for e in r.unwrap().documento.ejercicios]
+    assert dificultades == [1, 3, 4, 4, 5]
 
 
 # ── Guardado (saga) ────────────────────────────────────────────────────
