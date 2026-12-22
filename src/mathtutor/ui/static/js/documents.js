@@ -51,6 +51,26 @@
     return t ? t.etiqueta : "Documento";
   }
   function paginas(n) { return n + (n === 1 ? " pág" : " págs"); }
+  /** "Ejercicio 3: 7*x no equivale…" → "Ejercicio 3: SymPy no confirmó la solución" (R28b). */
+  function resumenDescarte(motivo) {
+    const texto = String(motivo || "");
+    const i = texto.indexOf(":");
+    const etiqueta = (i > 0 ? texto.slice(0, i) : "").trim().slice(0, 60);
+    if (!etiqueta) return "Un elemento: SymPy no lo confirmó";
+    return etiqueta + (/^ejercicio\b/i.test(etiqueta) ? ": SymPy no confirmó la solución" : ": SymPy no lo confirmó");
+  }
+
+  /** Aviso de descartes: una línea corta por elemento y el detalle de SymPy plegado (texto). */
+  function descartesCard(desc) {
+    const titulo = desc.length === 1 ? "⚠ Uno descartado" : "⚠ " + desc.length + " descartados";
+    const lista = h("ul", { class: "doc-discarded-list" });
+    desc.forEach(function (m) { lista.appendChild(h("li", {}, resumenDescarte(m))); });
+    const detalle = h("pre", {});
+    detalle.textContent = desc.join("\n");
+    return h("div", { class: "doc-discarded" }, titulo, lista,
+      h("details", { class: "doc-log" }, h("summary", {}, "Ver el detalle de SymPy"), detalle));
+  }
+
   function nombreArchivo(a) { return (VARIANTE[a.variante] || a.variante) + " (" + paginas(a.paginas) + ")"; }
   function textoAbrir(variante) {
     return variante === "unico" ? "Abrir PDF" : "Abrir " + (VARIANTE[variante] || variante).toLowerCase();
@@ -156,10 +176,7 @@
     el.appendChild(h("div", { class: "doc-files muted" }, archivos.map(nombreArchivo).join(" · ")));
     if (d.por_que) el.appendChild(mathText(h("div", { class: "doc-why" }), d.por_que));
     const desc = d.descartados || [];
-    if (desc.length) {
-      const pre = desc.length === 1 ? "uno descartado: " : desc.length + " descartados: ";
-      el.appendChild(mathText(h("div", { class: "doc-discarded" }), "⚠ " + pre + desc.join(" · ")));
-    }
+    if (desc.length) el.appendChild(descartesCard(desc));
 
     const actions = h("div", { class: "card-actions" });
     archivos.forEach(function (a, i) {

@@ -104,3 +104,15 @@ def test_app_js_restaura_las_tarjetas_de_documento_al_reabrir() -> None:
         docs_js = client.get("/static/js/documents.js").text
     assert "/api/v2/documents?conversation_id=" in app_js
     assert "cardFromListado" in app_js and "cardFromListado: cardFromListado" in docs_js
+
+
+def test_tarjeta_resume_los_descartes_y_pliega_el_detalle_de_sympy() -> None:
+    """R28b: una línea corta por descarte; el detalle de SymPy, plegado y como texto."""
+    env = build_v2_env()
+    with TestClient(env.app) as client:
+        docs_js = client.get("/static/js/documents.js").text
+    assert "SymPy no confirmó la solución" in docs_js
+    assert "function resumenDescarte" in docs_js
+    bloque = docs_js.split("function descartesCard", 1)[1].split("\n  }\n", 1)[0]
+    assert '"details"' in bloque and '"summary"' in bloque
+    assert "innerHTML" not in bloque

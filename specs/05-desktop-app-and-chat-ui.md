@@ -496,7 +496,7 @@ Un ejercicio generado se rechaza y regenera si, respecto a cualquiera de sus ref
 |---|---|
 | Sin LLM configurado | Chat deshabilitado con aviso y botón a Ajustes; archivo, visor y panel funcionan. |
 | LLM falla / sin red | Mensaje de error en el chat con "Reintentar"; la conversación no se pierde. |
-| SymPy no verifica | El ejercicio se regenera; si no, se descarta y la tarjeta lo dice ("5/6, uno descartado: …"). |
+| SymPy no verifica | El ejercicio se regenera; si no, se descarta y la tarjeta lo dice: una línea corta por descarte para el tutor ("Ejercicio 3/5: SymPy no confirmó la solución") y el detalle de SymPy plegado en "Ver el detalle de SymPy", como texto (R28b). |
 | LaTeX no compila | Reintento; si no, tarjeta de error con el log y el `.tex` accesible. |
 | Carpeta de documentos no accesible | Bloquea generar; pide elegir otra carpeta. |
 | Neo4j no arranca | Pantalla de error con log y "Reintentar" (§6.1). |
