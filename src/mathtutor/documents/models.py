@@ -17,6 +17,8 @@ TipoEjercicioDoc = Literal[
     "integral_definida",
     "optimizacion",
     "estudio_funcion",
+    "area_recinto",
+    "volumen_revolucion",
 ]
 
 Dificultad = Annotated[int, Field(ge=1, le=5)]

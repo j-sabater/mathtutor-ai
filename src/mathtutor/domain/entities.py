@@ -31,6 +31,8 @@ class TipoEjercicio(StrEnum):
     INTEGRAL_DEFINIDA = "integral_definida"
     OPTIMIZACION = "optimizacion"
     ESTUDIO_FUNCION = "estudio_funcion"
+    AREA_RECINTO = "area_recinto"
+    VOLUMEN_REVOLUCION = "volumen_revolucion"
 
 
 class FuenteEjercicio(StrEnum):

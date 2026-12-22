@@ -82,7 +82,7 @@
     id:              String,        // UUID v7
     enunciado_latex: String,        // Enunciado completo en LaTeX
     enunciado_texto: String,        // Versión legible (Markdown/texto plano)
-    tipo:            String,        // "calculo_limite" | "derivar_funcion" | "calcular_integral" | "integral_definida" | "optimizacion" | "estudio_funcion"
+    tipo:            String,        // "calculo_limite" | "derivar_funcion" | "calcular_integral" | "integral_definida" | "optimizacion" | "estudio_funcion" | "area_recinto" | "volumen_revolucion" (R36)
     dificultad:      Integer,       // 1..5 (EvAU: 1-2 básico, 3-4 medio, 5 difícil)
     tiempo_estimado: Integer,       // Minutos esperados
     fuente:          String,        // "banco_ejercicios" (seed) | "generado" | "evau_madrid" | "material_propio" | legado: "manual" | "generado_ia"

@@ -64,6 +64,17 @@ por resolver (los pasos sí pueden llevarlos).
   con ``g ≡ f`` o ``g ≡ f/x``; o un número que sale en el estudio (ceros, críticos,
   ``f`` y ``f''`` en ellos, bordes del dominio, límites, ``m`` y ``n``).
 
+* ``area_recinto`` / ``volumen_revolucion`` (R36): ``objetivo_latex`` es ``A`` / ``V``.
+  ``planteamiento_latex`` = ``[f, g]`` o ``[f, g, [a, b]]``: dos curvas en ``x`` (``0`` es el
+  eje X) y, si el recinto lo cierran rectas ``x = a`` y ``x = b``, el intervalo cerrado. Sin
+  intervalo, el recinto va del primer al último corte de ``f`` y ``g`` (deben cortarse al
+  menos dos veces). Las curvas deben ser continuas en el intervalo. Área: ``∫|f − g|``;
+  volumen al girar alrededor del eje X: ``π∫|f² − g²|``, y el recinto no puede cruzar el eje
+  (``f·g ≥ 0``). Solución: el valor exacto. Cada paso: ``±(f − g)`` (o ``±(f² − g²)``,
+  ``±π(f² − g²)``), una primitiva suya, una integral definida sin variables cuyo valor sea un
+  trozo o el total (``\\int_{0}^{1} (x - x^{2})\\,dx``), o un número del cálculo (extremos,
+  cortes, cada trozo con o sin signo y con o sin ``π``, total).
+
 Errores típicos (``verificar_error_tipico``): ``ejemplo_error_latex`` y
 ``correccion_latex`` son ``A = B`` con la misma ``A`` (``\\frac{d}{dx} \\sin(x^{2})``,
 ``\\lim…``, ``\\int…\\,dx`` o una expresión algebraica como ``(a+b)^{2}``). Lo correcto es
@@ -899,6 +910,141 @@ async def _verificar_error_tipico(e: ErrorTipico, o: Oraculo) -> list[CheckResul
 # ── Punto de entrada ───────────────────────────────────────────────────
 
 
+# ── area_recinto / volumen_revolucion (R36) ────────────────────────────
+
+
+async def _curva(o: Oraculo, latex: str) -> Result[Expresion, str]:
+    """Una curva ``y = f(x)`` a secas: sin ``=``, sin operaciones pendientes, a lo sumo una
+    variable (``0`` es el eje X)."""
+    if "=" in latex:
+        return Failure("cada curva va sin 'y =': solo la expresión (el eje X es 0)")
+    r = await o.parse(latex)
+    if isinstance(r, Failure):
+        return r
+    c = r.unwrap()
+    if c.sin_evaluar or c.indefinidas:
+        return Failure("una curva no puede llevar límites, derivadas ni integrales")
+    if len(c.libres) > 1:
+        return Failure("cada curva debe depender de una sola variable")
+    return Success(c)
+
+
+async def _plantear_recinto(
+    ej: EjercicioGenerado, o: Oraculo, volumen: bool
+) -> Result[tuple[str, list[Expresion], list[str], Expresion], str]:
+    """(variable, integrandos, números notables, total) si el recinto está bien planteado."""
+    letra = "V" if volumen else "A"
+    if ej.objetivo_latex.strip() != letra:
+        return Failure(f"el objetivo debe ser {letra}")
+    if len(ej.planteamiento_latex) not in (2, 3):
+        return Failure(
+            "el planteamiento son las dos curvas (0 para el eje X) y, si hace falta, [a, b]"
+        )
+    curvas: list[Expresion] = []
+    for latex in ej.planteamiento_latex[:2]:
+        c = await _curva(o, latex)
+        if isinstance(c, Failure):
+            return Failure(c.failure())
+        curvas.append(c.unwrap())
+    f, g = curvas
+    variables = f.libres | g.libres
+    if len(variables) != 1:
+        return Failure("las curvas deben depender de una misma variable")
+    (var,) = variables
+    intervalo = None
+    if len(ej.planteamiento_latex) == 3:
+        r = await leer_restriccion(o, ej.planteamiento_latex[2], var)
+        if isinstance(r, Failure):
+            return Failure(r.failure())
+        intervalo = r.unwrap()
+    calculo = await o.local("recinto", sympy_ops.recinto, f.srepr, g.srepr, var, intervalo, volumen)
+    if isinstance(calculo, Failure):
+        return Failure(calculo.failure())
+    integrandos, numeros, total = calculo.unwrap()
+    return Success((var, integrandos, numeros, total))
+
+
+async def _numero_notable(o: Oraculo, expr: Expresion, numeros: list[str]) -> Result[None, str]:
+    srepr = expr.srepr
+    if expr.sin_evaluar:
+        valor = await o.local("evaluar", sympy_ops.evaluar, srepr)
+        if isinstance(valor, Failure):
+            return Failure(valor.failure())
+        srepr = valor.unwrap()
+    i = await o.local("indice_igual", sympy_ops.indice_igual, srepr, numeros)
+    if isinstance(i, Failure):
+        return Failure(i.failure())
+    if i.unwrap() is None:
+        return Failure(f"{expr.texto} no sale en el cálculo del recinto")
+    return Success(None)
+
+
+async def _paso_de_recinto(
+    o: Oraculo, latex: str, var: str, integrandos: list[Expresion], numeros: list[str]
+) -> Result[None, str]:
+    """Paso: el integrando, una primitiva suya, una integral que vale un trozo o el total, o
+    un número del cálculo (extremos, cortes, trozos)."""
+    if "=" in latex:
+        return Failure("un paso es una sola expresión, sin '='")
+    r = await o.parse(latex)
+    if isinstance(r, Failure):
+        return Failure(r.failure())
+    expr = r.unwrap()
+    permitido = _variables_permitidas(expr, {var})
+    if isinstance(permitido, Failure):
+        return permitido
+    if expr.libres and expr.sin_evaluar:
+        return Failure("el paso deja límites, derivadas o integrales sin resolver")
+    hay = await _alguna_equivalente(o, expr, integrandos)
+    if not expr.libres:  # un número: o el integrando constante, o un número del cálculo
+        if isinstance(hay, Success) and hay.unwrap():
+            return Success(None)
+        return await _numero_notable(o, expr, numeros)
+    if isinstance(hay, Failure):
+        return Failure(hay.failure())
+    if hay.unwrap():
+        return Success(None)
+    d = await o.diff(expr, var)
+    if isinstance(d, Failure):
+        return Failure(d.failure())
+    hay = await _alguna_equivalente(o, d.unwrap(), integrandos)
+    if isinstance(hay, Failure):
+        return Failure(hay.failure())
+    if hay.unwrap():
+        return Success(None)
+    return Failure("el paso no es el integrando, ni una primitiva suya, ni un número del cálculo")
+
+
+async def _verificar_recinto(
+    ej: EjercicioGenerado, o: Oraculo, *, volumen: bool
+) -> list[CheckResult]:
+    planteado = await _plantear_recinto(ej, o, volumen)
+    if isinstance(planteado, Failure):
+        return mal_planteado(planteado.failure())
+    var, integrandos, numeros, total = planteado.unwrap()
+    que = "volumen" if volumen else "área"
+
+    async def solucion() -> Result[None, str]:
+        p = await o.parse(ej.solucion_latex)
+        if isinstance(p, Failure):
+            return Failure(p.failure())
+        valor = p.unwrap()
+        cerrado = _resultado_cerrado(valor)
+        if isinstance(cerrado, Failure):
+            return cerrado
+        sin_vars = _variables_permitidas(valor, set())
+        if isinstance(sin_vars, Failure):
+            return sin_vars
+        return await _comparar(o, valor, total, f"no es el {que} del recinto")
+
+    checks = [CheckResult(nombre="bien_planteado", ok=True)]
+    checks.append(_check("solucion", await solucion()))
+    for i, paso in enumerate(ej.pasos):
+        r = await _paso_de_recinto(o, paso.latex, var, integrandos, numeros)
+        checks.append(_check("paso", r, i))
+    return checks
+
+
 async def _verificar_por_tipo(ej: EjercicioGenerado, o: Oraculo) -> list[CheckResult]:
     if ej.tipo == "calculo_limite":
         return await _verificar_limite(ej, o)
@@ -912,6 +1058,8 @@ async def _verificar_por_tipo(ej: EjercicioGenerado, o: Oraculo) -> list[CheckRe
         return await _verificar_optimizacion(ej, o)
     if ej.tipo == "estudio_funcion":
         return await _verificar_estudio(ej, o)
+    if ej.tipo in ("area_recinto", "volumen_revolucion"):
+        return await _verificar_recinto(ej, o, volumen=ej.tipo == "volumen_revolucion")
     return mal_planteado(f"tipo no soportado: {ej.tipo}")
 
 

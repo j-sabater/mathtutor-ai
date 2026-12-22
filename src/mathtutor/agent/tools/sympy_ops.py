@@ -964,6 +964,90 @@ def extremo_absoluto(
     )
 
 
+def recinto(
+    f_serialized: str,
+    g_serialized: str,
+    variable: str,
+    intervalo_desc: tuple[Any, ...] | None,
+    volumen: bool,
+) -> tuple[list[Expresion], list[str], Expresion]:
+    """Área del recinto entre ``f`` y ``g`` o volumen al girarlo alrededor del eje X (R36).
+
+    Sin ``intervalo_desc``, el recinto va del primer al último corte de ``f`` y ``g`` (hacen
+    falta dos). Con él (un intervalo cerrado finito ``[a, b]``), va de ``a`` a ``b``. El
+    integrando ``h`` es ``f − g`` (área) o ``f² − g²`` (volumen); el intervalo se parte en
+    los ceros de ``h`` y se suman los valores absolutos de cada trozo (por ``π`` en el
+    volumen). En el volumen, el recinto no puede cruzar el eje de giro (``f·g ≥ 0``).
+
+    Returns:
+        ``(integrandos, números notables, total)``: los integrandos que un paso puede citar
+        (``±h`` y, en el volumen, ``±π·h``), en ``srepr`` los números (extremos, cortes, cada
+        trozo con signo, en valor absoluto y por ``π``, y el total) y el total descrito.
+
+    Raises:
+        ValueError: si el recinto no está bien planteado o SymPy no puede decidirlo.
+    """
+    f, g = sp.sympify(f_serialized), sp.sympify(g_serialized)
+    var = _variable(f + g, variable)
+    if var not in (f + g).free_symbols and var not in (f - g).free_symbols:
+        raise ValueError("las curvas deben depender de la variable")
+    if intervalo_desc is None:
+        cortes = _ceros(f - g, var, sp.S.Reals)
+        if len(cortes) < 2:
+            raise ValueError(
+                "las curvas no encierran un recinto: deben cortarse en al menos dos puntos "
+                "(o dar el intervalo [a, b])"
+            )
+        a, b = cortes[0], cortes[-1]
+    else:
+        intervalo = construir_conjunto(intervalo_desc)
+        if (
+            not isinstance(intervalo, sp.Interval)
+            or intervalo.left_open
+            or intervalo.right_open
+            or not (es_numero_finito(intervalo.start) and es_numero_finito(intervalo.end))
+        ):
+            raise ValueError("el intervalo debe ser cerrado y finito: [a, b]")
+        a, b = intervalo.start, intervalo.end
+        cortes = _ceros(f - g, var, intervalo)
+    cerrado = sp.Interval(a, b)
+    for curva in (f, g):
+        if continuous_domain(curva, var, cerrado) != cerrado:
+            raise ValueError(f"{sp.sstr(curva)} no es continua en [{sp.sstr(a)}, {sp.sstr(b)}]")
+    abierto = sp.Interval.open(a, b)
+    if volumen and not g.is_zero:
+        producto = f * g
+        for _tramo, signo in _tramos(producto, var, abierto, _ceros(producto, var, abierto)):
+            if signo < 0:
+                raise ValueError("el recinto cruza el eje de giro: f y g tienen signos distintos")
+
+    h = f**2 - g**2 if volumen else f - g
+    if sp.integrate(h, var).has(sp.Integral):
+        raise ValueError("SymPy no encuentra primitiva elemental del integrando")
+    puntos = [a, *_ceros(h, var, abierto), b]
+    factor = sp.pi if volumen else sp.Integer(1)
+    trozos: list[SymPyExpr] = []
+    for p, q in zip(puntos, puntos[1:], strict=False):
+        v = sp.simplify(sp.integrate(h, (var, p, q)))
+        if not es_numero_finito(v):
+            raise ValueError(f"la integral entre {sp.sstr(p)} y {sp.sstr(q)} no es un número")
+        trozos.append(v)
+    suma = sp.simplify(sum((sp.Abs(v) for v in trozos), sp.Integer(0)))
+    total = sp.simplify(factor * suma)
+    if _signo(total) <= 0:
+        raise ValueError("el recinto no tiene área positiva")
+
+    numeros = [a, b, *cortes, *puntos[1:-1], suma, total]
+    for v in trozos:
+        numeros += [v, -v, sp.Abs(v), factor * v, factor * sp.Abs(v)]
+    integrandos = [h, -h] + ([sp.pi * h, -sp.pi * h] if volumen else [])
+    return (
+        [_describir(i) for i in integrandos],
+        [_serializar(sp.simplify(n)) for n in numeros],
+        _describir(total),
+    )
+
+
 def analizar_funcion(
     f_serialized: str, variable: str
 ) -> tuple[dict[str, str], list[Expresion], list[str]]:

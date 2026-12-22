@@ -167,17 +167,20 @@ def _ejercicio(
         for i, p in enumerate(ej.pasos)
     ]
     objetivo = s.mate(f"{campo}.objetivo_latex", ej.objetivo_latex, opcional=True)
+    planteamiento = [
+        s.mate(f"{campo}.planteamiento_latex[{i}]", p) for i, p in enumerate(ej.planteamiento_latex)
+    ]
+    # R36: en área y volumen el objetivo es solo la letra (A, V) y el planteamiento son las
+    # curvas en bruto: no se muestran sueltos, el enunciado ya los dice.
+    recinto = ej.tipo in _RECINTOS
     return {
         "num": num,
         "dificultad": ej.dificultad,
         "enunciado": s.texto(f"{campo}.enunciado", ej.enunciado),
-        "objetivo": objetivo,
+        "objetivo": "" if recinto else objetivo,
         # R28a/R35: si el enunciado ya trae su fórmula ($…$), ningún PDF la repite suelta.
         "objetivo_en_enunciado": "$" in ej.enunciado,
-        "planteamiento": [
-            s.mate(f"{campo}.planteamiento_latex[{i}]", p)
-            for i, p in enumerate(ej.planteamiento_latex)
-        ],
+        "planteamiento": [] if recinto else planteamiento,
         "pasos": pasos,
         "afirmaciones": [
             {
@@ -192,20 +195,21 @@ def _ejercicio(
 
 
 _IGUALADOS_AL_OBJETIVO = frozenset({"calcular_integral", "integral_definida", "calculo_limite"})
+_RECINTOS = frozenset({"area_recinto", "volumen_revolucion"})
 
 
 def _lado_izquierdo(tipo: str, objetivo: str) -> str:
     """R35: lo que la solución resuelve, para escribir ``objetivo = solución`` en el PDF.
 
     En una derivada, ``(f)' = f'`` salvo que el objetivo ya venga como ``\\frac{d}{dx}…``;
-    en integrales y límites, el propio objetivo. Vacío si no hay objetivo o el tipo no se iguala
-    (optimización y estudio de función dan puntos o afirmaciones).
+    en integrales, límites, áreas (``A``) y volúmenes (``V``), el propio objetivo. Vacío si
+    no hay objetivo o el tipo no se iguala (optimización y estudio dan puntos o afirmaciones).
     """
     if not objetivo:
         return ""
     if tipo == "derivar_funcion":
         return objetivo if objetivo.startswith("\\frac{d}{dx}") else f"\\left( {objetivo} \\right)'"
-    return objetivo if tipo in _IGUALADOS_AL_OBJETIVO else ""
+    return objetivo if tipo in _IGUALADOS_AL_OBJETIVO | _RECINTOS else ""
 
 
 def _procedimiento(s: _Saneador, pasos: list[PasoSolucion]) -> list[dict[str, str]]:

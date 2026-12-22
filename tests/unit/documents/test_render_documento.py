@@ -468,3 +468,23 @@ def test_soluciones_no_repiten_el_objetivo_si_el_enunciado_tiene_formula() -> No
     t = _soluciones(ej)
     # Solo aparece en la línea de la solución, no como fórmula suelta tras el enunciado.
     assert "\\[ x^{2}+x \\]" not in t
+
+
+# ── R36: área y volumen ────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(("tipo", "letra"), [("area_recinto", "A"), ("volumen_revolucion", "V")])
+def test_area_y_volumen_sin_planteamiento_suelto(tipo: str, letra: str) -> None:
+    ej = _ej(
+        tipo=tipo,
+        enunciado="Calcula el área del recinto limitado por las curvas.",
+        objetivo_latex=letra,
+        planteamiento_latex=["x", "x^{2}", "[0, 1]"],
+        solucion_latex="\\frac{1}{6}",
+    )
+    r = render_documento(_serie(ejercicios=[ej]), [_ver()], FECHA)
+    enunciados, soluciones = _tex(r, "enunciados"), _tex(r, "soluciones")
+    assert f"\\[ {letra} \\]" not in enunciados
+    assert f"\\[ {letra} \\]" not in soluciones
+    assert "\\[ x^{2} \\]" not in soluciones
+    assert f"\\textbf{{Solución:}} \\[ {letra} = \\frac{{1}}{{6}} \\]" in soluciones

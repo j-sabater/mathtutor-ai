@@ -160,11 +160,13 @@ class PasoSolucion(BaseModel):
 
 class EjercicioGenerado(BaseModel):
     tipo: TipoEjercicio               # calculo_limite | derivar_funcion | calcular_integral |
-                                      # integral_definida | optimizacion | estudio_funcion
+                                      # integral_definida | optimizacion | estudio_funcion |
+                                      # area_recinto | volumen_revolucion (R36)
     dificultad: Annotated[int, Field(ge=1, le=5)]
     enunciado: str                    # texto con LaTeX inline en $…$
     objetivo_latex: str               # lo que SymPy verifica (límite, función a derivar, integral…)
-    planteamiento_latex: list[str] = []  # optimización: función objetivo y restricciones
+    planteamiento_latex: list[str] = []  # optimización: función objetivo y restricciones;
+                                         # área/volumen: [f, g] o [f, g, "[a, b]"]
     afirmaciones: list[Afirmacion] = []  # estudio_funcion: cada resultado como afirmación verificable
     solucion_latex: str
     pasos: list[PasoSolucion]
@@ -208,8 +210,9 @@ class EjemploResuelto(BaseModel):
   (R28a: evita el duplicado; la misma regla vale en el PDF de soluciones, R35).
 - **PDF de soluciones**: enunciado + todos los pasos verificados + dificultad (1–5) + línea "por qué".
   La solución dice qué resuelve (R35): en derivadas `(f)' = f'` (o `\frac{d}{dx}… = …` si el objetivo
-  ya viene así); en integrales, integrales definidas y límites, `objetivo = solución`; en optimización
-  y estudio de función, solo el resultado.
+  ya viene así); en integrales, integrales definidas y límites, `objetivo = solución`; en áreas y volúmenes,
+  `A = …` / `V = …` sin repetir las curvas del planteamiento (R36); en optimización y estudio de
+  función, solo el resultado.
 - **Apuntes**: tantas páginas como hagan falta; idea clave, procedimiento, errores típicos de la alumna
   (cada uno con ejemplo del error y su corrección), 2 ejemplos resueltos, ≥ 3 ejercicios de práctica con
   soluciones al final.
@@ -242,6 +245,8 @@ async def verificar_ejercicio(ej: EjercicioGenerado, sympy: SymPyToolProtocol,
 | `integral_definida` | integrando continuo en el intervalo (o impropia convergente si se pide) | valor exacto igual | primitiva verificada como en `calcular_integral`; evaluación de Barrow `F(b) − F(a)` ≡ valor |
 | `optimizacion` | `planteamiento_latex` resoluble: puntos críticos reales en el dominio | extremo y valor coinciden con `solve(diff=0)` + criterio de 2.ª derivada o de extremos | cada paso algebraico ≡ |
 | `estudio_funcion` | dominio, asíntotas, monotonía calculables | cada `Afirmacion` comprobada con SymPy (dominio continuo, límites para asíntotas, signo de f′ y f″ en intervalos, extremos) | los pasos de cálculo (derivadas, límites) ≡ como en su tipo |
+| `area_recinto` (R36) | `objetivo_latex` = `A`; `planteamiento_latex` = `[f, g]` (el eje X es `0`) o `[f, g, [a, b]]`; sin intervalo, las curvas se cortan al menos dos veces y el recinto va del primer al último corte; curvas continuas en `[a, b]`, primitiva elemental | valor exacto igual a la suma de los valores absolutos de `∫(f − g)` en los trozos entre ceros de `f − g` | `±(f − g)`, una primitiva suya, una integral definida sin variables que vale un trozo o el total, o un número del cálculo (extremos, cortes, trozos, total) |
+| `volumen_revolucion` (R36) | como `area_recinto` con `objetivo_latex` = `V`, giro alrededor del eje X; el recinto no cruza el eje (`f·g ≥ 0`) | valor exacto igual a `π` por la suma de los valores absolutos de `∫(f² − g²)` en sus trozos | `±(f² − g²)`, `±π(f² − g²)`, una primitiva suya, una integral definida o un número del cálculo (con o sin `π`) |
 - `≡` = `simplify(a − b) == 0` o `equals` de la herramienta, con timeout `sympy_timeout_seconds`
   aplicado de verdad (`asyncio.wait_for` + ejecución en proceso aparte).
 - **Errores típicos de los apuntes**: SymPy comprueba que `ejemplo_error_latex` es realmente
