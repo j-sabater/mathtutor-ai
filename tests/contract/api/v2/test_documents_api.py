@@ -509,7 +509,18 @@ def test_regenerar_con_fallo_lo_muestra_en_tool_finished(tmp_path: Path) -> None
     assert fin["error"]["codigo"] == "NO_FOLDER"
     assert "Ajustes" in fin["error"]["mensaje"]
     assert eventos[-1]["type"] == "turn.finished"
+    # La burbuja es para el tutor, no el texto dirigido al modelo ("Dile al tutor…").
+    texto = eventos[-1]["data"]["texto"]
+    assert "Dile al tutor" not in texto and "Ajustes" in texto
     assert not any(e["type"] == "document.created" for e in eventos)
+
+
+def test_regenerar_con_otro_fallo_da_un_texto_corto_al_tutor(tmp_path: Path) -> None:
+    fallo = GenerationError(code="GRAPH", message="boom")
+    env, _ = _env(tmp_path, documents=_Generador(fallo=fallo))
+    _, eventos = _regenerar(env)
+    texto = eventos[-1]["data"]["texto"]
+    assert texto == "No se pudo regenerar el documento (GRAPH)."
 
 
 def test_regenerar_no_corre_a_la_vez_que_otro_turno(tmp_path: Path) -> None:

@@ -49,7 +49,7 @@ from mathtutor.agent.conversation.tools import (
 )
 from mathtutor.agent.services.proposals import ServiceError
 from mathtutor.core.clock import Clock
-from mathtutor.documents.generation import Encargo
+from mathtutor.documents.generation import MENSAJE_SIN_CARPETA, Encargo
 from mathtutor.domain.memory import Conversacion, DocumentoDetalle, Propuesta
 from mathtutor.graph.repositories import GraphError, MemoryRepository
 
@@ -74,6 +74,13 @@ _MAX_EJERCICIOS = 20
 _PROVEEDOR_CON_ALTERNATIVA = "nvidia"
 _ALTERNATIVA = "lmstudio"
 _CODIGOS_NO_DISPONIBLE = frozenset({"UNAVAILABLE", "RATE_LIMITED"})
+
+
+def _texto_regenerar(code: str) -> str:
+    """Burbuja del tutor al fallar "Regenerar" (el mensaje de la herramienta es para el modelo)."""
+    if code == "NO_FOLDER":
+        return f"No se pudo regenerar el documento. {MENSAJE_SIN_CARPETA}."
+    return f"No se pudo regenerar el documento ({code})."
 
 
 class MensajeDTO(BaseModel):
@@ -314,7 +321,10 @@ class ConversationService:
                             "tool.finished",
                             {**info, "ok": False, "error": error_de_herramienta(fallo)},
                         ),
-                        ("turn.finished", {"mensaje_id": "", "texto": fallo.message}),
+                        (
+                            "turn.finished",
+                            {"mensaje_id": "", "texto": _texto_regenerar(fallo.code)},
+                        ),
                     ]
                 else:
                     finales = [
