@@ -311,8 +311,10 @@ class TectonicCompiler:
 
 async def _matar_grupo(proc: asyncio.subprocess.Process) -> None:
     """Mata el grupo de procesos entero y espera (acotado) a recoger el hijo directo."""
-    with contextlib.suppress(ProcessLookupError, PermissionError):
-        os.killpg(proc.pid, signal.SIGKILL)
+    killpg = getattr(os, "killpg", None)  # no existe en Windows: allí solo se mata el hijo
+    if killpg is not None:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            killpg(proc.pid, signal.SIGKILL)
     with contextlib.suppress(ProcessLookupError):
         proc.kill()
     with contextlib.suppress(TimeoutError):

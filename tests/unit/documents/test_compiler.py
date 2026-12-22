@@ -351,3 +351,16 @@ async def test_cache_caliente_usa_el_timeout_normal(tmp_path: Path) -> None:
     r = await comp.compile(TEX_OK, timeout_s=0.3)
     assert isinstance(r, Failure)
     assert r.failure().code == "TIMEOUT"
+
+
+async def test_timeout_sin_killpg_mata_el_proceso(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Windows no tiene ``os.killpg``: el timeout no debe lanzar ``AttributeError`` (M-3)."""
+    monkeypatch.delattr("os.killpg")
+    pidfile = tmp_path / "pid"
+    binario = _script(tmp_path, f'echo $$ > "{pidfile}"\nexec sleep 30\n')
+    r = await TectonicCompiler(binario, tmp_path / "cache").compile(TEX_OK, timeout_s=0.5)
+    assert isinstance(r, Failure)
+    assert r.failure().code == "TIMEOUT"
+    assert not Path(f"/proc/{int(pidfile.read_text())}").exists()
