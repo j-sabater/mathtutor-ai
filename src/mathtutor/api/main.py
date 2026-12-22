@@ -53,8 +53,13 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         logger.info("app_shutdown_complete")
 
 
-def create_app() -> FastAPI:
-    """Factory para crear la aplicación FastAPI (API v2, interfaz web y ``/health``)."""
+def create_app(*, extra_hosts: str | None = None) -> FastAPI:
+    """Factory para crear la aplicación FastAPI (API v2, interfaz web y ``/health``).
+
+    Args:
+        extra_hosts: Nombres de ``Host`` admitidos además de loopback, separados por comas
+            (R33); ``None`` usa ``ALLOWED_HOSTS`` de la configuración.
+    """
     app = FastAPI(
         title="MathTutor-AI API",
         description="API del copiloto del tutor (Matemáticas II: Cálculo)",
@@ -66,7 +71,11 @@ def create_app() -> FastAPI:
 
     # Sin CORS: la interfaz se sirve desde el mismo origen. Las escrituras y los WebSocket con
     # un ``Origin`` ajeno se rechazan (R31): otra web no puede manejar la API local.
-    app.add_middleware(OriginGuardMiddleware)
+    # Solo ``Host`` de loopback (o ``ALLOWED_HOSTS``) en todo HTTP/WS: frena el DNS rebinding (R33).
+    app.add_middleware(
+        OriginGuardMiddleware,
+        extra_hosts=settings.allowed_hosts if extra_hosts is None else extra_hosts,
+    )
 
     # Routers
     register_error_handlers(app)

@@ -191,6 +191,14 @@ MathTutor.exe (PyInstaller, un proceso Python)
   (esquema + `Host`, con el puerto por defecto normalizado); `Origin: null` también se rechaza. Las
   peticiones sin `Origin` (CLI, scripts, tests) pasan. El token de sesión de arriba sigue pendiente
   (fase 7).
+- **Host de loopback [R33]**: como el "origen propio" sale de `Host`, un ataque de DNS rebinding
+  (`evil.example` resuelto a `127.0.0.1`) haría coincidir `Origin` y `Host`. Por eso el mismo
+  middleware exige antes, en **toda** petición HTTP (también `GET`) y en todo WebSocket, que el nombre
+  de `Host` sea `localhost`, `127.0.0.1` o `::1` (cualquier puerto) o esté en `ALLOWED_HOSTS` (comas,
+  vacío por defecto); si no, 400 `INVALID_HOST` (WebSocket: cierre 1008). Los tests añaden
+  `testserver` desde la factoría de la app de test, nunca por defecto.
+- `APP_HOST` sigue en `0.0.0.0` (R34: el navegador de Windows llega a la API de WSL por ahí); con R33
+  un cliente de la red local se rechaza salvo que esté en `ALLOWED_HOSTS`. Revisar en la fase 7.
 - Sin telemetría.
 
 ---

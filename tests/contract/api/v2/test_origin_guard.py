@@ -98,3 +98,56 @@ def test_ws_del_mismo_origen_se_acepta() -> None:
             f"/ws/v2/conversations/{cid}", headers={"Origin": PROPIO}
         ) as ws:
             assert ws is not None
+
+
+# ── Host de loopback (R33, DNS rebinding) ──────────────────────────────
+
+REBIND = {"Host": "evil.example:8000", "Origin": "http://evil.example:8000"}
+
+
+@pytest.mark.parametrize("metodo", ["GET", "PUT"])
+def test_host_ajeno_con_origin_coherente_se_rechaza(metodo: str) -> None:
+    env = build_v2_env()
+    with TestClient(env.app) as client:
+        r = client.request(metodo, "/api/v2/settings", json={}, headers=REBIND)
+        assert r.status_code in (400, 403)
+        assert "nvidia" not in r.text
+
+
+def test_host_ajeno_sin_origin_tambien_se_rechaza() -> None:
+    env = build_v2_env()
+    with TestClient(env.app) as client:
+        r = client.get("/api/v2/conversations", headers={"Host": "evil.example:8000"})
+        assert r.status_code in (400, 403)
+
+
+def test_ws_con_host_ajeno_se_rechaza() -> None:
+    env = build_v2_env()
+    with TestClient(env.app) as client:
+        cid = client.post("/api/v2/conversations", json={}).json()["id"]
+    # La URL absoluta fija el Host del handshake (el TestClient usa "testserver" si no).
+    with (
+        TestClient(env.app) as client,
+        pytest.raises(WebSocketDisconnect),
+        client.websocket_connect(
+            f"ws://evil.example:8000/ws/v2/conversations/{cid}",
+            headers={"Origin": "http://evil.example:8000"},
+        ),
+    ):
+        pass
+    assert env.bus.subscriber_count == 0
+
+
+@pytest.mark.parametrize(
+    "base", ["http://localhost:8000", "http://127.0.0.1:8000", "http://[::1]:8000"]
+)
+def test_hosts_de_loopback_pasan(base: str) -> None:
+    env = build_v2_env()
+    with TestClient(env.app, base_url=base) as client:
+        assert client.get("/api/v2/conversations").status_code == 200
+        r = client.post("/api/v2/conversations", json={}, headers={"Origin": base})
+        assert r.status_code == 201
+        cid = r.json()["id"]
+        ws_url = base.replace("http://", "ws://") + f"/ws/v2/conversations/{cid}"
+        with client.websocket_connect(ws_url, headers={"Origin": base}) as ws:
+            assert ws is not None

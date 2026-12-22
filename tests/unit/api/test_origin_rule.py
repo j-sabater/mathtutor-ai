@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from mathtutor.api.origin_guard import origen_permitido
+from mathtutor.api.origin_guard import host_permitido, hosts_permitidos, origen_permitido
 
 pytestmark = pytest.mark.unit
 
@@ -29,3 +29,25 @@ pytestmark = pytest.mark.unit
 )
 def test_origen_permitido(origin: str, esquema: str, host: str | None, esperado: bool) -> None:
     assert origen_permitido(origin, esquema, host) is esperado
+
+
+@pytest.mark.parametrize(
+    ("host", "extra", "esperado"),
+    [
+        ("localhost:8000", "", True),
+        ("LOCALHOST", "", True),
+        ("127.0.0.1:8765", "", True),
+        ("[::1]:8000", "", True),
+        ("evil.example:8000", "", False),
+        ("localhost.evil.example", "", False),
+        ("127.0.0.1.nip.io:8000", "", False),
+        ("", "", False),
+        (None, "", False),
+        ("localhost:99999", "", False),
+        ("tutor-pc.lan:8000", "tutor-pc.lan, otro", True),
+        ("TUTOR-PC.LAN", " Tutor-PC.lan ", True),
+        ("testserver", "", False),  # solo con ALLOWED_HOSTS (los tests lo añaden)
+    ],
+)
+def test_host_permitido(host: str | None, extra: str, esperado: bool) -> None:
+    assert host_permitido(host, hosts_permitidos(extra)) is esperado

@@ -254,6 +254,7 @@ APP_ENV=development
 APP_HOST=0.0.0.0
 APP_PORT=8000
 LOG_LEVEL=DEBUG
+# ALLOWED_HOSTS=                        # Host extra admitidos (comas) además de localhost/127.0.0.1/::1 (R33)
 
 # ── Documentos / PDF (Tectonic) ────────────────────────────────────────
 # COMPILE_TIMEOUT_SECONDS=60             # compilación con la caché de Tectonic caliente

@@ -53,6 +53,8 @@ class Settings(BaseSettings):
     app_host: str = "0.0.0.0"
     app_port: int = 8000
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "DEBUG"
+    # R33: nombres de Host admitidos además de localhost/127.0.0.1/::1 (separados por comas).
+    allowed_hosts: str = ""
     app_data_dir: Path = Field(default_factory=_default_data_dir)
     conversation_checkpoint_path: Path | None = None
 

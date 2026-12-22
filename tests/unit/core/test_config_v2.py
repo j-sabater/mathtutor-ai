@@ -38,3 +38,9 @@ def test_env_vars_populate_override_and_api_key(monkeypatch: pytest.MonkeyPatch)
     s = Settings(_env_file=None)
     assert s.llm_override == "lmstudio"
     assert s.nvidia_api_key.get_secret_value() == "test-key"
+
+
+def test_allowed_hosts_por_defecto_vacio() -> None:
+    from mathtutor.core.config import Settings
+
+    assert Settings(_env_file=None).allowed_hosts == ""

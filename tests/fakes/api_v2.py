@@ -108,7 +108,7 @@ def build_v2_env(
         documents=documents,
     )
     store = store or FileDocumentStore(None, settings.app_data_dir / "tex")
-    app = create_app()
+    app = create_app(extra_hosts="testserver")  # Host del TestClient (R33)
     app.router.lifespan_context = _sin_lifespan
     app.state.clock = clock
     app.state.memory_repository = repo
