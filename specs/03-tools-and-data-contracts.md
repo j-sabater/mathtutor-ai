@@ -228,7 +228,8 @@ class VerificacionEjercicio(BaseModel):
     checks: list[CheckResult]
 
 async def verificar_ejercicio(ej: EjercicioGenerado, sympy: SymPyToolProtocol,
-                              referencias: list[Ejercicio]) -> VerificacionEjercicio: ...
+                              referencias: list[Ejercicio], *, timeout_s: float = 10.0,
+                              runner: SymPyProcessRunner | None = None) -> VerificacionEjercicio: ...
 ```
 | Tipo | Bien planteado | Solución | Pasos |
 |---|---|---|---|
@@ -269,7 +270,7 @@ async def verificar_ejercicio(ej: EjercicioGenerado, sympy: SymPyToolProtocol,
 ```python
 # src/mathtutor/documents/compiler.py
 class CompiledPdf(BaseModel):
-    pdf_bytes: bytes
+    pdf: bytes
     paginas: int
     log: str
 
@@ -277,7 +278,9 @@ class LatexCompilerProtocol(Protocol):
     async def compile(self, tex: str, *, timeout_s: float = 60.0) -> Result[CompiledPdf, CompileError]: ...
 
 class TectonicCompiler:  # binario tectonic incluido; caché de paquetes offline
-    def __init__(self, binary: Path, cache_dir: Path) -> None: ...
+    def __init__(self, binary: Path | None, cache_dir: Path, *,     # None = buscar en PATH
+                 allowed_preambles: frozenset[str] | None = None,
+                 first_run_timeout_s: float | None = None) -> None: ...
 ```
 - Plantillas Jinja2 con delimitadores compatibles con LaTeX (`\VAR{}`, `\BLOCK{}`) en
   `src/mathtutor/documents/templates/v1/`: `serie_enunciados.tex.j2`, `serie_soluciones.tex.j2`,
@@ -388,7 +391,7 @@ Cada herramienta: `input` y `output` Pydantic; el JSON Schema del `input` (con
 | `proponer_observacion` | `{resumen, direccion, intensidad, conceptos: [str], estimaciones_iniciales: [{codigo, valor}], patrones: [str], patrones_nuevos: [PatronNuevo]}` | `{propuesta_id}` — el servidor calcula `nivel_propuesto` con RV-07 |
 | `proponer_estado_curricular` | `{resumen, bloque_actual, conceptos_introducidos: [str], estimaciones_iniciales: [{codigo, valor}]}` | `{propuesta_id}` |
 | `proponer_patron` | `{patron: PatronNuevo, motivo}` | `{propuesta_id}` (cuando el tutor lo pide sin observación) |
-| `generar_documento` | `{tipo, encargo: str, conceptos: [str], patrones: [str], n_ejercicios?: int}` | `{documento_id, resumen, verificados, descartados}` |
+| `generar_documento` | `{tipo, encargo: str, conceptos: [str], patrones: [str], n_ejercicios?: int (1–20)}` | `{documento_id, resumen, verificados, descartados}` |
 Ningún input usa mapas de claves libres (incompatibles con `strict: true`): se usan listas de objetos.
 `generar_documento` comprueba **antes de llamar al LLM** que cada código de `conceptos` y `patrones`
 existe en el grafo (`existing_conceptos` / `existing_patrones`, Cypher parametrizado en
@@ -422,7 +425,8 @@ Reintentos **[R24]**: "regenerar máx. 3" = generación inicial + hasta 3 regene
 se descarta y la tarjeta lo dice. Un reemplazo debe mantener la dificultad planificada.
 
 **Referencias del banco [R23]**: `get_referencias` (repositorio de memoria) devuelve los ejercicios
-con `fuente="banco_ejercicios"` (seed; ignora los `generado`) de los conceptos pedidos. Las lee la
+con `fuente <> "generado"` de los conceptos pedidos (hoy, los `banco_ejercicios` del seed; las
+importadas `evau_madrid` / `material_propio` de la fase 6 entrarán sin cambiar la consulta). Las lee la
 anti-copia desde la fase 4, no solo las importadas en la fase 6. Una fila sin dificultad/tiempo se
 trata como dato corrupto del grafo (falla la lectura, no se ignora en silencio).
 

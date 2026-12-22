@@ -107,8 +107,9 @@
 > `INTEGRAL_DEFINIDA` (los documentos generados lo mapean 1:1 desde `TipoEjercicioDoc`).
 >
 > **Nota (R23)**: `MemoryRepository.get_referencias(conceptos)` devuelve los `Ejercicio` de referencia
-> para la anti-copia (spec 03 §A9): los de `fuente="banco_ejercicios"` (seed) de los conceptos dados,
-> nunca los `generado`; en la fase 6 se añadirán `evau_madrid` y `material_propio`.
+> para la anti-copia (spec 03 §A9): todos los de los conceptos dados salvo los `generado`
+> (`fuente <> "generado"`). Hoy son los `banco_ejercicios` del seed; los `evau_madrid` y
+> `material_propio` que importe la fase 6 entrarán sin cambiar la consulta.
 
 **Constraints**:
 - `CONSTRAINT ON (e:Ejercicio) ASSERT e.id IS UNIQUE`
