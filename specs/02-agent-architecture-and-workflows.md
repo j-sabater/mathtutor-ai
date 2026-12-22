@@ -80,6 +80,9 @@ plan (LLM: estructura JSON del documento, usando briefing + 1–3 referencias)
 ```
 - La frontera de verificación es la de spec 05 §9.5 (prosa marcada como no verificada; problemas con
   enunciado solo si se formulan como ecuaciones).
+- Antes del plan se comprueba que la carpeta admite escritura (`NO_FOLDER`) y que los códigos de
+  conceptos y patrones del encargo existen (`INVALID`, nombra los que faltan); ninguna de las dos
+  comprobaciones llama al LLM.
 - Compensación: si `store` falla tras escribir archivos, se borran los archivos escritos (saga local).
 
 ## A6. Subflujo `ReferenceImport`

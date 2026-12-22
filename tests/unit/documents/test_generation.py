@@ -764,3 +764,36 @@ async def test_ejercicio_con_caracter_de_control_se_regenera(tmp_path: Path) -> 
     assert isinstance(r, Success), r
     assert r.unwrap().verificados == 5
     assert "texto no válido" in env.systems()[1]
+
+
+# ── Códigos de conceptos y patrones (validación temprana, I-2) ─────────
+
+
+@pytest.mark.parametrize(
+    ("conceptos", "patrones", "faltan"),
+    [
+        (["derivadas"], ["ERR-CADENA"], "derivadas"),
+        (["DER-02"], ["ERR-INVENTADO"], "ERR-INVENTADO"),
+    ],
+)
+async def test_codigos_inexistentes_fallan_antes_del_llm(
+    tmp_path: Path, conceptos: list[str], patrones: list[str], faltan: str
+) -> None:
+    env = _Env(tmp_path)
+    encargo = ENCARGO.model_copy(update={"conceptos": conceptos, "patrones": patrones})
+
+    r = await env.run(encargo)
+
+    assert isinstance(r, Failure)
+    assert r.failure().code == "INVALID"
+    assert faltan in r.failure().message
+    assert "buscar_concepto" in r.failure().message or "buscar_patrones" in r.failure().message
+    assert env.llm.calls == []
+    assert env.compiler.llamadas == []
+    assert env.pdfs() == [] and env.tex_files() == []
+
+
+async def test_codigos_existentes_no_cambian_el_camino_feliz(tmp_path: Path) -> None:
+    env = _Env(tmp_path)
+    env.llm.script_structured(_serie())
+    assert isinstance(await env.run(), Success)

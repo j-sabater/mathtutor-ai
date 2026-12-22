@@ -238,7 +238,7 @@ def _fallo_documento(e: GenerationError) -> ToolFailure:
         if e.tex_id:
             msg += " El .tex quedó guardado para revisarlo."
         return ToolFailure(code="COMPILE", message=msg, tex_id=e.tex_id, log=_limpiar_log(e.log))
-    if e.code == "ALL_DISCARDED":
+    if e.code in ("ALL_DISCARDED", "INVALID"):  # INVALID nombra los códigos que corregir
         return ToolFailure(code=e.code, message=e.message[:400])
     return ToolFailure(code=e.code, message=_MENSAJES_DOCUMENTO[e.code])
 

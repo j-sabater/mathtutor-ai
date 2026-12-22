@@ -199,6 +199,9 @@ class InMemoryMemoryRepository:
     async def existing_patrones(self, codigos: list[str]) -> Result[set[str], GraphError]:
         return Success({c for c in codigos if c in self.patrones})
 
+    async def existing_conceptos(self, codigos: list[str]) -> Result[set[str], GraphError]:
+        return Success({c for c in codigos if c in self.nombres})
+
     def _registrar(self, propuesta_id: str, codigo: str, nuevo: float | None, motivo: str) -> None:
         self.cambios.append(
             _Cambio(

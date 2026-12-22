@@ -317,6 +317,15 @@ class Neo4jMemoryRepository:
 
         return await self._guard("existing_patrones", _go)
 
+    async def existing_conceptos(self, codigos: list[str]) -> Result[set[str], GraphError]:
+        async def _go() -> Result[set[str], GraphError]:
+            if not codigos:
+                return Success(set())
+            rows = await self._read("memoria", "conceptos_existentes", {"codigos": codigos})
+            return Success({r["codigo"] for r in rows})
+
+        return await self._guard("existing_conceptos", _go)
+
     # ── Resolución de propuestas (transaccional) ────────────────────────────
 
     async def approve_propuesta(

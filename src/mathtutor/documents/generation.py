@@ -153,7 +153,7 @@ class ResultadoGeneracion(_Modelo):
 class GenerationError(_Modelo):
     """Fallo del subflujo. ``log`` y ``tex_id`` solo en ``COMPILE`` (spec 05 §13)."""
 
-    code: Literal["NO_FOLDER", "LLM", "ALL_DISCARDED", "COMPILE", "STORE", "GRAPH"]
+    code: Literal["NO_FOLDER", "INVALID", "LLM", "ALL_DISCARDED", "COMPILE", "STORE", "GRAPH"]
     message: str
     log: str = ""
     tex_id: str | None = None
@@ -501,6 +501,9 @@ class DocumentGeneration:
         raiz: Path,
         runner: SymPyProcessRunner,
     ) -> Result[_Contexto, GenerationError]:
+        invalido = await self._codigos_inexistentes(encargo)
+        if invalido is not None:
+            return Failure(invalido)
         version = 1
         if encargo.version_de is not None:
             anterior = await self._memory.get_documento(encargo.version_de)
@@ -541,6 +544,37 @@ class DocumentGeneration:
                 runner=runner,
                 progreso=on_progress,
             )
+        )
+
+    async def _codigos_inexistentes(self, encargo: Encargo) -> GenerationError | None:
+        """``INVALID`` que nombra los códigos que no están en el grafo (antes de llamar al LLM).
+
+        Los códigos los escribe el modelo de chat: uno inventado se detecta aquí y no tras
+        minutos de generación, y el mensaje le dice cuál corregir.
+        """
+        conceptos = await self._memory.existing_conceptos(list(encargo.conceptos))
+        patrones = await self._memory.existing_patrones(list(encargo.patrones))
+        for r in (conceptos, patrones):
+            if isinstance(r, Failure):
+                return GenerationError(
+                    code="GRAPH",
+                    message=f"No se pueden comprobar los códigos: {r.failure().message}",
+                )
+        faltan_c = [c for c in dict.fromkeys(encargo.conceptos) if c not in conceptos.unwrap()]
+        faltan_p = [p for p in dict.fromkeys(encargo.patrones) if p not in patrones.unwrap()]
+        partes: list[str] = []
+        if faltan_c:
+            partes.append(
+                f"Conceptos inexistentes: {', '.join(faltan_c)} (resuélvelos con buscar_concepto)"
+            )
+        if faltan_p:
+            partes.append(
+                f"Patrones inexistentes: {', '.join(faltan_p)} (búscalos con buscar_patrones)"
+            )
+        if not partes:
+            return None
+        return GenerationError(
+            code="INVALID", message="; ".join(partes) + ". No se ha generado nada."
         )
 
     async def _planificar(

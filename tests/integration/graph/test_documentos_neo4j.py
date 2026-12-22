@@ -381,3 +381,11 @@ async def test_get_referencias_excludes_generated(migrated_driver: AsyncDriver) 
     assert "g1" not in {r.id for r in despues}
     assert {r.id for r in despues} == {r.id for r in refs}
     assert (await repo.get_referencias("NOPE-99", 5)).unwrap() == []
+
+
+@pytest.mark.asyncio
+async def test_existing_conceptos_returns_only_known_codes(migrated_driver: AsyncDriver) -> None:
+    repo = await _setup(migrated_driver)
+    r = await repo.existing_conceptos(["DER-03", "NOPE-99", "derivadas"])
+    assert r.unwrap() == {"DER-03"}
+    assert (await repo.existing_conceptos([])).unwrap() == set()

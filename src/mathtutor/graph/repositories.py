@@ -70,6 +70,10 @@ class MemoryRepository(Protocol):
         """``NOT_FOUND`` con ``context["codigos"]`` si algún código no existe."""
 
     async def existing_patrones(self, codigos: list[str]) -> Result[set[str], GraphError]: ...
+    async def existing_conceptos(self, codigos: list[str]) -> Result[set[str], GraphError]:
+        """Subconjunto de ``codigos`` que son conceptos del grafo."""
+        ...
+
     async def approve_propuesta(
         self,
         p: Propuesta,

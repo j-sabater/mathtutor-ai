@@ -29,6 +29,7 @@
   const TEXTO_ERROR = {
     NO_FOLDER: "No hay carpeta de documentos: elígela en Ajustes y vuelve a pedir el documento.",
     LLM: "El modelo no pudo producir el documento. Puedes volver a pedirlo.",
+    INVALID: "El modelo pidió conceptos o patrones que no existen; no se ha generado nada. Puedes volver a pedirlo.",
   };
   const OCULTOS_KEY = "mathtutor.archivoOcultos";
   const VIEWER_W_KEY = "mathtutor.viewerW";

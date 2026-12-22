@@ -353,3 +353,15 @@ async def test_compile_log_goes_to_card_scrubbed_not_to_llm() -> None:
     assert len(out.log) <= 4000
     assert tmp not in out.log and casa not in out.log
     assert "<tmp>/abc/doc.tex" in out.log and "<home>/p" in out.log
+
+
+@pytest.mark.asyncio
+async def test_invalid_codes_reach_the_model_by_name() -> None:
+    mensaje = "Conceptos inexistentes: derivadas. Resuélvelos con buscar_concepto."
+    gen = _Generador(Failure(GenerationError(code="INVALID", message=mensaje)))
+    defs, emitidos = _setup(gen)
+    out = await run_tool(defs, _call(**ENTRADA), _ctx(emitidos))
+    assert not out.ok
+    assert out.data["code"] == "INVALID"
+    assert "derivadas" in out.data["message"]
+    assert "buscar_concepto" in out.data["message"]

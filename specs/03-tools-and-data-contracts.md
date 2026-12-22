@@ -382,6 +382,10 @@ Cada herramienta: `input` y `output` Pydantic; el JSON Schema del `input` (con
 | `proponer_patron` | `{patron: PatronNuevo, motivo}` | `{propuesta_id}` (cuando el tutor lo pide sin observación) |
 | `generar_documento` | `{tipo, encargo: str, conceptos: [str], patrones: [str], n_ejercicios?: int}` | `{documento_id, resumen, verificados, descartados}` |
 Ningún input usa mapas de claves libres (incompatibles con `strict: true`): se usan listas de objetos.
+`generar_documento` comprueba **antes de llamar al LLM** que cada código de `conceptos` y `patrones`
+existe en el grafo (`existing_conceptos` / `existing_patrones`, Cypher parametrizado en
+`graph/queries/memoria.cypher`). Si falta alguno devuelve `ToolFailure{code: "INVALID"}` con un
+mensaje que nombra los códigos y remite a `buscar_concepto` / `buscar_patrones`, sin generar nada.
 `proponer_patron` crea una `Propuesta` de tipo `patron` (spec 01 §4.8).
 `texto_origen` de las propuestas lo rellena el servidor con el mensaje del tutor (el LLM no lo escribe).
 
