@@ -249,7 +249,10 @@ Solo tema claro en v1 (proyección en clase). Tema oscuro: no-objetivo. **[Propu
 - Título automático a partir del primer mensaje; renombrable; se pueden archivar (no borrar en v1).
 - Al abrir una conversación nueva, el tutor IA muestra una **línea de estado** desde el grafo
   (última sesión, propuestas pendientes, conceptos débiles). **[Propuesta]**
-- Historial completo persistido; reabrir una conversación restaura mensajes y tarjetas.
+- Historial completo persistido; reabrir una conversación restaura mensajes y tarjetas, **incluidas
+  las de documento** (R27): la UI pide `GET /api/v2/documents?conversation_id=` y redibuja cada
+  tarjeta en su sitio con los datos de la lista (la línea "por qué" no se guarda en el grafo, así
+  que una tarjeta restaurada no la muestra).
 
 ### 8.3 Archivo
 - Pestaña **Archivo** en la columna izquierda: árbol por tipo (`Ejercicios`, `Apuntes`, `Ejemplos`,
@@ -259,6 +262,9 @@ Solo tema claro en v1 (proyección en clase). Tema oscuro: no-objetivo. **[Propu
   origen, regenerar (crea una versión nueva, no sobrescribe).
 - Si un archivo se movió/borró fuera de la app: el elemento se marca "no encontrado" con opción
   "Volver a buscar" o "Quitar del archivo". **[Propuesta]**
+  **Estado actual (deuda)**: "Quitar del archivo" solo oculta el documento en la interfaz
+  (`localStorage` del navegador); el nodo `Documento` y los PDFs siguen en el grafo y en disco. Quitarlo
+  de verdad (nodo + archivos) exige una decisión sobre borrado que queda para más adelante.
 
 ### 8.4 Ajustes
 - **Carpeta de documentos** (diálogo nativo de Windows). **[Decisión del arquitecto]**
@@ -504,7 +510,7 @@ Un ejercicio generado se rechaza y regenera si, respecto a cualquiera de sus ref
 | `POST /api/v2/conversations/{id}/messages` | Envía mensaje del tutor → devuelve `turn_id`; la respuesta llega por WS |
 | `GET /api/v2/proposals?status=pending` | Propuestas pendientes (todas las conversaciones) |
 | `POST /api/v2/proposals/{id}/approve` (cuerpo opcional con ediciones) · `/discard` · `/revert` | Ciclo de vida de propuestas |
-| `GET /api/v2/documents` · `GET /{id}` · `GET /{id}/files/{variant}` (stream del PDF) | Archivo y visor |
+| `GET /api/v2/documents` (filtros `q`, `tipo`, `conversation_id`; cada elemento lleva `verificacion`) · `GET /{id}` · `GET /{id}/files/{variant}` (stream del PDF) | Archivo y visor |
 | `POST /api/v2/documents/{id}/rating` | Valoración 👍/👎 + motivo |
 | `POST /api/v2/documents/{id}/regenerate` | Nueva versión |
 | `POST /api/v2/documents/{id}/reveal` | Abrir en el explorador de Windows |
@@ -609,13 +615,13 @@ Eventos tipados (extensión de `StreamChunk`, spec 02 §7):
 
 ## 18. Fases de entrega **[Propuesta]**
 
-Estado a 2026-12-20 (detalle en `MEMORY.md`):
+Estado a 2026-12-22 (detalle en `MEMORY.md`):
 
 1. ✅ **Specs**: aplicar §15 a specs 01–04 y aprobar.
 2. ✅ **Núcleo conversacional** (sin UI rica): agente con herramientas, propuestas, briefing — probado por API/CLI.
 3. ✅ **UI web** en navegador (dev): chat con KaTeX y streaming, tarjetas de propuesta, ajustes
    (editables, adelantado de la fase 7: `config.json` + `keyring`).
-4. ⏳ **Documentos**: plantillas, Tectonic, verificación, archivo y visor.
+4. ✅ **Documentos**: plantillas, Tectonic, verificación, archivo y visor (PDF.js 6.5.438 versionado en `ui/static/vendor/pdfjs`).
 5. ✅ **Panel del grafo** (SVG propio en lugar de Cytoscape).
 6. ⏳ **Material de referencia**: importación y uso como modelo + anti-copia.
 7. ⏳ **Escritorio**: pywebview, supervisor de Neo4j, empaquetado e instalador (pendiente también el

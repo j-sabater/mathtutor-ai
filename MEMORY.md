@@ -11,6 +11,49 @@
 - Hay un cambio de formato: 2017–2024 EvAU (LOMCE) y 2025+ PAU (LOMLOE). pypdf extrae el texto, pero estropea tildes y fórmulas, así que la importación necesitará OCR o retranscripción a LaTeX.
 - Hueco: 2010–2016 sin copia oficial (solo webs de terceros, no descargado).
 
+## Fase 4 — Documentos y PDF (2026-12-22, rama `feat/fase4-documentos`)
+
+> Trabajo autónomo (el arquitecto no estaba): las dudas las resolvió el controlador (rulings R1–R28 en `.superpowers/sdd/2026-12-21-fase4-documentos/progress.md`). Revisar las decisiones de abajo.
+
+### Completado
+- [x] Paquete `src/mathtutor/documents/`: modelos A3, verificación A4 (SymPy en proceso aparte con timeout real), anti-copia A9, plantillas LaTeX v1 + `TectonicCompiler`, `DocumentStore` A6.
+- [x] Subflujo `DocumentGeneration` (spec 02 §A5): plan → verify → anticopy → render → compile → store, con saga de borrado.
+- [x] Herramienta `generar_documento`, eventos `tool.progress` / `document.created`, nodos `Documento` y `Valoracion` en el grafo (`create_documento`, `get_documento`, `list_documentos`, `create_valoracion`, `get_referencias`).
+- [x] API v2 `/documents` (lista con filtros, detalle, PDF, valoración, regenerar, abrir en el explorador) y carpeta de documentos en Ajustes (mover los documentos de la app).
+- [x] UI: tarjeta de documento, pestaña Archivo, visor PDF.js con pantalla completa, restauración de tarjetas al reabrir una conversación, demo sin Neo4j ni LLM (`tests/fakes/demo_ui.py`).
+- [x] Specs 01, 02, 03 y 05 puestas al día con los rulings; README y AGENTS.md sincronizados.
+- [x] Verificación de cierre: ver el informe de la tarea 12 (`task-12-report.md`).
+
+### Decisiones
+- **R8**: convexa = `f''>0` (∪), cóncava = `f''<0` (∩) (convención LOMLOE/EvAU de Madrid). Si el tutor usa la contraria, un cambio de una línea en `sympy_ops._INTERVALOS`.
+- **R15 (sustituye R13)**: todo fragmento matemático, en cualquier campo, pasa por un tokenizador con lista blanca de secuencias de control y entornos (tope 2000 caracteres, llaves 50); el render no llama a latex2sympy. **R16**: el render mapea `\sin`→`sen`, `\tan`→`tg`, arcos y coma decimal.
+- **R17–R20** (compilador): filtro de primitivas de ficheros y de construcción de nombres de control, y **lista blanca de preámbulos** (el preámbulo de las plantillas es constante; el v1 se deriva de `_base.tex.j2`). Tectonic se invoca con `-X compile --untrusted`, se busca en `PATH` y se mata el árbol entero al vencer el timeout o cancelar.
+- **R21**: los nombres finales se reclaman con `O_CREAT|O_EXCL` (sin `os.link`, que falla en exFAT/SMB); colisión → ` (2)`, ` (3)`…
+- **R24**: `MAX_INTENTOS = 4` (inicial + 3 regeneraciones); compilación: 2 reintentos con el log.
+- **R25/R26**: cambiar la carpeta con "Mover" mueve solo los PDFs de la app (lista por documento del grafo, no barrido de la carpeta), actualiza `raiz_documentos` por id y deshace exactamente eso si el grafo falla; un archivo ausente en disco se omite.
+- **R27**: `GET /api/v2/documents?conversation_id=` y los elementos de la lista llevan `verificacion`; la UI restaura las tarjetas al reabrir.
+- **R22/R23**: `INTEGRAL_DEFINIDA` en el dominio; `get_referencias` devuelve el banco del seed para la anti-copia. **R9**: la regla 3 de la anti-copia compara solo la prosa (≥ 8 palabras, umbral 0.8).
+- Dependencias/binarios: **PDF.js 6.5.438** versionado en `ui/static/vendor/pdfjs` (SHA-512 comprobado); **Tectonic 0.17.0** (musl) en `~/.local/bin` de WSL, caché de paquetes calentada; **pypdf** añadida (tests de PDF).
+- "Quitar del archivo" solo oculta el documento en la UI (`localStorage`).
+- Cosméticas (R28, pendientes en esta rama: enunciado sin fórmula repetida y aviso de descartados breve) no están reflejadas aquí hasta que se implementen.
+
+### Deuda técnica / pendiente
+1. **Verificación SymPy** (T2/T3): la regla de indeterminación es incondicional (rechaza `lim 1/x` en ∞); integrales impropias siempre rechazadas; pasos de límites comprobados solo por valor; pasos numéricos "aparecen en algún sitio"; monotonía degenerada `{0}` aceptada; falsos rechazos seguros (`ln(x²)=2ln x`, estudios trigonométricos, bordes de `√x`, huecos, `n` como `lim(f−mx)`); sustitución lineal de logaritmos puede ocultar huecos evitables (nunca saltos ni valores erróneos); el signo fusionado en K marca `x/(x²−1)` frente a `x/(x²+1)` como copia (reintento); valores exactos justo por encima de 30 dígitos rechazados; `_cota_log10` sobrerrechaza exponentes con constantes pequeñas; `\int … 1 dx` mal parseado (falso rechazo); la comprobación de continuidad cuesta 2,5–4 s por candidato periódico (poco margen sobre 10 s); todo punto de entrada necesita el guard `__main__` (forkserver); arranque en Windows (spawn) sin probar; antlr4 emite avisos de deprecación en pytest.
+2. **Render/compilador** (T4/T5): `\\*[…]` evita el tope de longitud y la coma decimal; `\hline` fuera de `array` solo falla al compilar; sustitutos sueltos/Cn/Co pasan el chequeo de prosa (error de codificación al escribir el `.tex`); la normalización del preámbulo trata NBSP como espacio; `\RequirePackageWithOptions`/`\LoadClass` pasan el filtro del cuerpo (fallan al compilar).
+3. **Almacén** (T6/T10): el rollback de `move_root` deja carpetas destino vacías; un corte a mitad de escritura deja un PDF truncado (`check` → `modificado`); la raíz con otra grafía (mayúsculas/separadores de Windows) no se mueve con "Mover"; una ruta corrupta que escapa aborta todo el movimiento con 409 sin nombrar el documento; si falla guardar `config.json` el rollback es de mejor esfuerzo; cambiar de carpeta durante una generación no se bloquea; "revelar" mata el proceso sin esperarlo.
+4. **Generación** (T8/T9): `get_referencias` solo captura `ValueError` (una fila con dificultad/tiempo nulos lanza `TypeError` y rompe toda la generación: capturar `TypeError`/`KeyError`); el reemplazo debe coincidir exactamente con la dificultad planificada (más estricto que A3.1); `generation.py` ronda 1000 líneas (separar la normalización); `.tex` obsoleto si falla el render en la última ronda; `_limpiar_log` distingue mayúsculas y no cubre rutas 8.3 de Windows; sin `compile.log` si no se guardó el `.tex`; coincidencia por subcadena en el código de error de compilación; runner SymPy sin cerrar en `build_document_generation`.
+5. **Regenerar** (T10/T11): aproxima el `encargo`; la tarjeta de regeneración no entra en el checkpoint; la v2 no lleva insignia de versión y se lista aparte (no agrupada bajo la v1).
+6. **UI** (T11): el Archivo pide el detalle de cada elemento para el estado del archivo (añadirlo a la lista); `documents.js` ronda 880 líneas; sin trampa de foco en la pantalla completa CSS de respaldo; el MIME de `.mjs` depende de `mimetypes` (el registro de Windows puede cambiarlo: registrarlo explícitamente en la fase 7); una tarjeta restaurada queda mal colocada si falló la respuesta final del LLM tras el documento; la restauración usa `limit 100` y no muestra `por_que`; "Quitar del archivo" solo en `localStorage`.
+7. **Pendientes de producto**: `uv.lock` sin regenerar (lista extras retirados); Playwright/E2E sin instalar; un solo modelo por proveedor (rol chat y visión).
+
+### Próximos pasos (en el orden del arquitecto)
+1. **Usar la app** con el proveedor real para encontrar fallos (generar series, apuntes y ejemplos; probar Tectonic, la carpeta de documentos y la valoración).
+2. **Fase 7** — app de escritorio: pywebview, supervisor de Neo4j, empaquetado con Tectonic, diálogo nativo de carpeta, token de sesión.
+3. **Deuda técnica**: tests E2E con Playwright, regenerar `uv.lock`, un modelo por proveedor, y la lista de arriba.
+4. **Fase 8** — experimento grafo vs log plano (spec 04 §A5). La fase 6 (importar EvAU) sigue pendiente.
+
+---
+
 ## Fase 3.1 — Ajustes editables (2026-12-19, rama `feat/settings-editable`)
 
 ### Completado
@@ -149,4 +192,4 @@
 
 ---
 
-*Última actualización: 2026-12-18 — Fase 2.1: retirada del flujo v1*
+*Última actualización: 2026-12-22 — Fase 4: documentos y PDF*

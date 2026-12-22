@@ -103,6 +103,13 @@
     updated_at:      DateTime
 })
 ```
+> **Nota (R22)**: `tipo` incluye `integral_definida`; el enum `TipoEjercicio` del dominio tiene
+> `INTEGRAL_DEFINIDA` (los documentos generados lo mapean 1:1 desde `TipoEjercicioDoc`).
+>
+> **Nota (R23)**: `MemoryRepository.get_referencias(conceptos)` devuelve los `Ejercicio` de referencia
+> para la anti-copia (spec 03 §A9): los de `fuente="banco_ejercicios"` (seed) de los conceptos dados,
+> nunca los `generado`; en la fase 6 se añadirán `evau_madrid` y `material_propio`.
+
 **Constraints**:
 - `CONSTRAINT ON (e:Ejercicio) ASSERT e.id IS UNIQUE`
 - `INDEX FOR (e:Ejercicio) ON (e.tipo, e.dificultad)`
@@ -213,13 +220,19 @@ Revertir una propuesta crea un `CambioDominio` inverso (`motivo="reversion"`); n
     titulo:          String,
     version:         Integer,       // 1, 2… (regenerar crea versión nueva)
     archivos_json:   String,        // JSON: [{variante: "enunciados"|"soluciones"|"unico", ruta_relativa, sha256, paginas}]
-    raiz_documentos: String,        // Carpeta raíz (absoluta) en el momento de crear
+    raiz_documentos: String,        // Carpeta raíz (absoluta): la del momento de crear; sigue a los movimientos físicos (ver nota)
     plantilla_version: String,      // Versión de la plantilla LaTeX
     prompt_version:  String,
     verificacion_json: String,      // JSON: {total, verificados, descartados: [{motivo}]}
     created_at:      DateTime
 })
 ```
+
+> **Nota (R25/R26)**: `raiz_documentos` fija el valor inicial al crear, pero al cambiar la carpeta con
+> "Mover los documentos" el grafo se mantiene veraz: solo los documentos cuya raíz era la antigua y
+> cuyos archivos se movieron pasan a la nueva (por `id`, no por coincidencia de cadena). Si la
+> actualización del grafo falla, se devuelven los archivos a su sitio. Un archivo ausente en disco se
+> omite en el movimiento. La app nunca mueve PDFs que no sean suyos.
 
 #### 2.1.12 `Valoracion` — Opinión del tutor sobre un documento (v2)
 ```cypher
@@ -448,6 +461,12 @@ reversión lleva `nivel_nuevo = null`.
 Revertir una propuesta de tipo `patron` elimina los patrones que creó solo si nada los referencia.
 Las referencias incluyen las `Observacion` con `revertida = true` (conservan su `:EVIDENCIA_DE` como
 historia): en ese caso la reversión del patrón devuelve `CONFLICT` y el `PatronDeError` permanece.
+
+### 4.9b Lectura: documentos de una conversación (R27)
+Query `list_documentos` (`graph/queries/documentos.cypher`) con el filtro opcional `$conversacion_id`:
+los `Documento` con `(:Conversacion {id})-[:GENERO]->(d)`, más recientes primero (la UI los redibuja en
+orden cronológico); los usa
+`GET /api/v2/documents?conversation_id=` para restaurar las tarjetas al reabrir (spec 05 §8.2).
 
 ### 4.10 Lectura: Grafo para el panel (UC-12)
 ```cypher

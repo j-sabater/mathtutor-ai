@@ -77,6 +77,15 @@ mathtutor-ai/
 │       │   ├── seed.py
 │       │   ├── queries/*.cypher
 │       │   └── session.py
+│       ├── documents/           # Generación verificada de PDFs (fase 4; spec 03 §A3–A6, A9)
+│       │   ├── models.py        # Modelos A3 (lo que devuelve el LLM)
+│       │   ├── verification.py  # Verificación A4 (SymPy decide) + oracle.py, notation.py
+│       │   ├── anticopy.py      # Anti-copia A9
+│       │   ├── latex_safe.py    # Tokenizador con lista blanca de LaTeX (R15)
+│       │   ├── render.py        # Plantillas Jinja2 LaTeX (templates/v1/)
+│       │   ├── compiler.py      # TectonicCompiler + filtro de seguridad (R17–R20)
+│       │   ├── store.py         # DocumentStore A6 (archivos en disco, saga)
+│       │   └── generation.py    # Subflujo DocumentGeneration (spec 02 §A5)
 │       ├── agent/               # Agente conversacional
 │       │   ├── conversation/    # ConversationGraph, servicio, herramientas, briefing, eventos
 │       │   ├── services/        # ProposalService
@@ -96,7 +105,8 @@ mathtutor-ai/
 │   ├── unit/                    # Tests unitarios puros
 │   ├── contract/                # Tests de contrato (Pydantic, HTTP/WS, Cypher)
 │   ├── integration/             # Tests con Neo4j real (testcontainers)
-│   ├── fakes/                   # Dobles compartidos (LLM, repositorio de memoria, API)
+│   ├── fakes/                   # Dobles compartidos (LLM, repositorio de memoria, API, compilador y
+│   │                            #   almacén de documentos) y demo_ui.py (UI de documentos sin Neo4j ni LLM)
 │   └── fixtures/
 ├── docker/                      # Solo desarrollo: Neo4j (docker-compose.yml) y Neo4j de test
 ├── scripts/                     # Seed, migraciones Cypher

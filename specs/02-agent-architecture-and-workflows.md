@@ -74,7 +74,7 @@ memoria aprobada; las pendientes de la conversación se añaden en un bloque sep
 ```
 plan (LLM: estructura JSON del documento, usando briefing + 1–3 referencias)
  → por ejercicio: verify (SymPy: enunciado bien planteado, solución, pasos)
-                  → anticopy (spec 03 §A9) → fallo: regenerar ese ejercicio (máx. 3) / descartar
+                  → anticopy (spec 03 §A9) → fallo: regenerar ese ejercicio (máx. 3 regeneraciones, `MAX_INTENTOS = 4`) / descartar
  → render (plantilla LaTeX) → compile (Tectonic; fallo: reintento con el log, máx. 2)
  → store (archivos en la carpeta de documentos + nodo Documento + relaciones)
 ```
@@ -98,8 +98,8 @@ renderizada al modelo de visión, salida estructurada por página fusionada en `
 - [x] `ConversationGraph` + checkpointer por conversación.
 - [x] Herramientas A3 con contratos (spec 03 §A8) y tests unitarios con repositorios falsos.
 - [x] Briefing (dos variantes) con tests de tamaño y de "solo memoria aprobada".
-- [ ] Subflujos A5 y A6 con tests de contrato; integración con Neo4j y Tectonic (fase 3; la
-      integración conversación + propuestas con Neo4j está hecha: `tests/integration/test_conversation_flow_neo4j.py`).
+- [x] Subflujo A5 (`DocumentGeneration`, fase 4) con tests de contrato; integración con Neo4j y Tectonic real (`tests/integration`).
+- [ ] Subflujo A6 (`ReferenceImport`, fase 6).
 
 ## A9. Seed del currículo (CLI)
 `mathtutor seed` (o `make seed`) carga en una única transacción e idempotente los conceptos de

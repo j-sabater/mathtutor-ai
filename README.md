@@ -65,19 +65,29 @@ make dev
 
 # 5. En ⚙ Ajustes: proveedor (NVIDIA / LM Studio), API key, "Cargar modelos",
 #    elegir el modelo de conversación, Guardar y "Probar conversación"
+
+# 6. Documentos (series de ejercicios, apuntes, ejemplos resueltos en PDF):
+#    - instalar Tectonic (compilador LaTeX) y dejar `tectonic` en el PATH;
+#      WSL/Linux: release x86_64-unknown-linux-musl de github.com/tectonic-typesetting/tectonic
+#      en ~/.local/bin (el primer compile descarga paquetes, ~90 s)
+#    - en ⚙ Ajustes: elegir la "Carpeta de documentos" (sin ella el tutor
+#      avisa de que hay que elegir una carpeta antes de generar)
+#    - en el chat: "hazme 5 ejercicios de regla de la cadena" -> tarjeta con los PDFs
+#      (cada resultado verificado por SymPy); pestaña Archivo y visor PDF
 ```
 
 > En WSL activa antes el entorno: `source .venv/bin/activate`. Alternativa en terminal:
 > `mathtutor llm probe` y `mathtutor chat` (leen los mismos ajustes; `.env` es opcional).
 
 **Interfaz web** (spec 05, fases 3 y 5): chat con streaming y fórmulas (KaTeX), tarjetas de
-propuesta (Aprobar / Editar / Descartar / Revertir), línea de estado de la alumna, panel del grafo
+propuesta (Aprobar / Editar / Descartar / Revertir), tarjetas de documento con pestaña Archivo y visor PDF (fase 4), línea de estado de la alumna, panel del grafo
 de conocimiento (⬡) y Ajustes editables (⚙). La app de escritorio (pywebview) llega en la fase 7.
 
 **API v2:**
 - `POST /api/v2/conversations` y `POST /api/v2/conversations/{id}/messages` — conversación con el copiloto
 - `GET /api/v2/proposals` y `POST /api/v2/proposals/{id}/approve|discard|revert` — propuestas del agente
 - `GET /api/v2/student/status` — estado de la alumna
+- `GET /api/v2/documents` (`?conversation_id=`, `?q=`), `GET /api/v2/documents/{id}/files/{variante}`, `POST …/rating|regenerate|reveal` — documentos y PDF
 - `GET /api/v2/graph` y `GET /api/v2/graph/concepts/{codigo}` — grafo de conocimiento y detalle
 - `GET|PUT /api/v2/settings`, `POST /api/v2/settings/llm/models|test` — ajustes del LLM
 - `WS /ws/v2/conversations/{conversation_id}` — eventos en tiempo real (texto, herramientas, propuestas)
@@ -101,6 +111,7 @@ mathtutor-ai/
 │   ├── domain/                  # Entidades, memoria v2, reglas, eventos (PURA, sin I/O)
 │   ├── graph/                   # Adaptador Neo4j (repos, mappers, queries .cypher, migraciones)
 │   ├── agent/                   # Agente conversacional LangGraph, propuestas, SymPyTool
+│   ├── documents/               # Generación verificada de PDFs: modelos, SymPy, anti-copia, LaTeX, Tectonic
 │   ├── llm/                     # AgentLLM + adaptador NVIDIA / LM Studio
 │   ├── api/                     # FastAPI v2 (HTTP + WebSocket)
 │   ├── ui/                      # Interfaz web: plantilla, JS/CSS sin build, KaTeX empaquetado

@@ -130,6 +130,11 @@ Tabla confirmada por el arquitecto y contrastada con los 45 PDFs de `reference/e
 | Conjunto finito de valores | `\{1, 5\}` = solo 1 y 5 (nunca un intervalo) | `FiniteSet` |
 | Unión | `(-\infty, 1) \cup (3, +\infty)` | `Union` |
 | Derivada | `f'(x)` | `diff` |
+| Convexidad / concavidad | convexa: `f''(x) > 0` (∪); cóncava: `f''(x) < 0` (∩) | `Afirmacion` `convexidad` / `concavidad` |
+
+**Convención de convexidad [Decisión del arquitecto, R8]**: *convexa* significa `f''>0` (forma ∪) y
+*cóncava* `f''<0` (forma ∩), como en los libros de LOMLOE y los exámenes EvAU de Madrid. Si el tutor
+usara la contraria, el único punto de cambio es `_INTERVALOS` en `agent/tools/sympy_ops.py` (una línea).
 
 ```python
 # src/mathtutor/agent/tools/notation.py
@@ -237,7 +242,21 @@ async def verificar_ejercicio(ej: EjercicioGenerado, sympy: SymPyToolProtocol,
   **incorrecto** (no equivalente a lo correcto) y que `correccion_latex` es correcta. Si el "error" resulta
   ser correcto, se regenera. En el PDF el ejemplo erróneo va marcado como tal (tachado o con ✗).
 - Prosa (`explicacion`, `idea_clave`, texto de `errores_tipicos`) no se verifica y se marca en el PDF
-  (spec 05 §9.5). Las expresiones LaTeX dentro de la prosa sí se parsean (RV-04).
+  (spec 05 §9.5). **Todo fragmento matemático**, en cualquier campo, pasa por un tokenizador con
+  **lista blanca** de secuencias de control y entornos (R15; sustituye a "RV-04 sobre `$…$`" y a
+  cualquier lista de prohibidos, que en TeX no se puede hacer segura):
+  - permitidos: operadores y funciones matemáticas, letras griegas, relaciones, flechas, `\frac`,
+    `\sqrt`, `\left`/`\right`, `\cdot`, `\operatorname{…}` con nombres de la lista, `\text{}` (su
+    contenido se escapa como prosa), espaciado; entornos `pmatrix`, `cases`, `array`, `aligned`,
+    `matrix`; `\begin`/`\end` solo con nombre permitido;
+  - `\\` y pares como `\%` son un solo token; cualquier otro `%` se rechaza; tope de 2000 caracteres y
+    anidamiento de llaves 50; sin caracteres de control ni letras/dígitos no ASCII en matemáticas;
+  - en el render no se llama a latex2sympy (los pasos verificados ya se parsearon en el proceso
+    aparte); el render es solo manipulación de cadenas. Una notación fuera de la lista hace fallar el
+    render y se regenera.
+- **Límites de la verificación**: las integrales impropias se rechazan siempre; las comprobaciones de
+  continuidad pueden rechazar por prudencia respuestas correctas poco habituales (nunca aceptan una
+  incorrecta); el timeout se aplica en un proceso aparte que se mata al vencer.
 
 ## A5. Plantillas LaTeX y compilación
 
@@ -260,8 +279,29 @@ class TectonicCompiler:  # binario tectonic incluido; caché de paquetes offline
 - **Formato: siempre A4 vertical. [Decisión del arquitecto]** Tipografía 12 pt, márgenes 2,5 cm.
 - Cabecera **[Propuesta]**: título y fecha; sin nombres de personas.
 - Preámbulo: `babel` español, `amsmath`, `amssymb`, `icomma` (coma decimal), macros de A2.
-- Todo texto que venga del LLM se escapa para LaTeX salvo los fragmentos `$…$`, que se validan con
-  RV-04 antes de insertarse.
+- Todo texto que venga del LLM se escapa para LaTeX salvo los fragmentos matemáticos, que pasan el
+  tokenizador de lista blanca de §A4 (R15). Se normalizan `\r\n`/`\r` a `\n` antes del render.
+- Notación al renderizar (R16): el LLM y SymPy escriben LaTeX estándar; el render mapea `\sin`→
+  `\operatorname{sen}`, `\tan`→`\operatorname{tg}`, `\arcsin/\arccos/\arctan`→`arcsen/arccos/arctg`,
+  `\cot`→`cotg` y el punto decimal entre dígitos a `{,}` (solo en contenido matemático).
+- **Filtro del compilador (R17–R20)**, defensa en profundidad sobre la lista blanca de contenido.
+  `compile` rechaza, antes de lanzar Tectonic, un `.tex` que:
+  - contenga primitivas de ficheros o flujos (`\input` salvo el nombre de paquete `inputenc`,
+    `\include`, `\InputIfFileExists`, `\openin`, `\openout`, `\read`, `\write`, `\immediate`,
+    `\newread`, `\newwrite`, `\closein`, `\closeout`, `\catcode`, `\csname`, `\scantokens`,
+    `\includegraphics`, `\verbatiminput`, `\lstinputlisting`, `\directlua`, `\special`);
+  - construya nombres de secuencia de control: la secuencia `^^`, cualquier secuencia con `@`,
+    `\makeatletter/\makeatother`, `\ExplSyntaxOn/Off`, palabras de control con `file`, `ximage` o
+    `pic`, y `\uppercase`, `\lowercase`, `\expandafter`, `\string`, `\let`, `\def`, `\gdef`,
+    `\edef`, `\xdef`, `\newcommand`, `\renewcommand`, `\providecommand`,
+    `\DeclareRobustCommand`, `\protected`;
+  - repita `\usepackage`, `\RequirePackage`, `\documentclass` o `\begin{document}` tras el primero;
+  - no tenga `\begin{document}`, o cuyo **preámbulo** (texto anterior, con espacios normalizados) no
+    coincida con uno de los **preámbulos permitidos** (R20). El preámbulo de las plantillas es
+    constante (sin `\VAR` antes de `\begin{document}`); el v1 se deriva de `templates/v1/_base.tex.j2`
+    y los permitidos son un parámetro del constructor: una plantilla nueva (otra versión) añade el suyo.
+- Tectonic se busca en `PATH` (o en la ruta configurada), con `-X compile --untrusted`; se mata el
+  árbol de procesos al vencer `timeout_s` o al cancelar el turno.
 
 ## A6. Almacén de documentos
 ```python
@@ -280,9 +320,18 @@ class DocumentStore(Protocol):
     async def check(self, f: StoredFile, raiz: str) -> Literal["ok", "no_encontrado", "modificado"]: ...
     async def move_root(self, nueva: Path, archivos: list[str]) -> Result[list[str], StoreError]: ...
 ```
+`save` reclama cada nombre final con `os.open(O_CREAT|O_EXCL|O_WRONLY)` y escribe directamente
+(sirve en cualquier sistema de archivos, también sin enlaces duros, p. ej. exFAT o SMB): dos guardados
+simultáneos con el mismo nombre no se pisan, la colisión pasa a ` (2)`, ` (3)`… (R21); si la escritura
+falla se borra el archivo reclamado. Un corte a mitad de escritura puede dejar un PDF truncado que el
+grafo no referencia (y `check` lo marcaría `modificado`). El sufijo ` (n)` respeta el máximo de 120
+caracteres.
+
 `move_root` mueve **solo** las rutas relativas indicadas (los PDFs de la app que el grafo tiene en
 la raíz actual), nunca recorre la carpeta ni sobrescribe, y devuelve las movidas; con `[]` solo
-cambia la raíz. Si falla a medias deshace solo lo que movió. Tras mover, `raiz_documentos` se
+cambia la raíz. Si falla a medias deshace solo lo que movió. Una ruta del grafo cuyo archivo ya no
+existe en disco se **omite** (no es un error: la app no puede mover lo que no está); una ruta que
+escapa de la raíz se rechaza. Tras mover, `raiz_documentos` se
 actualiza por id solo en los documentos cuyos archivos se movieron; si el grafo falla, se devuelven
 exactamente esos archivos (decisiones R25, R26).
 Subcarpetas `Ejercicios\`, `Apuntes\`, `Ejemplos\`; nombres con RV-09 (spec 01); el `.tex` se guarda en
@@ -338,8 +387,25 @@ Es copia si se cumple **cualquiera**:
    `enunciado_latex`). Si la referencia no lo tiene, se omite esta regla y se aplican 2 y 3.
 2. Misma estructura salvo constantes: árbol de expresión con todos los números sustituidos por un
    comodín (`srepr` normalizado) idéntico.
-3. Similitud de enunciado > 0.8: ratio de `difflib.SequenceMatcher` sobre texto normalizado
-   (minúsculas, sin LaTeX, sin números, espacios colapsados).
+3. Similitud de **prosa** > 0.8 **[Decisión R9]**: ratio de `difflib.SequenceMatcher` sobre el texto
+   normalizado del enunciado (minúsculas, espacios colapsados) **tras quitar** los fragmentos `$…$` y
+   las fórmulas en texto plano (todo token con dígitos, operadores, `^` o una sola letra). Solo se
+   aplica si el enunciado normalizado conserva **≥ 8 palabras**; el umbral 0.8 no cambia. Motivo: los
+   enunciados EvAU son formulaicos ("Calcula la derivada de la función…") y la regla tal como estaba
+   escrita marcaba como copia casi cualquier ejercicio del mismo tipo; lo que identifica a un ejercicio
+   es su expresión (reglas 1 y 2), no la fórmula del enunciado.
+
+Reintentos **[R24]**: "regenerar máx. 3" = generación inicial + hasta 3 regeneraciones
+(`MAX_INTENTOS = 4`), coherente con "compilar máx. 2" = 2 reintentos. Un ejercicio que sigue fallando
+se descarta y la tarjeta lo dice. Un reemplazo debe mantener la dificultad planificada.
+
+**Referencias del banco [R23]**: `get_referencias` (repositorio de memoria) devuelve los ejercicios
+con `fuente="banco_ejercicios"` (seed; ignora los `generado`) de los conceptos pedidos. Las lee la
+anti-copia desde la fase 4, no solo las importadas en la fase 6. Una fila sin dificultad/tiempo se
+trata como dato corrupto del grafo (falla la lectura, no se ignora en silencio).
+
+**Mapeo de tipos [R22]**: `TipoEjercicioDoc` se mapea 1:1 a `TipoEjercicio`; el valor
+`INTEGRAL_DEFINIDA` se añade al enum del dominio (spec 01 §2.1.2).
 
 ## A10. Importación de referencias
 ```python
@@ -390,6 +456,11 @@ class WsEvent(BaseModel):
     data: dict[str, Any] = {}
     timestamp: datetime
 ```
+`GET /api/v2/documents` admite `q` (título y concepto), `tipo` y `conversation_id` **[R27]**
+(solo los documentos generados en esa conversación, vía `:GENERO`; consulta Cypher parametrizada,
+más recientes primero). Cada elemento de la lista incluye `verificacion` (`total`, `verificados`,
+`descartados`) y los conceptos, de modo que la UI pinta tarjetas y estado sin pedir cada detalle.
+
 Evento adicional `llm.unavailable` (`{proveedor, motivo, alternativa: "lmstudio" | None}`) para el aviso de respaldo de §A1.1.
 `tool.*` llevan `{nombre, etiqueta}` con la etiqueta legible en español ("Verificando con SymPy (3/5)…").
 
@@ -419,10 +490,10 @@ proveedor: al cambiar de proveedor se vuelven a elegir en Ajustes.
 ## A13. Checklist v2
 - [ ] `AgentLLM` + `OpenAICompatibleLLM` (NVIDIA y LM Studio): streaming, herramientas, salida estructurada con respaldo, visión, límite de ritmo, chequeo de capacidades, consumo.
 - [ ] Notación española verificada contra el corpus + tests de ida y vuelta.
-- [ ] Modelos A3 con reglas de contenido y tests.
-- [ ] Verificación A4 por tipo, con timeout real.
-- [ ] Plantillas + `TectonicCompiler` + `DocumentStore`.
-- [ ] Herramientas A8, anti-copia A9, importación A10, esquemas A11.
+- [x] Modelos A3 con reglas de contenido y tests.
+- [x] Verificación A4 por tipo, con timeout real.
+- [x] Plantillas + `TectonicCompiler` + `DocumentStore` (fase 4).
+- [ ] Herramientas A8 (`generar_documento` hecha en la fase 4; `buscar_referencias` en la fase 6), anti-copia A9 (hecha; usa el banco del seed), importación A10 (fase 6), esquemas A11 (documentos hechos).
 
 ---
 
