@@ -6,10 +6,10 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from mathtutor.agent.wiring import build_v2_services
+from mathtutor.api.origin_guard import OriginGuardMiddleware
 from mathtutor.api.routes.v2 import (
     conversations_router,
     documents_router,
@@ -64,14 +64,9 @@ def create_app() -> FastAPI:
         redoc_url="/redoc" if settings.app_env != "production" else None,
     )
 
-    # CORS
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=["*"] if settings.app_env == "development" else [],
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
-    )
+    # Sin CORS: la interfaz se sirve desde el mismo origen. Las escrituras y los WebSocket con
+    # un ``Origin`` ajeno se rechazan (R31): otra web no puede manejar la API local.
+    app.add_middleware(OriginGuardMiddleware)
 
     # Routers
     register_error_handlers(app)

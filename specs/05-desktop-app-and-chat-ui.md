@@ -184,6 +184,13 @@ MathTutor.exe (PyInstaller, un proceso Python)
 ### 6.2 Seguridad local **[Propuesta]**
 - FastAPI y Neo4j escuchan solo en `127.0.0.1`. La API exige un token aleatorio por sesión que la
   ventana pywebview inyecta (evita que otras webs locales llamen a la API).
+- **Sin CORS y con comprobación de `Origin` [R31, hecho en la fase 4]**: la interfaz se sirve desde el
+  mismo origen que la API, así que no hay `CORSMiddleware` (ni comodín ni credenciales). El
+  middleware `api/origin_guard.py` rechaza con 403 (`FORBIDDEN_ORIGIN`) toda petición HTTP que no sea
+  `GET`/`HEAD`/`OPTIONS` y todo WebSocket cuyo `Origin` exista y no sea el de la propia petición
+  (esquema + `Host`, con el puerto por defecto normalizado); `Origin: null` también se rechaza. Las
+  peticiones sin `Origin` (CLI, scripts, tests) pasan. El token de sesión de arriba sigue pendiente
+  (fase 7).
 - Sin telemetría.
 
 ---
