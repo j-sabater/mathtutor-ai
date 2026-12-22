@@ -171,6 +171,8 @@ def _ejercicio(
         "dificultad": ej.dificultad,
         "enunciado": s.texto(f"{campo}.enunciado", ej.enunciado),
         "objetivo": s.mate(f"{campo}.objetivo_latex", ej.objetivo_latex, opcional=True),
+        # R28a: si el enunciado ya trae su fórmula ($…$), el PDF de enunciados no la repite.
+        "objetivo_en_enunciado": "$" in ej.enunciado,
         "planteamiento": [
             s.mate(f"{campo}.planteamiento_latex[{i}]", p)
             for i, p in enumerate(ej.planteamiento_latex)

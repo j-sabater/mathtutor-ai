@@ -203,7 +203,9 @@ class EjemploResuelto(BaseModel):
   difícil con reparto **1 fácil, 1 medio, 3 difíciles** (fácil = dificultad 1–2, medio = 3,
   difícil = 4–5). Para N ≠ 5 **[Propuesta]**: `fácil = max(1, round(0.2·N))`, `medio = max(1, round(0.2·N))`,
   `difícil = N − fácil − medio`; para N ≤ 2, el reparto lo decide el encargo.
-- **PDF de enunciados**: solo enunciados; sin dificultad, sin "por qué", sin soluciones.
+- **PDF de enunciados**: solo enunciados; sin dificultad, sin "por qué", sin soluciones. La fórmula
+  `objetivo_latex` se muestra en display solo si el texto del enunciado no trae ya una fórmula `$…$`
+  (R28a: evita el duplicado; el PDF de soluciones la muestra siempre).
 - **PDF de soluciones**: enunciado + todos los pasos verificados + dificultad (1–5) + línea "por qué".
 - **Apuntes**: tantas páginas como hagan falta; idea clave, procedimiento, errores típicos de la alumna
   (cada uno con ejemplo del error y su corrección), 2 ejemplos resueltos, ≥ 3 ejercicios de práctica con
@@ -242,7 +244,11 @@ async def verificar_ejercicio(ej: EjercicioGenerado, sympy: SymPyToolProtocol,
   **incorrecto** (no equivalente a lo correcto) y que `correccion_latex` es correcta. Si el "error" resulta
   ser correcto, se regenera. En el PDF el ejemplo erróneo va marcado como tal (tachado o con ✗).
 - Prosa (`explicacion`, `idea_clave`, texto de `errores_tipicos`) no se verifica y se marca en el PDF
-  (spec 05 §9.5). **Todo fragmento matemático**, en cualquier campo, pasa por un tokenizador con
+  (spec 05 §9.5). El **`procedimiento`** de los apuntes (fórmulas generales `latex` y su
+  `explicacion`) tampoco se verifica: son reglas generales que SymPy no puede confirmar como un
+  ejercicio concreto. La sección "Procedimiento" lleva siempre la nota "Fórmulas generales y texto
+  no verificados por SymPy", aunque las explicaciones estén vacías (R32; RN-10 se cumple porque
+  ningún resultado sin verificar aparece sin marcar). **Todo fragmento matemático**, en cualquier campo, pasa por un tokenizador con
   **lista blanca** de secuencias de control y entornos (R15; sustituye a "RV-04 sobre `$…$`" y a
   cualquier lista de prohibidos, que en TeX no se puede hacer segura):
   - permitidos: operadores y funciones matemáticas, letras griegas, relaciones, flechas, `\frac`,

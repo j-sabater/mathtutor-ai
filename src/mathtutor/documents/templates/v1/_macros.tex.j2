@@ -2,7 +2,7 @@
 \BLOCK{ macro prosa(texto) }\VAR{ texto } \textit{(texto explicativo no verificado)}\BLOCK{ endmacro }
 \BLOCK{ macro enunciado(ej) }
 \textbf{Ejercicio \VAR{ ej.num }.} \VAR{ ej.enunciado }
-\BLOCK{ if ej.objetivo }
+\BLOCK{ if ej.objetivo and not ej.objetivo_en_enunciado }
 \[ \VAR{ ej.objetivo } \]
 \BLOCK{ endif }
 \BLOCK{ endmacro }

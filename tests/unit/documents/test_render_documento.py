@@ -398,3 +398,35 @@ def test_caracteres_especiales_escapados() -> None:
     assert escape_latex("% & # _ { } ~ ^ \\ $") == (
         "\\% \\& \\# \\_ \\{ \\} \\textasciitilde{} \\textasciicircum{} \\textbackslash{} \\$"
     )
+
+
+# ── R28a: objetivo en el PDF de enunciados ─────────────────────────────
+
+
+def test_enunciados_omiten_objetivo_si_el_enunciado_tiene_formula() -> None:
+    # _ej(): el enunciado ya lleva $f(x)=\sin(x^{2})$; el objetivo sería un duplicado.
+    r = render_documento(_serie(), [_ver(), _ver()], FECHA)
+    enunciados = _tex(r, "enunciados")
+    assert "\\frac{d}{dx}" not in enunciados
+    # El PDF de soluciones no cambia: sigue mostrando el objetivo.
+    assert "\\frac{d}{dx}" in _tex(r, "soluciones")
+
+
+def test_enunciados_muestran_objetivo_si_el_enunciado_no_tiene_formula() -> None:
+    ej = _ej(enunciado="Calcula la derivada de la función siguiente.")
+    t = _tex(render_documento(_serie(ejercicios=[ej]), [_ver()], FECHA), "enunciados")
+    assert "\\[ \\frac{d}{dx}" in t
+
+
+# ── R32: el procedimiento de los apuntes no está verificado ────────────
+
+
+def test_procedimiento_marcado_no_verificado_aunque_no_tenga_explicacion() -> None:
+    apuntes = _apuntes().model_copy(
+        update={"procedimiento": [PasoSolucion(latex="(x^{2})'=2x", explicacion="")]}
+    )
+    t = _tex(render_documento(apuntes, [_ver()] * 6, FECHA), "unico")
+    seccion = t.split("\\section*{Procedimiento}", 1)[1].split("\\section*", 1)[0]
+    assert "no verificad" in seccion
+    assert "SymPy" in seccion
+    assert "(x^{2})'=2x" in seccion
