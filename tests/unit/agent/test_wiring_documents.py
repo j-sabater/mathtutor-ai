@@ -97,3 +97,23 @@ def test_generation_shares_the_given_store(tmp_path: Path) -> None:
     )
     assert gen._store is store  # noqa: SLF001
     gen._resolver_runner()[0].close()  # noqa: SLF001
+
+
+def test_compile_timeouts_from_settings(tmp_path: Path) -> None:
+    s = _settings(tmp_path, compile_timeout_seconds=45.0, compile_timeout_first_run_seconds=400.0)
+    gen = build_document_generation(
+        s,
+        llm_factory=AgentLLMFactory(s, _fake={OVERRIDE: FakeAgentLLM()}),
+        memory=InMemoryMemoryRepository(),
+        clock=SystemClock(),
+        templates=PromptTemplatesV2(),
+    )
+    assert gen._compile_timeout == 45.0  # noqa: SLF001
+    assert isinstance(gen._compiler, TectonicCompiler)  # noqa: SLF001
+    assert gen._compiler._first_run_timeout == 400.0  # noqa: SLF001
+
+
+def test_compile_timeout_defaults_r30() -> None:
+    s = Settings(_env_file=None)
+    assert s.compile_timeout_seconds == 60.0
+    assert s.compile_timeout_first_run_seconds == 300.0

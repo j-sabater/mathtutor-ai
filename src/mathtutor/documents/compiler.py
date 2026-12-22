@@ -162,6 +162,24 @@ def _contar_paginas(pdf: bytes) -> int:
     return len(PdfReader(io.BytesIO(pdf)).pages)
 
 
+def _cache_vacia(cache_dir: Path) -> bool:
+    """``True`` si la caché no existe, está vacía o no se puede leer."""
+    try:
+        with os.scandir(cache_dir) as entradas:
+            return next(entradas, None) is None
+    except OSError:
+        return True
+
+
+def compile_timeout(cache_dir: Path, *, normal_s: float, first_run_s: float) -> float:
+    """Timeout de una compilación (ruling R30).
+
+    La primera compilación descarga los paquetes de Tectonic (~90 s): si la caché falta o está
+    vacía se usa ``first_run_s``; si no, ``normal_s``. Nunca baja de ``normal_s``.
+    """
+    return max(normal_s, first_run_s) if _cache_vacia(cache_dir) else normal_s
+
+
 class TectonicCompiler:
     """Compila ``.tex`` con el binario Tectonic."""
 
@@ -171,6 +189,7 @@ class TectonicCompiler:
         cache_dir: Path,
         *,
         allowed_preambles: frozenset[str] | None = None,
+        first_run_timeout_s: float | None = None,
     ) -> None:
         """Crea el compilador.
 
@@ -179,12 +198,15 @@ class TectonicCompiler:
             cache_dir: Caché de paquetes de Tectonic (``TECTONIC_CACHE_DIR``).
             allowed_preambles: Preámbulos admitidos (espacios normalizados); ``None`` usa
                 el de las plantillas v1.
+            first_run_timeout_s: Timeout mientras la caché falta o está vacía (primera
+                compilación, R30); ``None`` usa siempre el ``timeout_s`` de ``compile``.
         """
         self._allowed = (
             allowed_preambles if allowed_preambles is not None else frozenset({preambulo_v1()})
         )
         self._binary = binary
         self._cache_dir = cache_dir
+        self._first_run_timeout = first_run_timeout_s
 
     def _resolver_binario(self) -> str | None:
         if self._binary is not None:
@@ -198,7 +220,8 @@ class TectonicCompiler:
 
         Args:
             tex: Documento LaTeX completo.
-            timeout_s: Tiempo máximo; al vencer se mata el grupo de procesos.
+            timeout_s: Tiempo máximo; al vencer se mata el grupo de procesos. Con la caché
+                fría se usa ``first_run_timeout_s`` si es mayor (R30).
 
         Returns:
             ``CompiledPdf`` o ``CompileError`` (``NOT_INSTALLED``, ``TIMEOUT``, ``LATEX``).
@@ -210,6 +233,13 @@ class TectonicCompiler:
         if binario is None:
             return Failure(
                 CompileError(code="NOT_INSTALLED", log="No se encontró el binario de Tectonic.")
+            )
+        if self._first_run_timeout is not None:
+            timeout_s = await asyncio.to_thread(
+                compile_timeout,
+                self._cache_dir,
+                normal_s=timeout_s,
+                first_run_s=self._first_run_timeout,
             )
         try:
             self._cache_dir.mkdir(parents=True, exist_ok=True)

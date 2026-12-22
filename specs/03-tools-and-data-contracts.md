@@ -308,6 +308,10 @@ class TectonicCompiler:  # binario tectonic incluido; caché de paquetes offline
     y los permitidos son un parámetro del constructor: una plantilla nueva (otra versión) añade el suyo.
 - Tectonic se busca en `PATH` (o en la ruta configurada), con `-X compile --untrusted`; se mata el
   árbol de procesos al vencer `timeout_s` o al cancelar el turno.
+- **Timeout [R30]**: `compile_timeout_seconds` (60 s) normalmente; `compile_timeout_first_run_seconds`
+  (300 s) mientras la caché de paquetes (`app_data_dir/tectonic-cache`) falta o está vacía, porque la
+  primera compilación descarga el bundle (~90 s). `TectonicCompiler(…, first_run_timeout_s=…)` decide
+  en cada `compile` con `compile_timeout(cache_dir, normal_s, first_run_s)`; nunca baja del normal.
 
 ## A6. Almacén de documentos
 ```python
@@ -485,6 +489,8 @@ class Settings(BaseSettings):
     documents_root: Path | None = None            # carpeta elegida (spec 05 §9.6)
     app_data_dir: Path                            # %LOCALAPPDATA%\MathTutor en Windows
     tectonic_binary: Path | None = None
+    compile_timeout_seconds: float = 60.0         # R30: compilación con la caché de Tectonic caliente
+    compile_timeout_first_run_seconds: float = 300.0  # R30: caché vacía o inexistente (primera vez)
     briefing_variant: Literal["grafo", "log_plano"] = "grafo"   # experimento spec 04
     llm_override: str | None = None               # MATHTUTOR_LLM="fake:<guion.json>"; solo con app_env="test" (spec 04 §A2.2)
 ```

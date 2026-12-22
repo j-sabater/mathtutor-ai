@@ -13,7 +13,12 @@ import pytest
 from returns.result import Failure, Success
 from tests.fakes.compiler import FakeLatexCompiler, minimal_pdf
 
-from mathtutor.documents.compiler import CompileError, TectonicCompiler, preambulo_v1
+from mathtutor.documents.compiler import (
+    CompileError,
+    TectonicCompiler,
+    compile_timeout,
+    preambulo_v1,
+)
 
 pytestmark = [
     pytest.mark.asyncio,
@@ -311,3 +316,38 @@ async def test_sin_begin_document_rechazado(tmp_path: Path) -> None:
     assert isinstance(r, Failure)
     assert "begin{document}" in r.failure().log
     assert not marca.exists()
+
+
+# ── Timeout de la primera compilación (R30) ────────────────────────────
+
+
+async def test_compile_timeout_primera_vez_si_la_cache_falta_o_esta_vacia(tmp_path: Path) -> None:
+    cache = tmp_path / "cache"
+    assert compile_timeout(cache, normal_s=60, first_run_s=300) == 300  # no existe
+    cache.mkdir()
+    assert compile_timeout(cache, normal_s=60, first_run_s=300) == 300  # vacía
+    (cache / "bundle").write_bytes(b"x")
+    assert compile_timeout(cache, normal_s=60, first_run_s=300) == 60  # ya caliente
+
+
+async def test_compile_timeout_nunca_baja_del_normal(tmp_path: Path) -> None:
+    assert compile_timeout(tmp_path / "no", normal_s=90, first_run_s=30) == 90
+
+
+async def test_cache_fria_usa_el_timeout_de_primera_vez(tmp_path: Path) -> None:
+    binario = _script(tmp_path, "sleep 1\nexit 1\n")
+    comp = TectonicCompiler(binario, tmp_path / "cache", first_run_timeout_s=30)
+    r = await comp.compile(TEX_OK, timeout_s=0.3)
+    assert isinstance(r, Failure)
+    assert r.failure().code == "LATEX"  # no TIMEOUT: con la caché fría el margen es 30 s
+
+
+async def test_cache_caliente_usa_el_timeout_normal(tmp_path: Path) -> None:
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    (cache / "bundle").write_bytes(b"x")
+    binario = _script(tmp_path, "sleep 5\nexit 1\n")
+    comp = TectonicCompiler(binario, cache, first_run_timeout_s=30)
+    r = await comp.compile(TEX_OK, timeout_s=0.3)
+    assert isinstance(r, Failure)
+    assert r.failure().code == "TIMEOUT"

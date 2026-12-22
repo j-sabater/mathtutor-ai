@@ -62,6 +62,9 @@ class Settings(BaseSettings):
     # ── Documentos / PDF (Fase 4) ───────────────────────────────────────
     tectonic_binary: Path | None = None  # None → se busca "tectonic" en PATH
     documents_root: Path | None = None  # carpeta elegida por el tutor (config.json lo sobreescribe)
+    # R30: la primera compilación descarga paquetes de Tectonic; con la caché fría el margen sube.
+    compile_timeout_seconds: float = 60.0
+    compile_timeout_first_run_seconds: float = 300.0
 
 
 settings = Settings()

@@ -92,12 +92,17 @@ def build_document_generation(
     return DocumentGeneration(
         llm_factory,
         sympy or Latex2SymPyTool(timeout_seconds=settings.sympy_timeout_seconds),
-        TectonicCompiler(settings.tectonic_binary, datos / "tectonic-cache"),
+        TectonicCompiler(
+            settings.tectonic_binary,
+            datos / "tectonic-cache",
+            first_run_timeout_s=settings.compile_timeout_first_run_seconds,
+        ),
         store or build_document_store(settings),
         memory,
         clock,
         templates,
         sympy_timeout_s=settings.sympy_timeout_seconds,
+        compile_timeout_s=settings.compile_timeout_seconds,
         temperature=settings.llm_temperature_generation,
         briefing_variant=settings.briefing_variant,
     )
