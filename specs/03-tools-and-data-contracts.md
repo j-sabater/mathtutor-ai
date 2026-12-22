@@ -325,7 +325,8 @@ class StoredFile(BaseModel):
 class DocumentStore(Protocol):
     def root(self) -> Path | None: ...                                    # None = sin carpeta elegida
     async def save(self, tipo: TipoDocumento, titulo: str, fecha: date,
-                   pdfs: dict[str, CompiledPdf]) -> Result[list[StoredFile], StoreError]: ...
+                   pdfs: dict[str, CompiledPdf], *, raiz: Path | None = None
+                   ) -> Result[list[StoredFile], StoreError]: ...           # raiz None = la actual
     def resolve(self, f: StoredFile, raiz: str) -> Path: ...
     async def check(self, f: StoredFile, raiz: str) -> Literal["ok", "no_encontrado", "modificado"]: ...
     async def move_root(self, nueva: Path, archivos: list[str]) -> Result[list[str], StoreError]: ...
@@ -336,6 +337,13 @@ simultáneos con el mismo nombre no se pisan, la colisión pasa a ` (2)`, ` (3)`
 falla se borra el archivo reclamado. Un corte a mitad de escritura puede dejar un PDF truncado que el
 grafo no referencia (y `check` lo marcaría `modificado`). El sufijo ` (n)` respeta el máximo de 120
 caracteres.
+
+**Raíz explícita en la saga [I-3]**: la generación captura la raíz al empezar (`ctx.raiz`, tras la
+sonda de escritura) y la pasa a `save(…, raiz=)` y a `remove(files, raiz=)` (la extensión de saga
+`DocumentStoreSaga`); la misma raíz va a `raiz_documentos`. Si el tutor cambia la carpeta mientras se
+genera, el documento queda completo en la carpeta de partida (como con "Dejarlos") y la compensación
+nunca borra en la carpeta nueva. No hace falta un cerrojo con el cambio de carpeta: `move_root` solo
+mueve documentos que ya están en el grafo, y un documento cuyo nodo falla no llega a estarlo.
 
 `move_root` mueve **solo** las rutas relativas indicadas (los PDFs de la app que el grafo tiene en
 la raíz actual), nunca recorre la carpeta ni sobrescribe, y devuelve las movidas; con `[]` solo

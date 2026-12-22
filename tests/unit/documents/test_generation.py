@@ -26,7 +26,7 @@ from mathtutor.agent.tools.sympy_runner import SymPyProcessRunner
 from mathtutor.agent.tools.sympy_tool import Latex2SymPyTool
 from mathtutor.core.clock import FixedClock
 from mathtutor.core.config import Settings
-from mathtutor.documents.compiler import CompileError
+from mathtutor.documents.compiler import CompiledPdf, CompileError
 from mathtutor.documents.generation import (
     MAX_CARACTERES_LATEX,
     MAX_INTENTOS,
@@ -797,3 +797,90 @@ async def test_codigos_existentes_no_cambian_el_camino_feliz(tmp_path: Path) -> 
     env = _Env(tmp_path)
     env.llm.script_structured(_serie())
     assert isinstance(await env.run(), Success)
+
+
+# ── Cambio de carpeta durante la generación (I-3) ──────────────────────
+
+
+class _CompiladorQueCambiaLaCarpeta(FakeLatexCompiler):
+    """Cambia la raíz del almacén (como Ajustes → "Dejarlos") en la primera compilación."""
+
+    def __init__(self, store: FileDocumentStore, nueva: Path) -> None:
+        super().__init__()
+        self.store = store
+        self.nueva = nueva
+
+    async def compile(
+        self, tex: str, *, timeout_s: float = 60.0
+    ) -> Result[CompiledPdf, CompileError]:
+        if not self.llamadas:
+            assert isinstance(await self.store.move_root(self.nueva, []), Success)
+        return await super().compile(tex, timeout_s=timeout_s)
+
+
+async def test_cambio_de_carpeta_al_compilar_guarda_en_la_raiz_registrada(
+    tmp_path: Path,
+) -> None:
+    nueva = tmp_path / "nueva"
+    store = FileDocumentStore(tmp_path / "docs", tmp_path / "tex")
+    compiler = _CompiladorQueCambiaLaCarpeta(store, nueva)
+    env = _Env(tmp_path, store=store, compiler=compiler)
+    env.llm.script_structured(_serie())
+
+    r = await env.run()
+
+    assert isinstance(r, Success), r
+    doc = r.unwrap().documento
+    assert store.root() == nueva  # el cambio se aplicó
+    # Los PDFs están donde dice el grafo: la raíz con la que empezó la generación.
+    assert doc.raiz_documentos == str(env.docs)
+    for f in doc.archivos:
+        assert (env.docs / f.ruta_relativa).is_file()
+        assert not (nueva / f.ruta_relativa).exists()
+
+
+class _RepoQueCambiaLaCarpetaYFalla(InMemoryMemoryRepository):
+    """Cambia la raíz justo antes de escribir el nodo y después falla (compensación)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.store: FileDocumentStore | None = None
+        self.nueva: Path | None = None
+
+    async def create_documento(
+        self,
+        d: Documento,
+        conversacion_id: str,
+        conceptos: list[str],
+        patrones: list[str],
+        version_de: str | None,
+    ) -> Result[Documento, GraphError]:
+        assert self.store is not None and self.nueva is not None
+        assert isinstance(await self.store.move_root(self.nueva, []), Success)
+        return Failure(GraphError(code="DB_ERROR", message="Neo4j caído", operation="x"))
+
+
+async def test_cambio_de_carpeta_antes_del_grafo_no_borra_en_la_nueva_raiz(
+    tmp_path: Path,
+) -> None:
+    nueva = tmp_path / "nueva"
+    (nueva / "Ejercicios").mkdir(parents=True)
+    ajenos = [
+        nueva / "Ejercicios" / "2026-12-21 Regla de la cadena - enunciados.pdf",
+        nueva / "Ejercicios" / "2026-12-21 Regla de la cadena - soluciones.pdf",
+    ]
+    for p in ajenos:  # documentos anteriores que se quedaron en la nueva carpeta
+        p.write_bytes(b"anterior")
+    repo = _RepoQueCambiaLaCarpetaYFalla()
+    store = FileDocumentStore(tmp_path / "docs", tmp_path / "tex")
+    repo.store, repo.nueva = store, nueva
+    env = _Env(tmp_path, repo=repo, store=store)
+    env.llm.script_structured(_serie())
+
+    r = await env.run()
+
+    assert isinstance(r, Failure) and r.failure().code == "GRAPH"
+    assert store.root() == nueva
+    assert [p.read_bytes() for p in ajenos] == [b"anterior", b"anterior"]  # intactos
+    assert env.pdfs() == []  # la compensación borró en la raíz donde se guardó
+    assert env.tex_files() == []

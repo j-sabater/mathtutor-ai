@@ -862,7 +862,11 @@ class DocumentGeneration:
         """Saga: PDFs → ``.tex`` → nodo; si falla un paso, se borra lo escrito."""
         documento_id = generate_id()
         try:
-            guardado = await self._store.save(ctx.encargo.tipo, doc.titulo, ctx.fecha, pdfs)
+            # La raíz capturada al empezar (I-3): si el tutor cambia la carpeta durante la
+            # generación, PDFs, registro (raiz_documentos) y compensación usan la misma.
+            guardado = await self._store.save(
+                ctx.encargo.tipo, doc.titulo, ctx.fecha, pdfs, raiz=ctx.raiz
+            )
         except Exception as exc:
             logger.exception("store_save_error")
             return Failure(GenerationError(code="STORE", message=f"Error al guardar: {exc}"))
@@ -890,7 +894,7 @@ class DocumentGeneration:
             logger.exception("store_save_tex_error")
             problema_tex = f"{type(exc).__name__}: {exc}"
         if problema_tex is not None:
-            await self._compensar(archivos, documento_id)
+            await self._compensar(archivos, documento_id, ctx.raiz)
             return Failure(
                 GenerationError(
                     code="STORE", message=f"No se pudo guardar el .tex ({problema_tex})"
@@ -912,15 +916,15 @@ class DocumentGeneration:
             if isinstance(creado, Success):
                 return Success(creado.unwrap())
             detalle = f"{creado.failure().code}: {creado.failure().message}"
-        await self._compensar(archivos, documento_id)
+        await self._compensar(archivos, documento_id, ctx.raiz)
         return Failure(
             GenerationError(code="GRAPH", message=f"No se pudo guardar en el grafo ({detalle})")
         )
 
-    async def _compensar(self, archivos: list[StoredFile], documento_id: str) -> None:
-        """Borra los PDFs y el ``.tex`` escritos; los fallos se registran, nunca se lanzan."""
+    async def _compensar(self, archivos: list[StoredFile], documento_id: str, raiz: Path) -> None:
+        """Borra los PDFs (de ``raiz``) y el ``.tex``; los fallos se registran, nunca se lanzan."""
         try:
-            r = await self._store.remove(archivos)
+            r = await self._store.remove(archivos, raiz=raiz)
             if isinstance(r, Failure):
                 logger.error("saga_remove_failed", error=r.failure().message)
         except Exception:

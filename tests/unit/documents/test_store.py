@@ -440,3 +440,27 @@ async def test_check_writable_carpeta_de_solo_lectura(tmp_path: Path) -> None:
         raiz.chmod(0o700)
 
     assert isinstance(r, Failure) and r.failure().code == "NOT_WRITABLE"
+
+
+async def test_save_y_remove_con_raiz_explicita_ignoran_la_actual(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    otra = tmp_path / "otra"
+    otra.mkdir()
+    f = (await store.save("apuntes", "X", FECHA, {"unico": _pdf()}, raiz=otra)).unwrap()[0]
+    assert (otra / f.ruta_relativa).is_file()
+    assert not (tmp_path / "docs" / f.ruta_relativa).exists()
+    # Un archivo homónimo en la raíz actual no se toca al compensar en ``otra``.
+    (tmp_path / "docs" / "Apuntes").mkdir(parents=True)
+    (tmp_path / "docs" / f.ruta_relativa).write_bytes(b"del tutor")
+    assert await store.remove([f], raiz=otra) == Success(1)
+    assert not (otra / f.ruta_relativa).exists()
+    assert (tmp_path / "docs" / f.ruta_relativa).read_bytes() == b"del tutor"
+
+
+async def test_save_con_raiz_explicita_sin_raiz_actual(tmp_path: Path) -> None:
+    otra = tmp_path / "otra"
+    otra.mkdir()
+    r = await _store(tmp_path, con_raiz=False).save(
+        "apuntes", "X", FECHA, {"unico": _pdf()}, raiz=otra
+    )
+    assert isinstance(r, Success)

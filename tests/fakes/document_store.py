@@ -40,9 +40,15 @@ class FakeDocumentStore:
         return self._root
 
     async def save(
-        self, tipo: TipoDocumento, titulo: str, fecha: date, pdfs: dict[str, CompiledPdf]
+        self,
+        tipo: TipoDocumento,
+        titulo: str,
+        fecha: date,
+        pdfs: dict[str, CompiledPdf],
+        *,
+        raiz: Path | None = None,
     ) -> Result[list[StoredFile], StoreError]:
-        if self._root is None:
+        if (raiz if raiz is not None else self._root) is None:
             return Failure(StoreError(code="NO_ROOT"))
         if self.fail_save is not None:
             return Failure(self.fail_save)
@@ -90,7 +96,9 @@ class FakeDocumentStore:
         self.logs[documento_id] = log
         return Success(None)
 
-    async def remove(self, files: list[StoredFile]) -> Result[int, StoreError]:
+    async def remove(
+        self, files: list[StoredFile], *, raiz: Path | None = None
+    ) -> Result[int, StoreError]:
         self.removed.extend(files)
         borrados = 0
         for f in files:

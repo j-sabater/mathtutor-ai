@@ -63,8 +63,16 @@ class DocumentStore(Protocol):
     def root(self) -> Path | None: ...
 
     async def save(
-        self, tipo: TipoDocumento, titulo: str, fecha: date, pdfs: dict[str, CompiledPdf]
-    ) -> Result[list[StoredFile], StoreError]: ...
+        self,
+        tipo: TipoDocumento,
+        titulo: str,
+        fecha: date,
+        pdfs: dict[str, CompiledPdf],
+        *,
+        raiz: Path | None = None,
+    ) -> Result[list[StoredFile], StoreError]:
+        """Guarda en ``raiz`` (la de la generación) o, sin ella, en la raíz actual."""
+        ...
 
     def resolve(self, f: StoredFile, raiz: str) -> Path: ...
 
@@ -84,7 +92,11 @@ class DocumentStoreSaga(DocumentStore, Protocol):
         self, documento_id: str, tex: dict[str, str]
     ) -> Result[list[str], StoreError]: ...
 
-    async def remove(self, files: list[StoredFile]) -> Result[int, StoreError]: ...
+    async def remove(
+        self, files: list[StoredFile], *, raiz: Path | None = None
+    ) -> Result[int, StoreError]:
+        """Borra ``files`` de ``raiz`` (donde los guardó la saga) o de la raíz actual."""
+        ...
 
     async def remove_tex(self, documento_id: str) -> Result[None, StoreError]: ...
 
@@ -193,14 +205,26 @@ class FileDocumentStore:
 
     # ── PDFs ────────────────────────────────────────────────────────────
     async def save(
-        self, tipo: TipoDocumento, titulo: str, fecha: date, pdfs: dict[str, CompiledPdf]
+        self,
+        tipo: TipoDocumento,
+        titulo: str,
+        fecha: date,
+        pdfs: dict[str, CompiledPdf],
+        *,
+        raiz: Path | None = None,
     ) -> Result[list[StoredFile], StoreError]:
-        if self._root is None:
+        """Guarda los PDFs en ``raiz`` o, sin ella, en la raíz actual.
+
+        La saga de generación pasa la raíz que capturó al empezar: si el tutor cambia la carpeta
+        mientras tanto, los archivos van donde dirá el grafo (``raiz_documentos``).
+        """
+        destino = raiz if raiz is not None else self._root
+        if destino is None:
             return Failure(StoreError(code="NO_ROOT", message="No hay carpeta de documentos"))
         desconocidas = [k for k in pdfs if k not in _VARIANTES]
         if desconocidas or not pdfs:
             return Failure(StoreError(code="IO", message=f"Variantes no válidas: {desconocidas}"))
-        return await asyncio.to_thread(self._save_sync, self._root, tipo, titulo, fecha, pdfs)
+        return await asyncio.to_thread(self._save_sync, destino, tipo, titulo, fecha, pdfs)
 
     def _save_sync(
         self,
@@ -269,13 +293,19 @@ class FileDocumentStore:
         except OSError:
             return "no_encontrado"
 
-    async def remove(self, files: list[StoredFile]) -> Result[int, StoreError]:
-        """Borra los PDFs indicados (saga); idempotente. Devuelve cuántos existían."""
+    async def remove(
+        self, files: list[StoredFile], *, raiz: Path | None = None
+    ) -> Result[int, StoreError]:
+        """Borra los PDFs indicados (saga); idempotente. Devuelve cuántos existían.
+
+        ``raiz``: donde se guardaron (la saga pasa la misma que a ``save``); sin ella, la actual.
+        """
         if not files:
             return Success(0)
-        if self._root is None:
+        origen = raiz if raiz is not None else self._root
+        if origen is None:
             return Failure(StoreError(code="NO_ROOT", message="No hay carpeta de documentos"))
-        return await asyncio.to_thread(self._remove_sync, self._root, files)
+        return await asyncio.to_thread(self._remove_sync, origen, files)
 
     @staticmethod
     def _remove_sync(root: Path, files: list[StoredFile]) -> Result[int, StoreError]:
