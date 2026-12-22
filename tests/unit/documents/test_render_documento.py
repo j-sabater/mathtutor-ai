@@ -430,3 +430,41 @@ def test_procedimiento_marcado_no_verificado_aunque_no_tenga_explicacion() -> No
     assert "no verificad" in seccion
     assert "SymPy" in seccion
     assert "(x^{2})'=2x" in seccion
+
+
+# ── R35: la solución dice de qué es (no repite el enunciado sin resolver) ──
+
+
+def _soluciones(ej: EjercicioGenerado) -> str:
+    return _tex(render_documento(_serie(ejercicios=[ej]), [_ver()], FECHA), "soluciones")
+
+
+def test_solucion_de_derivada_con_notacion_prima() -> None:
+    ej = _ej(enunciado="Deriva $f(x)=x^{2}+x$.", objetivo_latex="x^{2}+x", solucion_latex="2x+1")
+    t = _soluciones(ej)
+    assert "\\textbf{Solución:} \\[ \\left( x^{2}+x \\right)' = 2x+1 \\]" in t
+
+
+def test_solucion_de_derivada_con_objetivo_ya_en_forma_derivada() -> None:
+    t = _soluciones(_ej())
+    assert "\\[ \\frac{d}{dx}\\operatorname{sen}(x^{2}) = 2x\\cos(x^{2}) \\]" in t
+
+
+@pytest.mark.parametrize(
+    ("tipo", "objetivo", "solucion"),
+    [
+        ("integral_definida", "\\int_{0}^{1} x\\,dx", "\\frac{1}{2}"),
+        ("calcular_integral", "\\int x\\,dx", "\\frac{x^{2}}{2}"),
+        ("calculo_limite", "\\lim_{x \\to 0} \\frac{x}{x}", "1"),
+    ],
+)
+def test_solucion_igualada_al_objetivo(tipo: str, objetivo: str, solucion: str) -> None:
+    ej = _ej(tipo=tipo, enunciado="Calcula $x$.", objetivo_latex=objetivo, solucion_latex=solucion)
+    assert f"\\textbf{{Solución:}} \\[ {objetivo} = {solucion} \\]" in _soluciones(ej)
+
+
+def test_soluciones_no_repiten_el_objetivo_si_el_enunciado_tiene_formula() -> None:
+    ej = _ej(enunciado="Deriva $f(x)=x^{2}+x$.", objetivo_latex="x^{2}+x", solucion_latex="2x+1")
+    t = _soluciones(ej)
+    # Solo aparece en la línea de la solución, no como fórmula suelta tras el enunciado.
+    assert "\\[ x^{2}+x \\]" not in t

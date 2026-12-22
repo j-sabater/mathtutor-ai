@@ -8,7 +8,7 @@
 \BLOCK{ endmacro }
 \BLOCK{ macro resolucion(ej, con_dificultad) }
 \textbf{Ejercicio \VAR{ ej.num }.}\BLOCK{ if con_dificultad } \textit{(dificultad \VAR{ ej.dificultad }/5)}\BLOCK{ endif } \VAR{ ej.enunciado }
-\BLOCK{ if ej.objetivo }
+\BLOCK{ if ej.objetivo and not ej.objetivo_en_enunciado }
 \[ \VAR{ ej.objetivo } \]
 \BLOCK{ endif }
 \BLOCK{ for p in ej.planteamiento }
@@ -35,6 +35,6 @@
 \end{itemize}
 \BLOCK{ endif }
 \BLOCK{ if ej.solucion }
-\textbf{Solución:} \[ \VAR{ ej.solucion } \]
+\textbf{Solución:} \[ \BLOCK{ if ej.solucion_de }\VAR{ ej.solucion_de } = \BLOCK{ endif }\VAR{ ej.solucion } \]
 \BLOCK{ endif }
 \BLOCK{ endmacro }

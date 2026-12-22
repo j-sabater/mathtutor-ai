@@ -205,8 +205,11 @@ class EjemploResuelto(BaseModel):
   `difícil = N − fácil − medio`; para N ≤ 2, el reparto lo decide el encargo.
 - **PDF de enunciados**: solo enunciados; sin dificultad, sin "por qué", sin soluciones. La fórmula
   `objetivo_latex` se muestra en display solo si el texto del enunciado no trae ya una fórmula `$…$`
-  (R28a: evita el duplicado; el PDF de soluciones la muestra siempre).
+  (R28a: evita el duplicado; la misma regla vale en el PDF de soluciones, R35).
 - **PDF de soluciones**: enunciado + todos los pasos verificados + dificultad (1–5) + línea "por qué".
+  La solución dice qué resuelve (R35): en derivadas `(f)' = f'` (o `\frac{d}{dx}… = …` si el objetivo
+  ya viene así); en integrales, integrales definidas y límites, `objetivo = solución`; en optimización
+  y estudio de función, solo el resultado.
 - **Apuntes**: tantas páginas como hagan falta; idea clave, procedimiento, errores típicos de la alumna
   (cada uno con ejemplo del error y su corrección), 2 ejemplos resueltos, ≥ 3 ejercicios de práctica con
   soluciones al final.

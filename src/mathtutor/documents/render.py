@@ -166,12 +166,13 @@ def _ejercicio(
         }
         for i, p in enumerate(ej.pasos)
     ]
+    objetivo = s.mate(f"{campo}.objetivo_latex", ej.objetivo_latex, opcional=True)
     return {
         "num": num,
         "dificultad": ej.dificultad,
         "enunciado": s.texto(f"{campo}.enunciado", ej.enunciado),
-        "objetivo": s.mate(f"{campo}.objetivo_latex", ej.objetivo_latex, opcional=True),
-        # R28a: si el enunciado ya trae su fórmula ($…$), el PDF de enunciados no la repite.
+        "objetivo": objetivo,
+        # R28a/R35: si el enunciado ya trae su fórmula ($…$), ningún PDF la repite suelta.
         "objetivo_en_enunciado": "$" in ej.enunciado,
         "planteamiento": [
             s.mate(f"{campo}.planteamiento_latex[{i}]", p)
@@ -186,7 +187,25 @@ def _ejercicio(
             for i, a in enumerate(ej.afirmaciones)
         ],
         "solucion": s.mate(f"{campo}.solucion_latex", ej.solucion_latex, opcional=True),
+        "solucion_de": _lado_izquierdo(ej.tipo, objetivo),
     }
+
+
+_IGUALADOS_AL_OBJETIVO = frozenset({"calcular_integral", "integral_definida", "calculo_limite"})
+
+
+def _lado_izquierdo(tipo: str, objetivo: str) -> str:
+    """R35: lo que la solución resuelve, para escribir ``objetivo = solución`` en el PDF.
+
+    En una derivada, ``(f)' = f'`` salvo que el objetivo ya venga como ``\\frac{d}{dx}…``;
+    en integrales y límites, el propio objetivo. Vacío si no hay objetivo o el tipo no se iguala
+    (optimización y estudio de función dan puntos o afirmaciones).
+    """
+    if not objetivo:
+        return ""
+    if tipo == "derivar_funcion":
+        return objetivo if objetivo.startswith("\\frac{d}{dx}") else f"\\left( {objetivo} \\right)'"
+    return objetivo if tipo in _IGUALADOS_AL_OBJETIVO else ""
 
 
 def _procedimiento(s: _Saneador, pasos: list[PasoSolucion]) -> list[dict[str, str]]:

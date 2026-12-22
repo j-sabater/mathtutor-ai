@@ -65,6 +65,15 @@ _DERIVADAS = [
     (5, "e^{2x}", "2e^{2x}"),
 ]
 
+# Paso intermedio (sin simplificar) de cada derivada, para que las soluciones muestren el camino.
+_INTERMEDIOS = {
+    "x^{2}+x": ("2x^{1}+1", "Derivamos cada sumando con la regla de la potencia."),
+    "x^{3}-2x": ("3x^{2}-2 \\cdot 1", "Derivamos cada sumando por separado."),
+    "x^{4}+3x^{2}": ("4x^{3}+3 \\cdot 2x", "Potencias: bajamos el exponente y restamos uno."),
+    r"\sin(x^{2})": (r"\cos(x^{2}) \cdot 2x", "Regla de la cadena: exterior seno, interior x²."),
+    "e^{2x}": (r"e^{2x} \cdot 2", "Regla de la cadena: la derivada de 2x es 2."),
+}
+
 _ENCARGOS: list[dict[str, Any]] = [
     {"tipo": "serie_ejercicios", "encargo": "5 ejercicios de regla de la cadena"},
     {"tipo": "apuntes", "encargo": "Apuntes de la regla de la cadena"},
@@ -73,13 +82,19 @@ _ENCARGOS: list[dict[str, Any]] = [
 
 
 def _ej(dificultad: int, funcion: str, derivada: str) -> EjercicioGenerado:
+    intermedio, porque = _INTERMEDIOS[funcion]
+    pasos = [PasoSolucion(latex=derivada, explicacion="Simplificamos.")]
+    if derivada == "7x":  # el ejercicio estropeado a propósito: SymPy lo rechaza
+        pasos = [PasoSolucion(latex=derivada, explicacion="Derivamos término a término.")]
+    else:
+        pasos.insert(0, PasoSolucion(latex=intermedio, explicacion=porque))
     return EjercicioGenerado(
         tipo="derivar_funcion",
         dificultad=dificultad,
         enunciado=f"Calcula la derivada de $f(x) = {funcion}$.",
         objetivo_latex=funcion,
         solucion_latex=derivada,
-        pasos=[PasoSolucion(latex=derivada, explicacion="Derivamos término a término.")],
+        pasos=pasos,
         conceptos=["DER-02"],
     )
 
