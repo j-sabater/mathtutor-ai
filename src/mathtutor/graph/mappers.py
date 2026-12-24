@@ -27,6 +27,7 @@ from mathtutor.domain.memory import (
     DocumentoEnRaiz,
     DocumentoListado,
     DocumentoResumen,
+    EncargoDocumento,
     EstadoAlumna,
     EstadoLinea,
     EstadoPropuesta,
@@ -244,6 +245,11 @@ def map_record_to_documento_detalle(row: dict[str, Any]) -> DocumentoDetalle:
         plantilla_version=row["plantilla_version"],
         prompt_version=row["prompt_version"],
         verificacion=VerificacionDocumento.model_validate(json.loads(row["verificacion_json"])),
+        encargo=(
+            EncargoDocumento.model_validate_json(row["encargo_json"])
+            if row.get("encargo_json")
+            else None
+        ),
         created_at=_dt(row["created_at"]),
         conversacion_id=row.get("conversacion_id"),
         version_de=row.get("version_de"),

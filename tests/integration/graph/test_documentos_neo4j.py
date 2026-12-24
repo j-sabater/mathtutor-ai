@@ -14,9 +14,11 @@ from mathtutor.domain.entities import Ejercicio, FuenteEjercicio, TipoEjercicio
 from mathtutor.domain.memory import (
     ALUMNA_ID,
     ArchivoDocumento,
+    BloqueEncargo,
     Conversacion,
     Documento,
     EjercicioDocumento,
+    EncargoDocumento,
     TipoDocumentoGrafo,
     Valoracion,
     VerificacionDocumento,
@@ -150,6 +152,23 @@ async def test_create_and_get_documento_with_relations(migrated_driver: AsyncDri
         {"c": "DER-02", "peso": 0.5, "p": False},
         {"c": "DER-03", "peso": 0.5, "p": True},
     ]
+
+
+@pytest.mark.asyncio
+async def test_encargo_se_guarda_y_es_opcional(migrated_driver: AsyncDriver) -> None:
+    repo = await _setup(migrated_driver)
+    encargo = EncargoDocumento(
+        texto="Áreas y volúmenes",
+        n_ejercicios=8,
+        bloques=[BloqueEncargo(descripcion="áreas", n=5), BloqueEncargo(descripcion="$V$", n=3)],
+    )
+    con = _doc().model_copy(update={"encargo": encargo})
+    assert isinstance(await repo.create_documento(con, "c1", ["DER-02"], [], None), Success)
+    sin = _doc(id="d2")  # documentos anteriores a guardar el encargo
+    assert isinstance(await repo.create_documento(sin, "c1", ["DER-02"], [], None), Success)
+
+    assert (await repo.get_documento("d1")).unwrap().encargo == encargo
+    assert (await repo.get_documento("d2")).unwrap().encargo is None
 
 
 @pytest.mark.asyncio

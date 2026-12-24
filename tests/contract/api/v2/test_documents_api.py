@@ -24,9 +24,11 @@ from mathtutor.documents.generation import (
 from mathtutor.documents.store import FileDocumentStore
 from mathtutor.domain.memory import (
     ArchivoDocumento,
+    BloqueEncargo,
     Conversacion,
     Documento,
     DocumentoDetalle,
+    EncargoDocumento,
     Valoracion,
     VarianteArchivo,
     VerificacionDocumento,
@@ -497,6 +499,28 @@ def test_regenerar_lanza_turno_con_version_de(tmp_path: Path) -> None:
     assert fin["ok"] is True and fin["nombre"] == "generar_documento"
     progreso = next(e["data"] for e in eventos if e["type"] == "tool.progress")
     assert progreso["tool_call_id"] == fin["tool_call_id"]
+
+
+def test_regenerar_repite_el_encargo_guardado_con_sus_bloques(tmp_path: Path) -> None:
+    gen = _Generador()
+    env, _ = _env(tmp_path, documents=gen)
+    guardado = EncargoDocumento(
+        texto="Vamos con áreas y volúmenes",
+        bloques=[
+            BloqueEncargo(descripcion="integrales definidas", n=5),
+            BloqueEncargo(descripcion="volúmenes", n=3),
+        ],
+    )
+    env.repo.detalles["doc-serie"] = env.repo.detalles["doc-serie"].model_copy(
+        update={"encargo": guardado}
+    )
+    status, _eventos = _regenerar(env)
+    assert status == 202
+    ((encargo, _conversacion),) = gen.encargos
+    assert encargo.encargo == "Vamos con áreas y volúmenes"
+    assert encargo.bloques == guardado.bloques
+    assert encargo.n_ejercicios is None
+    assert encargo.version_de == "doc-serie"
 
 
 def test_regenerar_con_fallo_lo_muestra_en_tool_finished(tmp_path: Path) -> None:

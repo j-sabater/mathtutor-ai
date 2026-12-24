@@ -744,6 +744,7 @@ class Neo4jMemoryRepository:
                     "plantilla_version": d.plantilla_version,
                     "prompt_version": d.prompt_version,
                     "verificacion_json": json.dumps(d.verificacion.model_dump(mode="json")),
+                    "encargo_json": d.encargo.model_dump_json() if d.encargo else None,
                 },
             )
             if not creado:

@@ -69,10 +69,13 @@ from mathtutor.documents.verification import (
 )
 from mathtutor.domain.entities import Ejercicio, FuenteEjercicio, TipoEjercicio, generate_id
 from mathtutor.domain.memory import (
+    MAX_EJERCICIOS,
     ArchivoDocumento,
+    BloqueEncargo,
     DescartadoDocumento,
     Documento,
     EjercicioDocumento,
+    EncargoDocumento,
     VerificacionDocumento,
 )
 from mathtutor.llm.protocol import LLMContentBlock
@@ -102,8 +105,6 @@ MAX_CARACTERES_LATEX: Final = 2000
 MAX_CARACTERES_TEXTO: Final = 4000
 #: Ejercicios de una serie si el encargo no dice otra cosa (spec 03 §A3.1).
 N_SERIE_POR_DEFECTO: Final = 5
-#: Máximo de ejercicios de una serie, también sumando sus bloques (spec 03 §A8).
-MAX_EJERCICIOS: Final = 20
 #: Mínimo de ejercicios de práctica de unos apuntes (spec 03 §A3.1).
 MIN_PRACTICA: Final = 3
 #: Referencias por concepto (anti-copia) y en el prompt (spec 02 §A5: 1–3).
@@ -137,23 +138,14 @@ class _Modelo(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
-class Bloque(_Modelo):
-    """Parte de una serie que se pide al LLM por separado (R43)."""
-
-    descripcion: Annotated[
-        str, Field(min_length=1, description="Qué ejercicios lleva el bloque, sin decir cuántos")
-    ]
-    n: Annotated[int, Field(ge=1, le=MAX_EJERCICIOS, description="Cuántos ejercicios")]
-
-
-def _suma_maxima(bloques: list[Bloque]) -> list[Bloque]:
+def _suma_maxima(bloques: list[BloqueEncargo]) -> list[BloqueEncargo]:
     total = sum(b.n for b in bloques)
     if total > MAX_EJERCICIOS:
         raise ValueError(f"los bloques suman {total} ejercicios y el máximo es {MAX_EJERCICIOS}")
     return bloques
 
 
-Bloques = Annotated[list[Bloque], AfterValidator(_suma_maxima)]
+Bloques = Annotated[list[BloqueEncargo], AfterValidator(_suma_maxima)]
 
 
 class Encargo(_Modelo):
@@ -690,7 +682,7 @@ class DocumentGeneration:
         return Success((doc, elementos))
 
     async def _planificar_parte(
-        self, ctx: _Contexto, bloque: Bloque | None
+        self, ctx: _Contexto, bloque: BloqueEncargo | None
     ) -> Result[tuple[DocumentoLLM, int], GenerationError]:
         """Plan del LLM; el reparto y la cabecera se validan antes de verificar (A3.1)."""
         tipo = ctx.encargo.tipo
@@ -1101,6 +1093,11 @@ class DocumentGeneration:
                 descartados=[DescartadoDocumento(motivo=m) for m in self._descartados(ctx)],
             ),
             ejercicios=ejercicios,
+            encargo=EncargoDocumento(
+                texto=ctx.encargo.encargo,
+                n_ejercicios=ctx.encargo.n_ejercicios,
+                bloques=ctx.encargo.bloques,
+            ),
             created_at=self._clock.now(),
         )
 

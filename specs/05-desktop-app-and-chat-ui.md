@@ -280,7 +280,7 @@ Solo tema claro en v1 (proyección en clase). Tema oscuro: no-objetivo. **[Propu
   `Referencias`) y fecha; búsqueda por título y concepto.
 - Una serie de ejercicios aparece como **un elemento con dos PDFs** (enunciados / soluciones).
 - Clic → abre en el visor. Acciones: abrir en el explorador de Windows, valorar, ver conversación de
-  origen, regenerar (crea una versión nueva, no sobrescribe).
+  origen, regenerar (crea una versión nueva con el mismo encargo, bloques incluidos; no sobrescribe).
 - Si un archivo se movió/borró fuera de la app: el elemento se marca "no encontrado" con opción
   "Volver a buscar" o "Quitar del archivo". **[Propuesta]**
   **Estado actual (deuda)**: "Quitar del archivo" solo oculta el documento en la interfaz

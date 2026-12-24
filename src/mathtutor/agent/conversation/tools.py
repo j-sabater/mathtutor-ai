@@ -32,7 +32,6 @@ from mathtutor.agent.services.proposals import (
     ServiceError,
 )
 from mathtutor.documents.generation import (
-    MAX_EJERCICIOS,
     Bloques,
     Encargo,
     GenerationError,
@@ -42,6 +41,7 @@ from mathtutor.documents.generation import (
 from mathtutor.documents.models import TipoDocumento
 from mathtutor.domain.memory import (
     ALUMNA_ID,
+    MAX_EJERCICIOS,
     ConceptoCoincidencia,
     ObservacionResumen,
     PatronResumen,

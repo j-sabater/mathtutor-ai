@@ -50,7 +50,7 @@ from mathtutor.agent.conversation.tools import (
 from mathtutor.agent.services.proposals import ServiceError
 from mathtutor.core.clock import Clock
 from mathtutor.documents.generation import MENSAJE_SIN_CARPETA, Encargo
-from mathtutor.domain.memory import Conversacion, DocumentoDetalle, Propuesta
+from mathtutor.domain.memory import MAX_EJERCICIOS, Conversacion, DocumentoDetalle, Propuesta
 from mathtutor.graph.repositories import GraphError, MemoryRepository
 
 logger = structlog.get_logger(__name__)
@@ -69,7 +69,6 @@ _TURNO_EN_CURSO = "Ya hay un turno en curso en esta conversación; espera a que 
 _SIN_GENERACION = "La generación de documentos no está disponible."
 _SIN_ORIGEN = "El documento no tiene conversación de origen; no se puede regenerar."
 _SIN_CONCEPTOS = "El documento no tiene conceptos; no se puede regenerar."
-_MAX_EJERCICIOS = 20
 
 _PROVEEDOR_CON_ALTERNATIVA = "nvidia"
 _ALTERNATIVA = "lmstudio"
@@ -251,9 +250,9 @@ class ConversationService:
     async def regenerar_documento(self, documento_id: str) -> Result[str, ServiceError]:
         """Crea una versión nueva del documento en un turno en segundo plano (sin LLM de chat).
 
-        El encargo se reconstruye del documento guardado: tipo, conceptos, patrones y, en una
-        serie, el número de ejercicios pedido (``verificacion.total``); el texto del encargo es
-        el título (el original no se guarda en el grafo).
+        Repite el encargo guardado con el documento (texto, número de ejercicios y bloques) con
+        su tipo, conceptos y patrones. En los documentos que no lo guardaron, el texto es el
+        título y, en una serie, el número es ``verificacion.total``.
 
         Returns:
             ``turn_id``; ``NOT_FOUND`` si el documento o su conversación no existen,
@@ -555,10 +554,23 @@ class ConversationService:
 
 
 def _encargo_de(d: DocumentoDetalle) -> Encargo:
-    """Encargo de una versión nueva a partir del documento guardado (``version_de = d.id``)."""
+    """Encargo de una versión nueva a partir del documento guardado (``version_de = d.id``).
+
+    Los documentos anteriores a guardar el encargo se aproximan con el título y el total.
+    """
+    if d.encargo is not None:
+        return Encargo(
+            tipo=d.tipo,
+            encargo=d.encargo.texto,
+            conceptos=d.conceptos,
+            patrones=d.patrones,
+            n_ejercicios=d.encargo.n_ejercicios,
+            bloques=d.encargo.bloques,
+            version_de=d.id,
+        )
     n: int | None = None
     if d.tipo == "serie_ejercicios" and d.verificacion.total >= 1:
-        n = min(d.verificacion.total, _MAX_EJERCICIOS)
+        n = min(d.verificacion.total, MAX_EJERCICIOS)
     return Encargo(
         tipo=d.tipo,
         encargo=d.titulo,

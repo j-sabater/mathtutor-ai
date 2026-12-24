@@ -32,7 +32,6 @@ from mathtutor.documents.generation import (
     MAX_INTENTOS,
     MAX_REGENERACIONES,
     MENSAJE_SIN_CARPETA,
-    Bloque,
     DocumentGeneration,
     Encargo,
     GenerationError,
@@ -50,7 +49,12 @@ from mathtutor.documents.models import (
 )
 from mathtutor.documents.store import DocumentStoreSaga, FileDocumentStore, StoreError
 from mathtutor.domain.entities import Ejercicio, FuenteEjercicio, TipoEjercicio
-from mathtutor.domain.memory import Conversacion, Documento
+from mathtutor.domain.memory import (
+    BloqueEncargo,
+    Conversacion,
+    Documento,
+    EncargoDocumento,
+)
 from mathtutor.graph.repositories import GraphError
 from mathtutor.llm.agent_factory import AgentLLMFactory
 
@@ -390,7 +394,10 @@ _ENCARGO_BLOQUES = Encargo(
     tipo="serie_ejercicios",
     encargo="3 de polinomios y 3 variados",
     conceptos=["DER-02"],
-    bloques=[Bloque(descripcion="polinomios", n=3), Bloque(descripcion="variados", n=3)],
+    bloques=[
+        BloqueEncargo(descripcion="polinomios", n=3),
+        BloqueEncargo(descripcion="variados", n=3),
+    ],
 )
 
 
@@ -408,6 +415,10 @@ async def test_cada_bloque_se_pide_por_separado_y_sale_una_sola_serie(tmp_path: 
         d[1] for d in [*_BLOQUE_1, *_BLOQUE_2]
     ]
     assert doc.titulo == "Polinomios, Variados"
+    # El encargo se guarda con el documento para poder regenerarlo igual.
+    assert doc.encargo == EncargoDocumento(
+        texto="3 de polinomios y 3 variados", bloques=_ENCARGO_BLOQUES.bloques
+    )
     assert len(env.pdfs()) == 2
 
 

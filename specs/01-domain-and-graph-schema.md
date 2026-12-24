@@ -227,6 +227,7 @@ Revertir una propuesta crea un `CambioDominio` inverso (`motivo="reversion"`); n
     plantilla_version: String,      // Versión de la plantilla LaTeX
     prompt_version:  String,
     verificacion_json: String,      // JSON: {total, verificados, descartados: [{motivo}]}
+    encargo_json:    String?,       // JSON: {texto, n_ejercicios, bloques: [{descripcion, n}]}; null en los antiguos
     created_at:      DateTime
 })
 ```

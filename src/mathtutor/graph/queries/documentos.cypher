@@ -3,7 +3,8 @@
 // Las escrituras de create_documento se ejecutan en UNA transacción desde el repositorio.
 
 // Columnas de lectura de un documento (get_documento): id, tipo, titulo, version, archivos_json,
-// raiz_documentos, plantilla_version, prompt_version, verificacion_json, created_at,
+// raiz_documentos, plantilla_version, prompt_version, verificacion_json, encargo_json (null en los
+// documentos anteriores a guardarlo), created_at,
 // conversacion_id, version_de, conceptos, patrones, ejercicios_ids,
 // valoraciones [{id, positiva, motivo, comentario, created_at}] (más antigua primero).
 -- name: get_documento
@@ -35,8 +36,8 @@ CALL (d) {
 RETURN d.id AS id, d.tipo AS tipo, d.titulo AS titulo, d.version AS version,
        d.archivos_json AS archivos_json, d.raiz_documentos AS raiz_documentos,
        d.plantilla_version AS plantilla_version, d.prompt_version AS prompt_version,
-       d.verificacion_json AS verificacion_json, d.created_at AS created_at,
-       conv.id AS conversacion_id, prev.id AS version_de,
+       d.verificacion_json AS verificacion_json, d.encargo_json AS encargo_json,
+       d.created_at AS created_at, conv.id AS conversacion_id, prev.id AS version_de,
        conceptos, patrones, ejercicios_ids, valoraciones
 
 // $tipo, $texto y $conversacion_id pueden ser null (sin filtro). $conversacion_id deja solo los
@@ -97,7 +98,8 @@ MATCH (conv:Conversacion {id: $conversacion_id})
 CREATE (d:Documento {id: $id, tipo: $tipo, titulo: $titulo, version: $version,
                      archivos_json: $archivos_json, raiz_documentos: $raiz_documentos,
                      plantilla_version: $plantilla_version, prompt_version: $prompt_version,
-                     verificacion_json: $verificacion_json, created_at: datetime()})
+                     verificacion_json: $verificacion_json, encargo_json: $encargo_json,
+                     created_at: datetime()})
 CREATE (conv)-[:GENERO]->(d)
 RETURN d.id AS id, d.created_at AS created_at
 

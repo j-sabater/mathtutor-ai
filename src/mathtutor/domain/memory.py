@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import StrEnum
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -220,6 +220,27 @@ class EjercicioDocumento(_Frozen):
     expresion_principal_latex: str | None = None
 
 
+#: Máximo de ejercicios de una serie, también sumando sus bloques (spec 03 §A8).
+MAX_EJERCICIOS: Final = 20
+
+
+class BloqueEncargo(_Frozen):
+    """Parte de una serie que se pide al LLM por separado (spec 03 §A3.1, R43)."""
+
+    descripcion: Annotated[
+        str, Field(min_length=1, description="Qué ejercicios lleva el bloque, sin decir cuántos")
+    ]
+    n: Annotated[int, Field(ge=1, le=MAX_EJERCICIOS, description="Cuántos ejercicios")]
+
+
+class EncargoDocumento(_Frozen):
+    """Lo que se pidió al generar un documento; se guarda para poder regenerarlo igual."""
+
+    texto: str
+    n_ejercicios: int | None = None
+    bloques: list[BloqueEncargo] = Field(default_factory=list)
+
+
 class Documento(_Frozen):
     """Material generado (spec 01 §2.1.11). ``created_at`` lo fija la BD al crear."""
 
@@ -233,6 +254,7 @@ class Documento(_Frozen):
     prompt_version: str
     verificacion: VerificacionDocumento
     ejercicios: list[EjercicioDocumento] = Field(default_factory=list)
+    encargo: EncargoDocumento | None = None
     created_at: datetime
 
 
@@ -301,6 +323,8 @@ class DocumentoDetalle(_Frozen):
     patrones: list[str] = Field(default_factory=list)
     ejercicios_ids: list[str] = Field(default_factory=list)
     valoraciones: list[Valoracion] = Field(default_factory=list)
+    #: ``None`` en los documentos creados antes de guardarlo.
+    encargo: EncargoDocumento | None = None
 
 
 class VecindarioConcepto(_Frozen):

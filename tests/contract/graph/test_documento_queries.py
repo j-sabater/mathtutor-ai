@@ -22,6 +22,7 @@ EXPECTED_PARAMS: dict[str, set[str]] = {
         "titulo",
         "version",
         "archivos_json",
+        "encargo_json",
         "raiz_documentos",
         "plantilla_version",
         "prompt_version",
