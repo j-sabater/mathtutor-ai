@@ -32,6 +32,8 @@ from mathtutor.agent.services.proposals import (
     ServiceError,
 )
 from mathtutor.documents.generation import (
+    MAX_EJERCICIOS,
+    Bloques,
     Encargo,
     GenerationError,
     Progreso,
@@ -152,7 +154,14 @@ class GenerarDocumentoInput(_Frozen):
     encargo: Annotated[str, Field(min_length=1)]
     conceptos: Annotated[list[str], Field(min_length=1)]
     patrones: list[str] = Field(default_factory=list)
-    n_ejercicios: Annotated[int, Field(ge=1, le=20)] | None = None
+    n_ejercicios: Annotated[int, Field(ge=1, le=MAX_EJERCICIOS)] | None = None
+    bloques: Annotated[
+        Bloques,
+        Field(
+            description="Solo si el tutor pide varios grupos de ejercicios en un mensaje: uno por "
+            "grupo, en su orden. Salen en un único documento."
+        ),
+    ] = Field(default_factory=list)
 
 
 class DocumentoCreadoOutput(_Frozen):
@@ -410,6 +419,7 @@ def build_tools(
             conceptos=inp.conceptos,
             patrones=inp.patrones,
             n_ejercicios=inp.n_ejercicios,
+            bloques=inp.bloques,
         )
         res = await generar_documento_con_eventos(documents, encargo, ctx)
         if isinstance(res, Failure):
@@ -545,6 +555,15 @@ def _resolve(schema: dict[str, Any], defs: dict[str, Any]) -> dict[str, Any]:
     return schema
 
 
+def _es_nulo(value: Any, schema: dict[str, Any], defs: dict[str, Any]) -> bool:
+    """``null`` o, en un campo que no es de texto, su versión escrita (``"None"``; R39)."""
+    if value is None:
+        return True
+    if not isinstance(value, str) or _resolve(schema, defs).get("type") == "string":
+        return False
+    return value.strip().lower() in ("", "none", "null")
+
+
 def _drop_nulls(value: Any, schema: dict[str, Any], defs: dict[str, Any]) -> Any:
     """Quita ``null`` en propiedades no obligatorias (el modelo las envía por ser estricto)."""
     sch = _resolve(schema, defs)
@@ -553,7 +572,7 @@ def _drop_nulls(value: Any, schema: dict[str, Any], defs: dict[str, Any]) -> Any
         requeridas = set(sch.get("required", []))
         out: dict[str, Any] = {}
         for k, v in value.items():
-            if v is None and k in props and k not in requeridas:
+            if k in props and k not in requeridas and _es_nulo(v, props[k], defs):
                 continue
             out[k] = _drop_nulls(v, props[k], defs) if k in props else v
         return out

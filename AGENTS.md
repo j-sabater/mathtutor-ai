@@ -81,6 +81,8 @@ mathtutor-ai/
 │       ├── documents/           # Generación verificada de PDFs (fase 4; spec 03 §A3–A6, A9)
 │       │   ├── models.py        # Modelos A3 (lo que devuelve el LLM)
 │       │   ├── verification.py  # Verificación A4 (SymPy decide) + oracle.py, notation.py
+│       │   ├── solver.py        # SymPy escribe la solución de integrales definidas, áreas y volúmenes
+│       │   ├── enunciado.py     # El enunciado y lo que se resuelve son el mismo problema
 │       │   ├── anticopy.py      # Anti-copia A9
 │       │   ├── latex_safe.py    # Tokenizador con lista blanca de LaTeX (R15)
 │       │   ├── render.py        # Plantillas Jinja2 LaTeX (templates/v1/)
@@ -94,9 +96,9 @@ mathtutor-ai/
 │       │   ├── tools/           # SymPyTool (oráculo): sympy_ops (cálculo) y sympy_runner (proceso aparte)
 │       │   └── wiring.py        # build_v2_services
 │       ├── llm/                 # AgentLLM + OpenAICompatibleLLM (NVIDIA / LM Studio) + fake
+│       │   ├── json_repair.py   # Arregla el JSON que escriben los modelos
 │       │   └── catalog.py       # GET /models del proveedor (Ajustes)
 │       ├── api/                 # FastAPI: routes/v2 (incl. graph, settings), schemas/v2, dependencies,
-│       │   ├── json_repair.py   # Arregla el JSON que escriben los modelos
 │       │                        #   origin_guard (Origin y Host)
 │       ├── ui/                  # Interfaz web (spec 05): routes.py, render.py (Markdown+LaTeX),
 │       │                        #   colors.py (escala OKLCH), templates/, static/ (JS/CSS sin build,
@@ -338,4 +340,4 @@ LOG_LEVEL=DEBUG
 
 ---
 
-*Última actualización: 2026-12-23 — Fase 4 (documentos y PDF) hecha, en el PR #8*
+*Última actualización: 2026-12-24 — Fase 4 (documentos y PDF) hecha, en el PR #8*

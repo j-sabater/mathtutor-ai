@@ -168,8 +168,8 @@ class EjercicioGenerado(BaseModel):
     planteamiento_latex: list[str] = []  # optimización: función objetivo y restricciones;
                                          # área/volumen: [f, g] o [f, g, "[a, b]"]
     afirmaciones: list[Afirmacion] = []  # estudio_funcion: cada resultado como afirmación verificable
-    solucion_latex: str
-    pasos: list[PasoSolucion]
+    solucion_latex: str = ""          # vacía en los tipos que resuelve SymPy (R41)
+    pasos: list[PasoSolucion] = []
     conceptos: list[str]              # códigos de Concepto
     patrones_objetivo: list[str] = [] # códigos de PatronDeError que ataca a propósito
     referencia_id: str | None = None  # Ejercicio de referencia usado como modelo
@@ -204,7 +204,33 @@ class EjemploResuelto(BaseModel):
 - **Serie de ejercicios**: 5 ejercicios salvo que el mensaje pida otro número. Orden de fácil a
   difícil con reparto **1 fácil, 1 medio, 3 difíciles** (fácil = dificultad 1–2, medio = 3,
   difícil = 4–5). Para N ≠ 5 **[Propuesta]**: `fácil = max(1, round(0.2·N))`, `medio = max(1, round(0.2·N))`,
-  `difícil = N − fácil − medio`; para N ≤ 2, el reparto lo decide el encargo.
+  `difícil = N − fácil − medio`; para N ≤ 2, el reparto lo decide el encargo. Con N > 5 cada nivel
+  puede desviarse en 1 (R38).
+- **Orden de la serie (R38)**: lo pone la app, no el LLM. Si la serie viene por bloques de tipos
+  distintos (cada tipo en un solo tramo de 2 o más ejercicios; p. ej. 5 integrales, 5 áreas y 3
+  volúmenes), se conserva el orden de los bloques y se ordena de fácil a difícil dentro de cada uno;
+  si no, se ordena la serie entera. En una serie por bloques vale también la suma de los repartos de
+  cada bloque (5 + 5 + 3 → 1/1/3 + 1/1/3 + 1/1/1).
+- **Quién calcula (R41)**: en `integral_definida`, `area_recinto` y `volumen_revolucion` el LLM solo da
+  el enunciado y el planteamiento (`solucion_latex` y `pasos` van vacíos y, si los manda, se ignoran).
+  `documents/solver.py` calcula con SymPy la solución exacta y los pasos (cortes, integrando,
+  primitiva, Barrow, trozos), que pasan después por la verificación de A4.
+- **El enunciado y lo resuelto son el mismo problema (R42, `documents/enunciado.py`)**, en esos mismos
+  tipos; si no, el ejercicio se rechaza y se pide otro:
+  - Intervalo: manda el del enunciado (`$[a, b]$` o las rectas `$x = a$` y `$x = b$`). Si solo lo da el
+    planteamiento, vale únicamente cuando son los cortes de las curvas.
+  - Curvas: cada `$y = …$` del enunciado es una curva del planteamiento y al revés (el eje X, `0`, puede
+    ir con palabras).
+  - Ejes: los volúmenes piden el giro alrededor del eje X y de ningún otro; las áreas no usan el eje Y.
+  - Condiciones que el planteamiento no recoge («primer cuadrante», «por encima», «ejes coordenados»):
+    no se admiten.
+  - Integral definida: la integral escrita en el enunciado es la del objetivo.
+- **Sin repetidos**: un ejercicio con las mismas curvas u objetivo que otro ya verificado del documento
+  se regenera, y el prompt enseña los que ya están.
+- **Series por bloques (R43)**: si el encargo trae `bloques`, se pide al LLM cada bloque por separado
+  (3 llamadas para 5 + 5 + 3), cada uno con su número y su reparto; solo se corrige el bloque que falla.
+  El resultado es **un** documento con los bloques en su orden. Motivo: en una sola llamada el modelo no
+  acierta el total (11 y 9 ejercicios de 13).
 - **PDF de enunciados**: solo enunciados; sin dificultad, sin "por qué", sin soluciones. La fórmula
   `objetivo_latex` se muestra en display solo si el texto del enunciado no trae ya una fórmula `$…$`
   (R28a: evita el duplicado; la misma regla vale en el PDF de soluciones, R35).
@@ -399,7 +425,7 @@ Cada herramienta: `input` y `output` Pydantic; el JSON Schema del `input` (con
 | `proponer_observacion` | `{resumen, direccion, intensidad, conceptos: [str], estimaciones_iniciales: [{codigo, valor}], patrones: [str], patrones_nuevos: [PatronNuevo]}` | `{propuesta_id}` — el servidor calcula `nivel_propuesto` con RV-07 |
 | `proponer_estado_curricular` | `{resumen, bloque_actual, conceptos_introducidos: [str], estimaciones_iniciales: [{codigo, valor}]}` | `{propuesta_id}` |
 | `proponer_patron` | `{patron: PatronNuevo, motivo}` | `{propuesta_id}` (cuando el tutor lo pide sin observación) |
-| `generar_documento` | `{tipo, encargo: str, conceptos: [str], patrones: [str], n_ejercicios?: int (1–20)}` | `{documento_id, resumen, verificados, descartados}` |
+| `generar_documento` | `{tipo, encargo: str, conceptos: [str], patrones: [str], n_ejercicios?: int (1–20), bloques?: [{descripcion, n}] (suma ≤ 20; sustituye a `n_ejercicios`, R43)}` | `{documento_id, resumen, verificados, descartados}` |
 Ningún input usa mapas de claves libres (incompatibles con `strict: true`): se usan listas de objetos.
 `generar_documento` comprueba **antes de llamar al LLM** que cada código de `conceptos` y `patrones`
 existe en el grafo (`existing_conceptos` / `existing_patrones`, Cypher parametrizado en

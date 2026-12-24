@@ -32,6 +32,7 @@ from mathtutor.documents.generation import (
     MAX_INTENTOS,
     MAX_REGENERACIONES,
     MENSAJE_SIN_CARPETA,
+    Bloque,
     DocumentGeneration,
     Encargo,
     GenerationError,
@@ -345,6 +346,7 @@ async def test_ejercicio_falla_3_veces_se_descarta_y_se_informa(tmp_path: Path) 
     assert len(env.llm.calls) == 1 + MAX_REGENERACIONES == 4
     assert [c.schema for c in env.llm.calls[1:]] == [EjercicioGenerado] * 3
     assert "Motivo: solucion" in env.systems()[1]
+    assert "UN solo objeto JSON, no una lista" in env.systems()[1]
     assert res.verificados == 4
     assert len(res.descartados) == 1
     assert res.descartados[0].startswith("Ejercicio 2/5: ")
@@ -356,6 +358,87 @@ async def test_ejercicio_falla_3_veces_se_descarta_y_se_informa(tmp_path: Path) 
     # El PDF solo lleva lo verificado (RN-10).
     assert all("x^{3}-2x" not in tex and "7x" not in tex for tex in env.compiler.llamadas)
     assert any("x^{4}+3x^{2}" in tex for tex in env.compiler.llamadas)
+
+
+async def test_area_con_las_cuentas_mal_se_resuelve_sin_regenerar(tmp_path: Path) -> None:
+    """R41: el planteamiento es del LLM; la solución y los pasos los escribe SymPy."""
+    env = _Env(tmp_path)
+    area = EjercicioGenerado(
+        tipo="area_recinto",
+        dificultad=3,
+        enunciado="Se quiere calcular el área comprendida entre $y = 3$ e $y = x^{2} - 2x$.",
+        objetivo_latex="A",
+        planteamiento_latex=["3", "x^{2} - 2x"],
+        solucion_latex=r"\frac{25}{3}",
+        pasos=[PasoSolucion(latex="x = 7")],
+        conceptos=["DER-02"],
+    )
+    env.llm.script_structured(EjemploResuelto(titulo="Área", ejercicio=area, por_que="."))
+
+    r = await env.run(Encargo(tipo="ejemplo_resuelto", encargo="Un área", conceptos=["DER-02"]))
+
+    assert isinstance(r, Success), r
+    assert len(env.llm.calls) == 1
+    assert r.unwrap().verificados == 1
+    assert any(r"\frac{32}{3}" in tex for tex in env.compiler.llamadas)
+    assert all("25" not in tex for tex in env.compiler.llamadas)
+
+
+_BLOQUE_1 = [_DERIVADAS[0], _DERIVADAS[1], _DERIVADAS[2]]
+_BLOQUE_2 = [(2, "x^{5}", "5x^{4}"), (3, "x^{6}+x", "6x^{5}+1"), (5, "e^{3x}", "3e^{3x}")]
+_ENCARGO_BLOQUES = Encargo(
+    tipo="serie_ejercicios",
+    encargo="3 de polinomios y 3 variados",
+    conceptos=["DER-02"],
+    bloques=[Bloque(descripcion="polinomios", n=3), Bloque(descripcion="variados", n=3)],
+)
+
+
+async def test_cada_bloque_se_pide_por_separado_y_sale_una_sola_serie(tmp_path: Path) -> None:
+    env = _Env(tmp_path)
+    env.llm.script_structured(_serie(_BLOQUE_1, "Polinomios"), _serie(_BLOQUE_2, "Variados"))
+
+    r = await env.run(_ENCARGO_BLOQUES)
+
+    assert isinstance(r, Success), r
+    assert [c.content[0].text for c in env.llm.calls] == ["polinomios", "variados"]
+    assert all("una SERIE de 3 ejercicios" in s for s in env.systems())
+    doc = r.unwrap().documento
+    assert [e.ejercicio.enunciado_latex for e in doc.ejercicios] == [
+        d[1] for d in [*_BLOQUE_1, *_BLOQUE_2]
+    ]
+    assert doc.titulo == "Polinomios, Variados"
+    assert len(env.pdfs()) == 2
+
+
+async def test_un_bloque_incompleto_se_corrige_sin_repetir_los_demas(tmp_path: Path) -> None:
+    env = _Env(tmp_path)
+    env.llm.script_structured(
+        _serie(_BLOQUE_1), _serie(_BLOQUE_2[:2]), _serie(_BLOQUE_2, "Variados")
+    )
+
+    r = await env.run(_ENCARGO_BLOQUES)
+
+    assert isinstance(r, Success), r
+    assert r.unwrap().verificados == 6
+    assert len(env.llm.calls) == 3
+    assert "La serie debe tener 3 ejercicios y tiene 2" in env.systems()[2]
+
+
+async def test_ejercicio_repetido_en_la_serie_se_sustituye(tmp_path: Path) -> None:
+    env = _Env(tmp_path)
+    repetida = [*_DERIVADAS[:3], (4, "x^{4} + 3x^{2}", "4x^{3}+6x"), _DERIVADAS[4]]
+    env.llm.script_structured(_serie(repetida), _ej(*_DERIVADAS[3]))
+
+    r = await env.run()
+
+    assert isinstance(r, Success), r
+    assert r.unwrap().verificados == 5
+    assert len(env.llm.calls) == 2
+    system = env.systems()[1]
+    assert "repetido: es igual que el ejercicio 3/5" in system
+    assert "Ya están en la serie (no los repitas)" in system
+    assert "- `x^{3}-2x`" in system
 
 
 async def test_ejercicio_regenerado_que_verifica_entra(tmp_path: Path) -> None:
@@ -386,6 +469,29 @@ async def test_reparto_incorrecto_pide_correccion_y_cuenta_reintento(tmp_path: P
     assert len(env.llm.calls) == 4
     assert r.unwrap().verificados == 4
     assert r.unwrap().descartados[0].startswith("Ejercicio 2/5")
+
+
+async def test_serie_desordenada_se_ordena_sin_pedir_correccion(tmp_path: Path) -> None:
+    env = _Env(tmp_path)
+    env.llm.script_structured(_serie(list(reversed(_DERIVADAS))))
+
+    r = await env.run()
+
+    assert isinstance(r, Success), r
+    assert len(env.llm.calls) == 1
+    assert [e.ejercicio.dificultad for e in r.unwrap().documento.ejercicios] == [1, 3, 4, 4, 5]
+
+
+async def test_prompt_de_serie_pide_respetar_los_bloques(tmp_path: Path) -> None:
+    env = _Env(tmp_path)
+    env.llm.script_structured(_serie())
+
+    await env.run()
+
+    system = env.systems()[0]
+    assert "bloques" in system
+    assert "bloque de 3: 2, 3, 4;" in system
+    assert "en este orden: 2, 3, 4, 4, 5" in system
 
 
 async def test_reparto_incorrecto_siempre_falla_con_llm(tmp_path: Path) -> None:

@@ -72,7 +72,8 @@ memoria aprobada; las pendientes de la conversación se añaden en un bloque sep
 
 ## A5. Subflujo `DocumentGeneration`
 ```
-plan (LLM: estructura JSON del documento, usando briefing + 1–3 referencias)
+plan (LLM: estructura JSON del documento, usando briefing + 1–3 referencias; una serie por bloques,
+       una llamada por bloque: spec 03 §A3.1, R43)
  → por ejercicio: verify (SymPy: enunciado bien planteado, solución, pasos)
                   → anticopy (spec 03 §A9) → fallo: regenerar ese ejercicio (máx. 3 regeneraciones, `MAX_INTENTOS = 4`) / descartar
  → render (plantilla LaTeX) → compile (Tectonic; fallo: reintento con el log, máx. 2)

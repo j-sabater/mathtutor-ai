@@ -78,7 +78,7 @@ Cada fila es al menos un test; los valores exactos vienen de la spec citada.
 | RV-09 nombres | caracteres prohibidos de Windows, nombres reservados (`CON`, `NUL`…), longitud, colisiones (`-2`) | 01 RV-09 |
 | RV-10 estimación inicial | concepto sin datos usa la estimación propuesta; sin estimación → `None` (gris) | 01 RV-10 |
 | Notación | tabla A2 completa ida y vuelta; coma decimal vs separador (`(1, 5)` intervalo, `(1{,}5)` número); `\{1, 5\}` → `FiniteSet` | 03 §A2 |
-| Reglas de contenido | serie de 5 = 1/1/3 ordenada; N=8 y N=3 con la fórmula; apuntes con 1 ejemplo → error; práctica < 3 → error | 03 §A3.1 |
+| Reglas de contenido | serie de 5 = 1/1/3 ordenada; N=8 y N=3 con la fórmula; N=13 por bloques ordenada dentro de cada bloque y ±1 por nivel (R38); apuntes con 1 ejemplo → error; práctica < 3 → error | 03 §A3.1 |
 | Verificación | por tipo, un caso correcto y uno incorrecto; paso inválido marcado con su índice; `erf` en primitiva → mal planteado; timeout de SymPy → check fallido, no cuelgue; error típico que resulta correcto → regenerar | 03 §A4 |
 | Anti-copia | equivalente simbólico; misma estructura con otras constantes; enunciado con similitud 0.81 vs 0.79; referencia sin `expresion_principal_latex` | 03 §A9 |
 | Plantillas | enunciados sin dificultad ni "por qué"; soluciones con todo; A4 vertical en el preámbulo; escape de `%`, `&`, `_` en texto del LLM | 03 §A5 |

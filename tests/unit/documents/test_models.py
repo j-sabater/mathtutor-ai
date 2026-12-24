@@ -14,7 +14,10 @@ from mathtutor.documents.models import (
     ErrorTipico,
     PasoSolucion,
     SerieEjercicios,
+    TipoEjercicioDoc,
+    ordenar_serie,
     reparto_dificultad,
+    secuencia_dificultad,
     validar_reparto,
 )
 
@@ -114,3 +117,99 @@ def test_apuntes_exige_un_error_tipico() -> None:
 def test_dificultad_fuera_de_rango() -> None:
     with pytest.raises(ValidationError):
         _ej(6)
+
+
+def _mixta(*ejercicios: tuple[TipoEjercicioDoc, int]) -> SerieEjercicios:
+    return SerieEjercicios(
+        titulo="Mixta",
+        ejercicios=[_ej(d).model_copy(update={"tipo": t}) for t, d in ejercicios],
+        por_que="Practicar.",
+    )
+
+
+def _resumen(serie: SerieEjercicios) -> list[tuple[str, int]]:
+    return [(e.tipo, e.dificultad) for e in serie.ejercicios]
+
+
+def test_ordenar_serie_de_un_tipo_va_de_facil_a_dificil() -> None:
+    dificultades = [e.dificultad for e in ordenar_serie(_serie([4, 1, 5, 3, 4])).ejercicios]
+    assert dificultades == [1, 3, 4, 4, 5]
+
+
+def test_ordenar_serie_por_bloques_respeta_el_orden_de_los_bloques() -> None:
+    serie = _mixta(
+        ("integral_definida", 3),
+        ("integral_definida", 1),
+        ("area_recinto", 4),
+        ("area_recinto", 3),
+        ("volumen_revolucion", 4),
+        ("volumen_revolucion", 4),
+    )
+    assert _resumen(ordenar_serie(serie)) == [
+        ("integral_definida", 1),
+        ("integral_definida", 3),
+        ("area_recinto", 3),
+        ("area_recinto", 4),
+        ("volumen_revolucion", 4),
+        ("volumen_revolucion", 4),
+    ]
+
+
+def test_ordenar_serie_mezclada_sin_bloques_ordena_toda_la_serie() -> None:
+    serie = _mixta(
+        ("calculo_limite", 4),
+        ("derivar_funcion", 1),
+        ("calculo_limite", 3),
+    )
+    assert _resumen(ordenar_serie(serie)) == [
+        ("derivar_funcion", 1),
+        ("calculo_limite", 3),
+        ("calculo_limite", 4),
+    ]
+
+
+#: Plan real de NVIDIA para "5 integrales definidas, 5 áreas y 3 volúmenes" (3/4/6, no 3/3/7).
+_PLAN_13: list[tuple[TipoEjercicioDoc, int]] = [
+    *(("integral_definida", d) for d in (1, 2, 2, 3, 3)),
+    *(("area_recinto", d) for d in (3, 3, 4, 4, 5)),
+    *(("volumen_revolucion", d) for d in (4, 4, 5)),
+]
+
+
+def test_serie_larga_por_bloques_admite_uno_de_diferencia_por_nivel() -> None:
+    assert reparto_dificultad(13) == (3, 3, 7)
+    assert validar_reparto(_mixta(*_PLAN_13), 13) == Success(None)
+
+
+def test_serie_larga_con_dos_de_diferencia_no_valida() -> None:
+    plan = [(t, 3 if d == 4 else d) for t, d in _PLAN_13]
+    assert isinstance(validar_reparto(_mixta(*plan), 13), Failure)
+
+
+def test_serie_por_bloques_admite_el_reparto_de_cada_bloque() -> None:
+    """7 + 6: por bloques toca 2/2/9; el de 13 seguidos sería 3/3/7."""
+    plan: list[tuple[TipoEjercicioDoc, int]] = [
+        *(("integral_definida", d) for d in (2, 3, 4, 4, 4, 5, 5)),
+        *(("area_recinto", d) for d in (2, 3, 4, 4, 4, 5)),
+    ]
+    assert validar_reparto(_mixta(*plan), 13) == Success(None)
+
+
+@pytest.mark.parametrize(
+    ("n", "secuencia"),
+    [(3, [2, 3, 4]), (5, [2, 3, 4, 4, 5]), (8, [1, 2, 3, 3, 4, 4, 4, 5]), (2, None)],
+)
+def test_secuencia_dificultad(n: int, secuencia: list[int] | None) -> None:
+    assert secuencia_dificultad(n) == secuencia
+
+
+def test_reparto_por_bloques_incorrecto_dice_las_dificultades_de_cada_bloque() -> None:
+    plan = [(t, 1) for t, _ in _PLAN_13]
+    motivo = validar_reparto(_mixta(*plan), 13).failure()
+    assert "integral_definida: 2, 3, 4, 4, 5; " in motivo
+    assert "volumen_revolucion: 2, 3, 4" in motivo
+
+
+def test_bloque_desordenado_no_valida() -> None:
+    plan = [*_PLAN_13[:5], *reversed(_PLAN_13[5:10]), *_PLAN_13[10:]]
+    assert isinstance(validar_reparto(_mixta(*plan), 13), Failure)

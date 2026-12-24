@@ -13,7 +13,15 @@ Devuelve un `EjercicioGenerado` nuevo del mismo tipo de ejercicio y con la misma
 Motivo: {{ motivo }}
 JSON:
 {{ anterior }}
+{% if otros and que != "error_tipico" %}
+
+## Ya están en la serie (no los repitas)
+{% for o in otros %}
+- `{{ o }}`
+{% endfor %}
+{% endif %}
 {{ comun.contexto(briefing, conceptos, patrones, referencias) }}
 {% if que != "error_tipico" %}
 {{ comun.convenciones() }}
 {% endif %}
+Aunque el encargo pida varios, devuelve UN solo objeto JSON, no una lista: el sustituto del elemento rechazado.

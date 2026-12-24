@@ -35,11 +35,12 @@ import unicodedata
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import date
+from itertools import groupby
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, Final, Literal, TypeVar
 
 import structlog
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError
 from returns.result import Failure, Result, Success
 
 from mathtutor.agent.tools.sympy_runner import SymPyProcessRunner
@@ -52,11 +53,15 @@ from mathtutor.documents.models import (
     ErrorTipico,
     SerieEjercicios,
     TipoDocumento,
+    ordenar_serie,
     reparto_dificultad,
+    secuencia_dificultad,
+    validar_orden,
     validar_reparto,
 )
 from mathtutor.documents.oracle import Oraculo
 from mathtutor.documents.render import PLANTILLA_VERSION, render_documento
+from mathtutor.documents.solver import resolver_ejercicio
 from mathtutor.documents.verification import (
     VerificacionEjercicio,
     verificar_ejercicio,
@@ -97,6 +102,8 @@ MAX_CARACTERES_LATEX: Final = 2000
 MAX_CARACTERES_TEXTO: Final = 4000
 #: Ejercicios de una serie si el encargo no dice otra cosa (spec 03 §A3.1).
 N_SERIE_POR_DEFECTO: Final = 5
+#: Máximo de ejercicios de una serie, también sumando sus bloques (spec 03 §A8).
+MAX_EJERCICIOS: Final = 20
 #: Mínimo de ejercicios de práctica de unos apuntes (spec 03 §A3.1).
 MIN_PRACTICA: Final = 3
 #: Referencias por concepto (anti-copia) y en el prompt (spec 02 §A5: 1–3).
@@ -130,6 +137,25 @@ class _Modelo(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
+class Bloque(_Modelo):
+    """Parte de una serie que se pide al LLM por separado (R43)."""
+
+    descripcion: Annotated[
+        str, Field(min_length=1, description="Qué ejercicios lleva el bloque, sin decir cuántos")
+    ]
+    n: Annotated[int, Field(ge=1, le=MAX_EJERCICIOS, description="Cuántos ejercicios")]
+
+
+def _suma_maxima(bloques: list[Bloque]) -> list[Bloque]:
+    total = sum(b.n for b in bloques)
+    if total > MAX_EJERCICIOS:
+        raise ValueError(f"los bloques suman {total} ejercicios y el máximo es {MAX_EJERCICIOS}")
+    return bloques
+
+
+Bloques = Annotated[list[Bloque], AfterValidator(_suma_maxima)]
+
+
 class Encargo(_Modelo):
     """Lo que pide la herramienta ``generar_documento`` (spec 03 §A8)."""
 
@@ -137,7 +163,9 @@ class Encargo(_Modelo):
     encargo: Annotated[str, Field(min_length=1)]
     conceptos: Annotated[list[str], Field(min_length=1)]
     patrones: list[str] = Field(default_factory=list)
-    n_ejercicios: Annotated[int, Field(ge=1, le=20)] | None = None
+    n_ejercicios: Annotated[int, Field(ge=1, le=MAX_EJERCICIOS)] | None = None
+    #: Solo en series; si hay bloques, su suma sustituye a ``n_ejercicios`` (R43).
+    bloques: Bloques = Field(default_factory=list)
     version_de: str | None = None
 
 
@@ -316,6 +344,8 @@ class _Elemento:
     descartado: str | None = None
     #: Tipo y dificultad que pidió el plan (A3.1); un sustituto debe conservarlos.
     pedido: tuple[str, int] | None = None
+    #: Posición de su bloque en la serie (R43); 0 si no hay bloques.
+    bloque: int = 0
 
     def __post_init__(self) -> None:
         if self.pedido is None and isinstance(self.valor, EjercicioGenerado):
@@ -339,6 +369,29 @@ class _Contexto:
     elementos: list[_Elemento] = field(default_factory=list)
 
 
+def _resumen(ej: EjercicioGenerado) -> str:
+    """Lo que distingue un ejercicio de otro: sus curvas o su objetivo."""
+    return " ; ".join(ej.planteamiento_latex) or ej.objetivo_latex
+
+
+def _clave(ej: EjercicioGenerado) -> tuple[str, frozenset[str]]:
+    datos = ej.planteamiento_latex or [ej.objetivo_latex]
+    return ej.tipo, frozenset("".join(d.split()) for d in datos)
+
+
+def _repetido(ctx: _Contexto, e: _Elemento) -> _Elemento | None:
+    """Elemento ya verificado del documento con el mismo ejercicio que ``e``."""
+    if not isinstance(e.valor, EjercicioGenerado):
+        return None
+    clave = _clave(e.valor)
+    for otro in ctx.elementos:
+        if otro is e or otro.verificacion is None or not isinstance(otro.valor, EjercicioGenerado):
+            continue
+        if _clave(otro.valor) == clave and otro.etiqueta != e.etiqueta:
+            return otro
+    return None
+
+
 def _motivo(v: VerificacionEjercicio) -> str:
     fallos = [f"{c.nombre}: {c.detalle}" if c.detalle else c.nombre for c in v.checks if not c.ok]
     return ("; ".join(fallos) or "sin comprobaciones")[:MAX_MOTIVO]
@@ -350,10 +403,37 @@ def _reglas_serie_entregada(serie: SerieEjercicios, total: int) -> Result[None, 
     descarta y la tarjeta lo dice), pero el orden sí."""
     if len(serie.ejercicios) == total:
         return validar_reparto(serie, total)
-    dificultades = [e.dificultad for e in serie.ejercicios]
-    if dificultades != sorted(dificultades):
-        return Failure("Los ejercicios deben ir ordenados de fácil a difícil.")
+    return validar_orden(serie)
+
+
+def _reglas_por_bloque(serie: SerieEjercicios, elementos: list[_Elemento]) -> Result[None, str]:
+    """A3.1 en cada bloque del encargo (R43); sin bloques, en la serie entera."""
+    for _, grupo in groupby(elementos, key=lambda e: e.bloque):
+        tramo = list(grupo)
+        quedan = [
+            e.valor
+            for e in tramo
+            if e.descartado is None and isinstance(e.valor, EjercicioGenerado)
+        ]
+        if not quedan:
+            continue
+        reglas = _reglas_serie_entregada(
+            serie.model_copy(update={"ejercicios": quedan}), total=len(tramo)
+        )
+        if isinstance(reglas, Failure):
+            return reglas
     return Success(None)
+
+
+def _unir(series: list[SerieEjercicios]) -> SerieEjercicios:
+    """Una sola serie con los bloques en su orden (R43)."""
+    if len(series) == 1:
+        return series[0]
+    return SerieEjercicios(
+        titulo=", ".join(dict.fromkeys(s.titulo for s in series)),
+        ejercicios=[e for s in series for e in s.ejercicios],
+        por_que=" ".join(s.por_que for s in series),
+    )
 
 
 def _verificaciones(ctx: _Contexto) -> list[VerificacionEjercicio]:
@@ -466,9 +546,7 @@ class DocumentGeneration:
         plan = await self._planificar(ctx)
         if isinstance(plan, Failure):
             return Failure(plan.failure())
-        doc, intentos_plan = plan.unwrap()
-
-        ctx.elementos = [_Elemento(e, v, intentos_plan) for e, v in _elementos_de(doc)]
+        doc, ctx.elementos = plan.unwrap()
         for elemento in ctx.elementos:
             await self._verificar_elemento(ctx, elemento)
 
@@ -579,25 +657,62 @@ class DocumentGeneration:
 
     async def _planificar(
         self, ctx: _Contexto
+    ) -> Result[tuple[DocumentoLLM, list[_Elemento]], GenerationError]:
+        """Plan del documento y sus elementos; una serie por bloques se pide bloque a bloque.
+
+        El LLM no cuenta bien en series largas con varios tipos (R43): cada bloque es una
+        llamada con su número de ejercicios y solo se corrige el que falla.
+        """
+        await self._avisar(ctx, "Generando el documento…")
+        bloques = ctx.encargo.bloques if ctx.encargo.tipo == "serie_ejercicios" else []
+        if not bloques:
+            plan = await self._planificar_parte(ctx, None)
+            if isinstance(plan, Failure):
+                return Failure(plan.failure())
+            doc, intentos = plan.unwrap()
+            return Success((doc, [_Elemento(e, v, intentos) for e, v in _elementos_de(doc)]))
+        series: list[SerieEjercicios] = []
+        origen: list[tuple[int, int]] = []
+        for i, bloque in enumerate(bloques):
+            await self._avisar(ctx, f"Preparando el bloque {i + 1}/{len(bloques)}…")
+            plan = await self._planificar_parte(ctx, bloque)
+            if isinstance(plan, Failure):
+                return Failure(plan.failure())
+            serie, intentos = plan.unwrap()
+            assert isinstance(serie, SerieEjercicios)  # los bloques solo existen en series
+            series.append(serie)
+            origen += [(intentos, i)] * len(serie.ejercicios)
+        doc = _unir(series)
+        elementos = [
+            _Elemento(e, v, intentos, bloque=i)
+            for (e, v), (intentos, i) in zip(_elementos_de(doc), origen, strict=True)
+        ]
+        return Success((doc, elementos))
+
+    async def _planificar_parte(
+        self, ctx: _Contexto, bloque: Bloque | None
     ) -> Result[tuple[DocumentoLLM, int], GenerationError]:
         """Plan del LLM; el reparto y la cabecera se validan antes de verificar (A3.1)."""
-        await self._avisar(ctx, "Generando el documento…")
         tipo = ctx.encargo.tipo
+        texto = bloque.descripcion if bloque is not None else ctx.encargo.encargo
+        n = bloque.n if bloque is not None else ctx.encargo.n_ejercicios
         correccion: dict[str, str] | None = None
         problema = ""
         for intento in range(1, MAX_INTENTOS + 1):
             system = self._render_prompt(
-                _PLANTILLA[tipo], **self._ctx_prompt(ctx), correccion=correccion
+                _PLANTILLA[tipo], **self._ctx_prompt(ctx, n), correccion=correccion
             )
             if isinstance(system, Failure):
                 return Failure(system.failure())
-            r = await self._llamar_llm(ctx, system.unwrap(), _ESQUEMA[tipo])
+            r = await self._llamar_llm(system.unwrap(), texto, _ESQUEMA[tipo])
             if isinstance(r, Failure):
                 return Failure(
                     GenerationError(code="LLM", message=f"El modelo falló: {r.failure()}")
                 )
             doc = r.unwrap()
-            valido = self._validar_plan(ctx, doc)
+            if isinstance(doc, SerieEjercicios):
+                doc = ordenar_serie(doc)
+            valido = self._validar_plan(doc, n)
             if isinstance(valido, Success):
                 return Success((_cabecera_normalizada(doc), intento))
             problema = valido.failure()
@@ -611,10 +726,9 @@ class DocumentGeneration:
             )
         )
 
-    def _validar_plan(self, ctx: _Contexto, doc: DocumentoLLM) -> Result[None, str]:
+    def _validar_plan(self, doc: DocumentoLLM, n: int | None) -> Result[None, str]:
         if isinstance(doc, SerieEjercicios):
-            n = ctx.encargo.n_ejercicios or N_SERIE_POR_DEFECTO
-            reparto = validar_reparto(doc, n)
+            reparto = validar_reparto(doc, n or N_SERIE_POR_DEFECTO)
             if isinstance(reparto, Failure):
                 return reparto
         return _normalizar_cabecera(doc)
@@ -668,6 +782,16 @@ class DocumentGeneration:
                 return _motivo(v)
             e.verificacion = v
             return None
+        resuelto = await resolver_ejercicio(
+            valor, self._sympy, timeout_s=self._sympy_timeout, runner=ctx.runner
+        )
+        if isinstance(resuelto, Failure):
+            return f"{resuelto.failure()}"[:MAX_MOTIVO]
+        valor = resuelto.unwrap()
+        e.valor = valor
+        repetido = _repetido(ctx, e)
+        if repetido is not None:
+            return f"repetido: es igual que el {repetido.etiqueta}; escribe uno distinto"
         v = await verificar_ejercicio(
             valor,
             self._sympy,
@@ -696,10 +820,15 @@ class DocumentGeneration:
         dificultad = e.valor.dificultad if isinstance(e.valor, EjercicioGenerado) else 0
         system = self._render_prompt(
             "regenerar_ejercicio",
-            **self._ctx_prompt(ctx),
+            **self._ctx_prompt(ctx, ctx.encargo.n_ejercicios),
             que="error_tipico" if es_error else "ejercicio",
             dificultad=dificultad,
             motivo=motivo,
+            otros=[
+                _resumen(x.valor)
+                for x in ctx.elementos
+                if x is not e and isinstance(x.valor, EjercicioGenerado)
+            ],
             anterior=_json(e.valor),
         )
         if isinstance(system, Failure):
@@ -707,7 +836,9 @@ class DocumentGeneration:
         esquema: type[EjercicioGenerado | ErrorTipico] = (
             ErrorTipico if es_error else EjercicioGenerado
         )
-        r = await self._llamar_llm(ctx, system.unwrap(), esquema)
+        bloques = ctx.encargo.bloques
+        texto = bloques[e.bloque].descripcion if bloques else ctx.encargo.encargo
+        r = await self._llamar_llm(system.unwrap(), texto, esquema)
         if isinstance(r, Failure):
             return Failure(f"el modelo falló al regenerar: {r.failure()}")
         return Success(r.unwrap())
@@ -733,7 +864,7 @@ class DocumentGeneration:
             if not ejercicios:
                 return sin_bastantes("se descartaron todos los ejercicios")
             serie = doc.model_copy(update={"ejercicios": ejercicios})
-            reglas = _reglas_serie_entregada(serie, total=len(elementos))
+            reglas = _reglas_por_bloque(serie, elementos)
             if isinstance(reglas, Failure):
                 return Failure(
                     GenerationError(
@@ -823,7 +954,7 @@ class DocumentGeneration:
         system = self._render_prompt("corregir_latex", log=log, documento=_json(doc))
         if isinstance(system, Failure):
             return Failure(system.failure().message)
-        r = await self._llamar_llm(ctx, system.unwrap(), type(doc))
+        r = await self._llamar_llm(system.unwrap(), ctx.encargo.encargo, type(doc))
         if isinstance(r, Failure):
             return Failure(f"El modelo no pudo corregir el LaTeX: {r.failure()}")
         nuevo = r.unwrap()
@@ -1019,12 +1150,12 @@ class DocumentGeneration:
             logger.exception("compile_error")
             return Failure(CompileError(code="NOT_INSTALLED", log=f"{type(exc).__name__}: {exc}"))
 
-    async def _llamar_llm(self, ctx: _Contexto, system: str, esquema: type[M]) -> Result[M, str]:
+    async def _llamar_llm(self, system: str, texto: str, esquema: type[M]) -> Result[M, str]:
         llm = self._llm_factory.for_role("chat")
         try:
             r = await llm.generate_structured(
                 system=system,
-                content=[LLMContentBlock(type="text", text=ctx.encargo.encargo)],
+                content=[LLMContentBlock(type="text", text=texto)],
                 schema=esquema,
                 temperature=self._temperature,
             )
@@ -1041,8 +1172,7 @@ class DocumentGeneration:
             )
         return Success(salida)
 
-    def _ctx_prompt(self, ctx: _Contexto) -> dict[str, Any]:
-        n = ctx.encargo.n_ejercicios
+    def _ctx_prompt(self, ctx: _Contexto, n: int | None) -> dict[str, Any]:
         n_serie = n or N_SERIE_POR_DEFECTO
         return {
             "fecha": ctx.fecha.isoformat(),
@@ -1059,6 +1189,8 @@ class DocumentGeneration:
             ],
             "n": n_serie,
             "reparto": reparto_dificultad(n_serie),
+            "secuencia": secuencia_dificultad(n_serie),
+            "secuencias_bloque": {k: secuencia_dificultad(k) for k in range(3, n_serie)},
             "n_practica": max(MIN_PRACTICA, n or MIN_PRACTICA),
         }
 

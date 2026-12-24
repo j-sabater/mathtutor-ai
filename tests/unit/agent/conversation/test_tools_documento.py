@@ -144,7 +144,14 @@ def test_schema_is_strict_and_matches_spec() -> None:
     (spec,) = to_tool_specs([defs["generar_documento"]])
     sch = spec.input_schema
     assert sch["additionalProperties"] is False
-    assert set(sch["required"]) == {"tipo", "encargo", "conceptos", "patrones", "n_ejercicios"}
+    assert set(sch["required"]) == {
+        "tipo",
+        "encargo",
+        "conceptos",
+        "patrones",
+        "n_ejercicios",
+        "bloques",
+    }
     assert set(sch["properties"]["tipo"]["enum"]) == {
         "serie_ejercicios",
         "apuntes",
@@ -307,6 +314,41 @@ async def test_optional_fields_may_be_omitted_or_null() -> None:
     assert (await run_tool(defs, _call(**con_n), _ctx(emitidos))).ok
     assert gen.encargos[0][0].patrones == []
     assert gen.encargos[1][0].n_ejercicios == 7
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("vacio", ["None", "null", ""])
+async def test_optional_non_text_field_sent_as_null_text_is_empty(vacio: str) -> None:
+    gen = _Generador(_ok())
+    defs, emitidos = _setup(gen)
+    entrada = {**ENTRADA, "patrones": vacio, "n_ejercicios": vacio}
+    assert (await run_tool(defs, _call(**entrada), _ctx(emitidos))).ok
+    assert gen.encargos[0][0].patrones == []
+    assert gen.encargos[0][0].n_ejercicios is None
+
+
+@pytest.mark.asyncio
+async def test_blocks_reach_the_request() -> None:
+    gen = _Generador(_ok())
+    defs, emitidos = _setup(gen)
+    bloques = [{"descripcion": "integrales definidas", "n": 5}, {"descripcion": "áreas", "n": 3}]
+    entrada = {**ENTRADA, "bloques": bloques, "n_ejercicios": 13}
+    assert (await run_tool(defs, _call(**entrada), _ctx(emitidos))).ok
+    encargo = gen.encargos[0][0]
+    assert [(b.descripcion, b.n) for b in encargo.bloques] == [
+        ("integrales definidas", 5),
+        ("áreas", 3),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_blocks_over_the_maximum_are_rejected() -> None:
+    gen = _Generador(_ok())
+    defs, emitidos = _setup(gen)
+    bloques = [{"descripcion": "a", "n": 15}, {"descripcion": "b", "n": 6}]
+    res = await run_tool(defs, _call(**{**ENTRADA, "bloques": bloques}), _ctx(emitidos))
+    assert res.data["code"] == "INVALID_ARGUMENTS"
+    assert "20" in res.data["message"]
 
 
 @pytest.mark.asyncio

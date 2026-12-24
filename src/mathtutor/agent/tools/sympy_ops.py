@@ -964,29 +964,28 @@ def extremo_absoluto(
     )
 
 
-def recinto(
+@dataclass(frozen=True)
+class _Recinto:
+    """Cálculo de un recinto (objetos SymPy: no sale de este proceso)."""
+
+    var: SymPyExpr
+    h: SymPyExpr
+    cortes: list[SymPyExpr]
+    puntos: list[SymPyExpr]
+    trozos: list[SymPyExpr]
+    factor: SymPyExpr
+    suma: SymPyExpr
+    total: SymPyExpr
+
+
+def _calcular_recinto(
     f_serialized: str,
     g_serialized: str,
     variable: str,
     intervalo_desc: tuple[Any, ...] | None,
     volumen: bool,
-) -> tuple[list[Expresion], list[str], Expresion]:
-    """Área del recinto entre ``f`` y ``g`` o volumen al girarlo alrededor del eje X (R36).
-
-    Sin ``intervalo_desc``, el recinto va del primer al último corte de ``f`` y ``g`` (hacen
-    falta dos). Con él (un intervalo cerrado finito ``[a, b]``), va de ``a`` a ``b``. El
-    integrando ``h`` es ``f − g`` (área) o ``f² − g²`` (volumen); el intervalo se parte en
-    los ceros de ``h`` y se suman los valores absolutos de cada trozo (por ``π`` en el
-    volumen). En el volumen, el recinto no puede cruzar el eje de giro (``f·g ≥ 0``).
-
-    Returns:
-        ``(integrandos, números notables, total)``: los integrandos que un paso puede citar
-        (``±h`` y, en el volumen, ``±π·h``), en ``srepr`` los números (extremos, cortes, cada
-        trozo con signo, en valor absoluto y por ``π``, y el total) y el total descrito.
-
-    Raises:
-        ValueError: si el recinto no está bien planteado o SymPy no puede decidirlo.
-    """
+) -> _Recinto:
+    """Cortes, trozos y total del recinto (ver ``recinto``)."""
     f, g = sp.sympify(f_serialized), sp.sympify(g_serialized)
     var = _variable(f + g, variable)
     if var not in (f + g).free_symbols and var not in (f - g).free_symbols:
@@ -1036,9 +1035,36 @@ def recinto(
     total = sp.simplify(factor * suma)
     if _signo(total) <= 0:
         raise ValueError("el recinto no tiene área positiva")
+    return _Recinto(var, h, cortes, puntos, trozos, factor, suma, total)
 
-    numeros = [a, b, *cortes, *puntos[1:-1], suma, total]
-    for v in trozos:
+
+def recinto(
+    f_serialized: str,
+    g_serialized: str,
+    variable: str,
+    intervalo_desc: tuple[Any, ...] | None,
+    volumen: bool,
+) -> tuple[list[Expresion], list[str], Expresion]:
+    """Área del recinto entre ``f`` y ``g`` o volumen al girarlo alrededor del eje X (R36).
+
+    Sin ``intervalo_desc``, el recinto va del primer al último corte de ``f`` y ``g`` (hacen
+    falta dos). Con él (un intervalo cerrado finito ``[a, b]``), va de ``a`` a ``b``. El
+    integrando ``h`` es ``f − g`` (área) o ``f² − g²`` (volumen); el intervalo se parte en
+    los ceros de ``h`` y se suman los valores absolutos de cada trozo (por ``π`` en el
+    volumen). En el volumen, el recinto no puede cruzar el eje de giro (``f·g ≥ 0``).
+
+    Returns:
+        ``(integrandos, números notables, total)``: los integrandos que un paso puede citar
+        (``±h`` y, en el volumen, ``±π·h``), en ``srepr`` los números (extremos, cortes, cada
+        trozo con signo, en valor absoluto y por ``π``, y el total) y el total descrito.
+
+    Raises:
+        ValueError: si el recinto no está bien planteado o SymPy no puede decidirlo.
+    """
+    r = _calcular_recinto(f_serialized, g_serialized, variable, intervalo_desc, volumen)
+    h, factor, total = r.h, r.factor, r.total
+    numeros = [*r.puntos, *r.cortes, r.suma, total]
+    for v in r.trozos:
         numeros += [v, -v, sp.Abs(v), factor * v, factor * sp.Abs(v)]
     integrandos = [h, -h] + ([sp.pi * h, -sp.pi * h] if volumen else [])
     return (
@@ -1046,6 +1072,93 @@ def recinto(
         [_serializar(sp.simplify(n)) for n in numeros],
         _describir(total),
     )
+
+
+#: Solución y pasos (LaTeX, explicación) escritos por SymPy.
+Resolucion = tuple[str, list[tuple[str, str]]]
+
+
+def _tex(expr: SymPyExpr) -> str:
+    return str(sp.latex(expr, ln_notation=True, inv_trig_style="full"))
+
+
+def _primitiva_real(h: SymPyExpr, var: SymPyExpr, a: SymPyExpr, b: SymPyExpr) -> SymPyExpr:
+    """Primitiva de ``h`` con cada ``ln u`` escrito como ``ln(−u)`` si ``u < 0`` en ``(a, b)``."""
+    medio = (a + b) / 2
+
+    def real(u: SymPyExpr) -> SymPyExpr:
+        v = u.subs(var, medio)
+        return sp.log(-u) if v.is_real and v.is_negative else sp.log(u)
+
+    return sp.integrate(h, var).replace(sp.log, real)
+
+
+def _barrow_tex(F: SymPyExpr, var: SymPyExpr, a: SymPyExpr, b: SymPyExpr) -> str:
+    fa, fb = (sp.simplify(F.subs(var, x)) for x in (a, b))
+    return rf"{_tex(fb)} - \left({_tex(fa)}\right)"
+
+
+def resolver_definida(g_serialized: str, variable: str, a_srepr: str, b_srepr: str) -> Resolucion:
+    """Primitiva, regla de Barrow y valor exacto de ``∫_a^b g`` (ya comprobada bien planteada)."""
+    g, a, b = sp.sympify(g_serialized), sp.sympify(a_srepr), sp.sympify(b_srepr)
+    var = _variable(g, variable)
+    F = _primitiva_real(g, var, a, b)
+    pasos = [
+        (_tex(F), "Una primitiva del integrando."),
+        (_barrow_tex(F, var, a, b), "Regla de Barrow: extremo superior menos extremo inferior."),
+    ]
+    return _tex(sp.simplify(sp.integrate(g, (var, a, b)))), pasos
+
+
+def resolver_recinto(
+    f_serialized: str,
+    g_serialized: str,
+    variable: str,
+    intervalo_desc: tuple[Any, ...] | None,
+    volumen: bool,
+) -> Resolucion:
+    """Solución exacta y pasos del área o el volumen de un recinto (ver ``recinto``).
+
+    Raises:
+        ValueError: si el recinto no está bien planteado o SymPy no puede decidirlo.
+    """
+    r = _calcular_recinto(f_serialized, g_serialized, variable, intervalo_desc, volumen)
+    a, b = r.puntos[0], r.puntos[-1]
+    h = r.h
+    signos = {_signo(v) for v in r.trozos}
+    if signos == {-1}:
+        h = -h
+    h = sp.expand(h)
+    F = _primitiva_real(h, r.var, a, b)
+
+    if intervalo_desc is None:
+        pasos = [(_tex(c), "Las curvas se cortan en este valor de $x$.") for c in r.cortes]
+    else:
+        pasos = [
+            (_tex(c), "Dentro del intervalo, las curvas se cortan en este valor de $x$.")
+            for c in r.puntos[1:-1]
+        ]
+    if volumen:
+        que = "Función que se integra: diferencia de los cuadrados de las curvas."
+    elif len(signos) == 1:
+        que = "Función que se integra: curva de arriba menos curva de abajo."
+    else:
+        que = "Función que se integra: diferencia de las dos curvas."
+    pasos += [(_tex(h), que), (_tex(F), "Una primitiva suya.")]
+
+    falta_pi = " Falta multiplicar por $\\pi$." if volumen else ""
+    varios = len(r.trozos) > 1
+    for i, (p, q, v) in enumerate(zip(r.puntos, r.puntos[1:], r.trozos, strict=False), 1):
+        integral = rf"\int_{{{_tex(p)}}}^{{{_tex(q)}}} \left({_tex(h)}\right)\,d{_tex(r.var)}"
+        if varios:
+            pasos.append((integral, f"Integral en el trozo {i}."))
+            pasos.append((_tex(sp.Abs(v)), f"Valor absoluto de la integral del trozo {i}."))
+        else:
+            pasos.append((integral, "Integral entre los extremos del recinto."))
+            pasos.append((_barrow_tex(F, r.var, p, q), f"Regla de Barrow.{falta_pi}"))
+    if varios:
+        pasos.append((_tex(r.suma), f"Suma de todos los trozos.{falta_pi}"))
+    return _tex(r.total), pasos
 
 
 def analizar_funcion(

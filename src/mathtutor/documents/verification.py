@@ -492,7 +492,7 @@ async def _verificar_integral(ej: EjercicioGenerado, o: Oraculo) -> list[CheckRe
     return checks
 
 
-async def _bien_planteada_definida(
+async def bien_planteada_definida(
     ej: EjercicioGenerado, o: Oraculo
 ) -> Result[tuple[_Integrando, Expresion], str]:
     """Devuelve (integrando, valor exacto) si la integral está bien planteada."""
@@ -552,7 +552,7 @@ async def _bien_planteada_definida(
 
 
 async def _verificar_integral_definida(ej: EjercicioGenerado, o: Oraculo) -> list[CheckResult]:
-    planteada = await _bien_planteada_definida(ej, o)
+    planteada = await bien_planteada_definida(ej, o)
     if isinstance(planteada, Failure):
         return mal_planteado(planteada.failure())
     g, valor = planteada.unwrap()
@@ -929,10 +929,10 @@ async def _curva(o: Oraculo, latex: str) -> Result[Expresion, str]:
     return Success(c)
 
 
-async def _plantear_recinto(
+async def leer_recinto(
     ej: EjercicioGenerado, o: Oraculo, volumen: bool
-) -> Result[tuple[str, list[Expresion], list[str], Expresion], str]:
-    """(variable, integrandos, números notables, total) si el recinto está bien planteado."""
+) -> Result[tuple[Expresion, Expresion, str, Conjunto | None], str]:
+    """(f, g, variable, intervalo o ``None``) del planteamiento de un recinto."""
     letra = "V" if volumen else "A"
     if ej.objetivo_latex.strip() != letra:
         return Failure(f"el objetivo debe ser {letra}")
@@ -957,6 +957,17 @@ async def _plantear_recinto(
         if isinstance(r, Failure):
             return Failure(r.failure())
         intervalo = r.unwrap()
+    return Success((f, g, var, intervalo))
+
+
+async def _plantear_recinto(
+    ej: EjercicioGenerado, o: Oraculo, volumen: bool
+) -> Result[tuple[str, list[Expresion], list[str], Expresion], str]:
+    """(variable, integrandos, números notables, total) si el recinto está bien planteado."""
+    leido = await leer_recinto(ej, o, volumen)
+    if isinstance(leido, Failure):
+        return Failure(leido.failure())
+    f, g, var, intervalo = leido.unwrap()
     calculo = await o.local("recinto", sympy_ops.recinto, f.srepr, g.srepr, var, intervalo, volumen)
     if isinstance(calculo, Failure):
         return Failure(calculo.failure())
@@ -1088,6 +1099,8 @@ async def verificar_ejercicio(
     """
 
     async def comprobar(o: Oraculo) -> list[CheckResult]:
+        if ej.tipo != "estudio_funcion" and not ej.solucion_latex.strip():
+            return mal_planteado("falta solucion_latex")
         checks = await _verificar_por_tipo(ej, o)
         if not referencias:
             return [*checks, CheckResult(nombre="anticopia", ok=True, detalle="sin referencias")]
