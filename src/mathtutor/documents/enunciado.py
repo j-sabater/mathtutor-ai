@@ -30,6 +30,14 @@ _CONDICION: Final = re.compile(
     re.IGNORECASE,
 )
 
+#: En un área, "sobre el eje" pide solo lo que queda por encima (en un giro es "alrededor").
+_SOBRE_EL_EJE: Final = re.compile(r"sobre\s+el\s+eje", re.IGNORECASE)
+#: Intervalo en prosa: "entre $a$ y $b$", "desde $a$ hasta $b$".
+_ENTRE: Final = re.compile(r"\b(?:entre|desde)\s+\$([^$]+)\$\s+(?:y|hasta)\s+\$([^$]+)\$")
+#: Intervalo como desigualdad: ``a \\le x \\le b``.
+_DESIGUALDAD: Final = re.compile(r"(.+?)\s*(?:<|\\leq?\b)\s*x\s*(?:<|\\leq?\b)\s*(.+)")
+_COMANDO: Final = re.compile(r"\\[a-zA-Z]+")
+
 
 def partes_de_lista(texto: str) -> list[str] | None:
     """``[a, b, …]`` partido por sus comas exteriores; ``None`` si no es una lista de 2 o 3."""
@@ -53,19 +61,35 @@ def _formulas(ej: EjercicioGenerado) -> list[str]:
     return [f.strip() for f in _FORMULA.findall(ej.enunciado)]
 
 
+def _es_numero(formula: str) -> bool:
+    """Una constante (``0``, ``-1``, ``\\frac{\\pi}{2}``, ``e``): sin variables ni relaciones."""
+    return not re.search(r"[a-df-zA-Z=<>,\[]", _COMANDO.sub("", formula))
+
+
+def _extremos(ej: EjercicioGenerado) -> list[tuple[str, str]]:
+    """Intervalos del enunciado: ``[a, b]``, ``a \\le x \\le b`` o "entre a y b"."""
+    pares = [
+        (p[0], p[1]) for f in _formulas(ej) if (p := partes_de_lista(f)) is not None and len(p) == 2
+    ]
+    pares += [(m.group(1), m.group(2)) for f in _formulas(ej) if (m := _DESIGUALDAD.fullmatch(f))]
+    pares += [(a.strip(), b.strip()) for a, b in _ENTRE.findall(ej.enunciado)]
+    return [(a, b) for a, b in pares if _es_numero(a) and _es_numero(b)]
+
+
 def intervalo_del_enunciado(ej: EjercicioGenerado) -> Result[str | None, str]:
-    """``[a, b]`` del enunciado, también como rectas ``x = a`` y ``x = b``; ``None`` si no hay."""
+    """``[a, b]`` del enunciado, también en prosa o como rectas ``x = a`` y ``x = b``; ``None``
+    si no hay."""
     formulas = _formulas(ej)
-    intervalos = {
-        f"[{', '.join(p)}]"
-        for f in formulas
-        if (p := partes_de_lista(f)) is not None and len(p) == 2
-    }
+    intervalos = {f"[{a}, {b}]" for a, b in _extremos(ej)}
     rectas = list(dict.fromkeys(m.group(1).strip() for f in formulas if (m := _RECTA.fullmatch(f))))
     if rectas and not intervalos:
         if len(rectas) != 2:
             return Failure("el enunciado da un solo extremo del recinto (x = a): da los dos")
         intervalos = {f"[{rectas[0]}, {rectas[1]}]"}
+    if not intervalos and any(map(_es_numero, formulas)):
+        return Failure(
+            "no se entiende el intervalo del enunciado: escribe el intervalo como $[a, b]$"
+        )
     if len(intervalos) > 1:
         return Failure("el enunciado nombra varios intervalos")
     return Success(next(iter(intervalos), None))
@@ -73,6 +97,8 @@ def intervalo_del_enunciado(ej: EjercicioGenerado) -> Result[str | None, str]:
 
 def _ejes(ej: EjercicioGenerado) -> Result[None, str]:
     condicion = _CONDICION.search(ej.enunciado)
+    if condicion is None and ej.tipo == "area_recinto":
+        condicion = _SOBRE_EL_EJE.search(ej.enunciado)
     if condicion is not None:
         return Failure(
             f"el enunciado añade una condición que el planteamiento no recoge "
@@ -128,6 +154,26 @@ async def comprobar_recinto(ej: EjercicioGenerado, o: Oraculo) -> Result[None, s
     return Success(None)
 
 
+def _integral_en_prosa(ej: EjercicioGenerado) -> str | None:
+    """``\\int_{a}^{b} f dx`` de "la integral de $f$ entre $a$ y $b$"; ``None`` si no se lee."""
+    intervalo = intervalo_del_enunciado(ej)
+    if isinstance(intervalo, Failure) or (texto := intervalo.unwrap()) is None:
+        return None
+    limites = partes_de_lista(texto)
+    funciones = [
+        PREFIJO_CURVA.sub("", f)
+        for f in _formulas(ej)
+        if not (
+            _es_numero(f) or partes_de_lista(f) or _RECTA.fullmatch(f) or _DESIGUALDAD.fullmatch(f)
+        )
+    ]
+    if len(funciones) > 1:
+        funciones = [f for f in funciones if f != "x"]  # "para $x$ entre…"
+    if limites is None or len(funciones) != 1:
+        return None
+    return rf"\int_{{{limites[0]}}}^{{{limites[1]}}} ({funciones[0]}) \, dx"
+
+
 async def comprobar_integral(ej: EjercicioGenerado, o: Oraculo) -> Result[None, str]:
     """La integral del enunciado es la del objetivo (sin fórmulas, el PDF imprime el objetivo)."""
     formulas = _formulas(ej)
@@ -139,7 +185,10 @@ async def comprobar_integral(ej: EjercicioGenerado, o: Oraculo) -> Result[None, 
     esperada = objetivo.unwrap()
     integrales = [f for f in formulas if r"\int" in f]
     if not integrales:
-        return Failure("el enunciado no lleva la integral que hay que calcular")
+        leida_en_prosa = _integral_en_prosa(ej)
+        if leida_en_prosa is None:
+            return Failure(r"escribe en el enunciado la integral completa, $\int_{a}^{b} g(x)\,dx$")
+        integrales = [leida_en_prosa]
     for formula in integrales:
         r = await o.parse(formula, raices_reales=False)
         if isinstance(r, Failure):

@@ -217,14 +217,16 @@ class EjemploResuelto(BaseModel):
   primitiva, Barrow, trozos), que pasan después por la verificación de A4.
 - **El enunciado y lo resuelto son el mismo problema (R42, `documents/enunciado.py`)**, en esos mismos
   tipos; si no, el ejercicio se rechaza y se pide otro:
-  - Intervalo: manda el del enunciado (`$[a, b]$` o las rectas `$x = a$` y `$x = b$`). Si solo lo da el
+  - Intervalo: manda el del enunciado (`$[a, b]$`, `$a \le x \le b$`, «entre `$a$` y `$b$`»
+    o las rectas `$x = a$` y `$x = b$`); si no se entiende, se rechaza. Si solo lo da el
     planteamiento, vale únicamente cuando son los cortes de las curvas.
   - Curvas: cada `$y = …$` del enunciado es una curva del planteamiento y al revés (el eje X, `0`, puede
     ir con palabras).
   - Ejes: los volúmenes piden el giro alrededor del eje X y de ningún otro; las áreas no usan el eje Y.
-  - Condiciones que el planteamiento no recoge («primer cuadrante», «por encima», «ejes coordenados»):
-    no se admiten.
-  - Integral definida: la integral escrita en el enunciado es la del objetivo.
+  - Condiciones que el planteamiento no recoge («primer cuadrante», «por encima», «ejes coordenados»;
+    en áreas, «sobre el eje»): no se admiten.
+  - Integral definida: la integral escrita en el enunciado es la del objetivo; también vale en prosa
+    («la integral de `$f$` entre `$a$` y `$b$`»).
 - **Sin repetidos**: un ejercicio con las mismas curvas u objetivo que otro ya verificado del documento
   se regenera, y el prompt enseña los que ya están.
 - **Series por bloques (R43)**: si el encargo trae `bloques`, se pide al LLM cada bloque por separado

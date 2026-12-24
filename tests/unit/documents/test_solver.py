@@ -131,6 +131,9 @@ def _con_enunciado(enunciado: str, planteamiento: list[str]) -> EjercicioGenerad
     [
         r"Área entre $y = x + 2$ e $y = x^2$ en el intervalo $[0, 2]$.",
         r"Área entre $y = x + 2$, $y = x^2$ y las rectas $x = 0$ y $x = 2$.",
+        r"Área entre $y = x + 2$ e $y = x^2$ para $x$ comprendido entre $0$ y $2$.",
+        r"Área entre $y = x + 2$ e $y = x^2$ desde $0$ hasta $2$.",
+        r"El área $A$ entre $y = x + 2$ e $y = x^2$, con $0 \le x \leq 2$.",
     ],
 )
 async def test_el_intervalo_del_enunciado_completa_el_planteamiento(
@@ -157,6 +160,17 @@ async def test_intervalo_entre_los_cortes_no_hace_falta_en_el_enunciado(
     ej = _con_enunciado("Área entre $y = x + 2$ e $y = x^2$.", ["x + 2", "x^2", "[-1, 2]"])
     r = await resolver_ejercicio(ej, sympy, timeout_s=20)
     assert await _equivale(sympy, r.unwrap(), r"\frac{9}{2}")
+
+
+@pytest.mark.asyncio
+async def test_girar_sobre_el_eje_x_es_alrededor_de_el(sympy: Latex2SymPyTool) -> None:
+    ej = _ej("volumen_revolucion", "V", ["x", "x^2"]).model_copy(
+        update={
+            "enunciado": "Volumen al girar sobre el eje X el recinto entre $y = x$ e $y = x^2$."
+        }
+    )
+    r = await resolver_ejercicio(ej, sympy, timeout_s=20)
+    assert await _equivale(sympy, r.unwrap(), r"\frac{2\pi}{15}")
 
 
 #: Casos de NVIDIA (2026-12-24): SymPy resolvía un problema distinto del impreso.
@@ -193,6 +207,18 @@ _DISTINTOS: list[tuple[TipoEjercicioDoc, str, list[str], str]] = [
         "coordenados.",
         ["x^2", "2x + 3"],
         "«ejes coordenados»",
+    ),
+    (
+        "area_recinto",
+        "Área entre la recta $y = x + 1$ y la parábola $y = x^2 - 1$ sobre el eje $X$.",
+        ["x + 1", "x^2 - 1"],
+        "«sobre el eje»",
+    ),
+    (
+        "area_recinto",
+        "Área entre $y = x^2$ e $y = x$, a partir de $0$.",
+        ["x^2", "x"],
+        "escribe el intervalo como $[a, b]$",
     ),
     (
         "area_recinto",
@@ -251,6 +277,11 @@ async def test_enunciado_y_planteamiento_distintos_se_rechazan(
         (r"Calcula $\int_{0}^{2} 2x\,dx$.", False),
         (r"Calcula $\int_{0}^{1} 3x\,dx$.", False),
         ("Integra $f(x) = 2x$ entre 0 y 1.", False),
+        ("Calcula la integral definida de $2x$ entre $0$ y $1$.", True),
+        ("Calcula la integral definida de $f(x) = 2x$ entre $x = 0$ y $x = 1$.", True),
+        ("Integra $2x$ para $x$ en $[0, 1]$.", True),
+        ("Calcula la integral definida de $2x$ entre $0$ y $2$.", False),
+        ("Calcula la integral definida de $3x$ entre $0$ y $1$.", False),
     ],
 )
 async def test_la_integral_del_enunciado_es_la_del_objetivo(
