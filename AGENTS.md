@@ -151,9 +151,10 @@ mathtutor-ai/
 
 ```bash
 # ── Setup ──────────────────────────────────────────────────────────────
-make install           # pip install -e ".[dev]" + pre-commit install
+make install           # pip install -e ".[dev]"
 make up                # docker compose up -d (Neo4j; necesita Docker Desktop abierto en Windows)
-make down              # docker compose down -v (¡BORRA los datos de Neo4j!; para solo parar: docker compose -f docker/docker-compose.yml stop)
+make down              # docker compose down (para Neo4j; conserva los datos)
+make reset-db          # docker compose down -v (¡BORRA los datos de Neo4j, memoria de la alumna incluida!)
 
 # ── Calidad de Código ──────────────────────────────────────────────────
 make lint              # ruff check . --select=E,F,W,I,UP,B,C4

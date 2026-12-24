@@ -101,8 +101,8 @@ make dev
 > `mathtutor llm probe` y `mathtutor chat` (leen los mismos ajustes; `.env` es opcional).
 >
 > Si la app no arranca, comprueba que Docker Desktop está abierto: sin Neo4j el arranque falla.
-> `make down` **borra los datos** de Neo4j (la memoria de la alumna); para solo parar la base de
-> datos: `docker compose -f docker/docker-compose.yml stop`.
+> `make down` para Neo4j y conserva los datos; `make reset-db` **los borra** (también la memoria de
+> la alumna).
 >
 > Para ver la interfaz sin Neo4j ni LLM: `PYTHONPATH=src:. python -m tests.fakes.demo_ui`. Sus
 > respuestas están guionizadas: siempre devuelve la misma serie, pidas lo que pidas.

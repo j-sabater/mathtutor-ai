@@ -27,6 +27,7 @@ dependencies = [
     "langgraph-checkpoint-sqlite>=3.1.0",
     "aiosqlite>=0.20.0",
     "pypdf>=4.0",
+    "markdown-it-py>=3.0.0",
 ]
 
 [project.optional-dependencies]
@@ -37,7 +38,6 @@ dev = [
     "pytest-mock>=3.14.0",
     "ruff>=0.8.0",
     "mypy>=1.13.0",
-    "pre-commit>=3.8.0",
     "testcontainers>=4.10.0",
     "respx>=0.22.0",
 ]
