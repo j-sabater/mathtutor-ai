@@ -39,8 +39,8 @@ sigue agnóstico (P3) para añadirlo después.
   garantía de disponibilidad ni de catálogo; por eso existe el respaldo local y el chequeo de capacidades.
 
 ### A1.2 Chequeo de capacidades **[Propuesta]**
-Al elegir un modelo (botón "Probar" en Ajustes y al arrancar si cambió) se ejecutan 3 sondas baratas
-y se guarda el resultado en `config.json`:
+Con el botón "Probar" de Ajustes (o `mathtutor llm probe`) se ejecutan 3 sondas baratas. **Estado
+actual**: el resultado se muestra, pero no se guarda en `config.json` ni se repite al arrancar.
 
 | Capacidad | Sonda | Si falla |
 |---|---|---|
@@ -61,8 +61,8 @@ y se guarda el resultado en `config.json`:
 
 El bucle del agente lo ejecuta la app (LangGraph, spec 02 A2): herramientas locales y aprobación humana.
 
-### A1.4 Consumo **[Propuesta]**
-Cada llamada registra proveedor, modelo, operación (`conversacion` | `generacion` | `importacion` |
+### A1.4 Consumo **[Propuesta]** *(sin implementar: el adaptador devuelve `LLMUsage`, pero no se guarda)*
+Cada llamada registrará proveedor, modelo, operación (`conversacion` | `generacion` | `importacion` |
 `eval`), tokens de entrada/salida (si el proveedor los da), latencia y reintentos en SQLite
 (`%LOCALAPPDATA%\MathTutor\usage.sqlite`). Sin costes ni tope (proveedores gratuitos); sirve para el
 experimento de spec 04 y para ver cuántas peticiones gasta cada documento.
@@ -136,19 +136,19 @@ Tabla confirmada por el arquitecto y contrastada con los 45 PDFs de `reference/e
 *cóncava* `f''<0` (forma ∩), como en los libros de LOMLOE y los exámenes EvAU de Madrid. Si el tutor
 usara la contraria, el único punto de cambio es `_INTERVALOS` en `agent/tools/sympy_ops.py` (una línea).
 
-```python
-# src/mathtutor/agent/tools/notation.py
-def to_spanish_latex(expr: sp.Expr) -> str: ...          # SymPy → LaTeX con convenciones españolas
-def from_spanish_latex(latex: str) -> str: ...           # LaTeX español → LaTeX que acepta latex2sympy2
-```
-- `from_spanish_latex` se aplica antes de `Latex2SymPyTool.parse_latex` (las normalizaciones de LaTeX
-  de esa herramienta siguen siendo LaTeX → LaTeX).
+**Implementación (R16)**: no hay funciones `to_spanish_latex` / `from_spanish_latex`. El LLM y SymPy
+escriben LaTeX estándar (`\sin`, punto decimal) y la notación española se pone al final, en el PDF:
+`documents/latex_safe.py` cambia los nombres de las funciones y el punto decimal (§A5).
+`documents/notation.py` lee intervalos, conjuntos, puntos y restricciones para la verificación. La
+importación de la fase 6 necesitará la conversión inversa (LaTeX español → LaTeX de latex2sympy2).
+
+Reglas de lectura y escritura:
 - La coma decimal solo se convierte entre dígitos (`2{,}5`, `2,5`); una coma entre expresiones
   (`f(x, y)`, intervalos, conjuntos) no se toca. Ambigüedad: dentro de `( )`, `[ ]` o `\{ \}` con dos
   números, la coma es separador si va seguida de espacio (`(1, 5)`) y decimal si no (`(1{,}5)`); la
   plantilla siempre escribe `{,}` para decimales y `, ` para separar, así que la salida nunca es ambigua.
-- Test de ida y vuelta: para todo el corpus de pasos del seed y de las referencias importadas,
-  `parse(from_spanish_latex(to_spanish_latex(e))) == e`.
+- Pendiente (fase 6): test de ida y vuelta de la notación sobre el corpus del seed y de las
+  referencias importadas.
 
 ## A3. Contrato del documento intermedio (salida estructurada del LLM)
 
@@ -394,7 +394,7 @@ Cada herramienta: `input` y `output` Pydantic; el JSON Schema del `input` (con
 | `buscar_concepto` | `{texto: str}` | `[{codigo, nombre, puntuacion}]` (máx. 5) |
 | `vecindario_concepto` | `{codigo: str}` | `VecindarioConcepto` (spec 01 §4.7) |
 | `historial_observaciones` | `{codigo?: str, desde?: date, limite: int = 20}` | `[ObservacionResumen]` |
-| `buscar_referencias` | `{codigo: str, n: int = 3, fuente?: "evau_madrid"|"material_propio"}` | `[ReferenciaResumen{id, anio, convocatoria, numero_pregunta, enunciado_latex}]` |
+| `buscar_referencias` *(fase 6)* | `{codigo: str, n: int = 3, fuente?: "evau_madrid"|"material_propio"}` | `[ReferenciaResumen{id, anio, convocatoria, numero_pregunta, enunciado_latex}]` |
 | `buscar_patrones` | `{texto?: str, concepto?: str}` | `[PatronResumen]` |
 | `proponer_observacion` | `{resumen, direccion, intensidad, conceptos: [str], estimaciones_iniciales: [{codigo, valor}], patrones: [str], patrones_nuevos: [PatronNuevo]}` | `{propuesta_id}` — el servidor calcula `nivel_propuesto` con RV-07 |
 | `proponer_estado_curricular` | `{resumen, bloque_actual, conceptos_introducidos: [str], estimaciones_iniciales: [{codigo, valor}]}` | `{propuesta_id}` |
@@ -412,7 +412,8 @@ mensaje que nombra los códigos y remite a `buscar_concepto` / `buscar_patrones`
 ```python
 # src/mathtutor/documents/anticopy.py
 async def es_copia(generado: EjercicioGenerado, referencia: Ejercicio,
-                   sympy: SymPyToolProtocol) -> CheckResult: ...
+                   sympy: SymPyToolProtocol, *, timeout_s: float = 10.0,
+                   runner: SymPyProcessRunner | None = None) -> CheckResult: ...
 ```
 Es copia si se cumple **cualquiera**:
 1. `objetivo_latex` es simbólicamente equivalente a `expresion_principal_latex` de la referencia
@@ -438,10 +439,10 @@ importadas `evau_madrid` / `material_propio` de la fase 6 entrarán sin cambiar 
 anti-copia desde la fase 4, no solo las importadas en la fase 6. Una fila sin dificultad/tiempo se
 trata como dato corrupto del grafo (falla la lectura, no se ignora en silencio).
 
-**Mapeo de tipos [R22]**: `TipoEjercicioDoc` se mapea 1:1 a `TipoEjercicio`; el valor
-`INTEGRAL_DEFINIDA` se añade al enum del dominio (spec 01 §2.1.2).
+**Mapeo de tipos [R22, R36]**: `TipoEjercicioDoc` se mapea 1:1 a `TipoEjercicio`; los valores
+`INTEGRAL_DEFINIDA`, `AREA_RECINTO` y `VOLUMEN_REVOLUCION` están en el enum del dominio (spec 01 §2.1.2).
 
-## A10. Importación de referencias
+## A10. Importación de referencias *(fase 6, sin implementar)*
 ```python
 class EjercicioExtraido(BaseModel):
     numero_pregunta: str
@@ -472,13 +473,13 @@ class ExtraccionPdf(BaseModel):
 - La importación **no es una herramienta del agente**: se inicia desde la UI (Archivo → Importar
   referencia). El subflujo (spec 02 §A6) se detiene en un *interrupt* de LangGraph para la revisión
   del tutor y continúa con `POST /api/v2/references/imports/{id}/approve`.
-- Cada `enunciado_latex` debe pasar RV-04 tras `from_spanish_latex`; los que no, se marcan para
+- Cada `enunciado_latex` debe pasar RV-04 tras convertir la notación española (§A2); los que no, se marcan para
   revisión con el error.
 - Deduplicación por `sha256` del PDF (spec 01 `Importacion`).
 
 ## A11. Esquemas API v2 y eventos WS
 Un módulo por recurso en `api/schemas/v2/`: `conversations.py`, `messages.py`, `proposals.py`,
-`documents.py`, `graph.py`, `references.py`, `settings.py`, `student.py`, con los modelos de
+`documents.py`, `graph.py`, `references.py` (fase 6), `settings.py`, `student.py`, con los modelos de
 petición/respuesta de spec 05 §14.1. Eventos WS (spec 05 §14.2):
 ```python
 class WsEvent(BaseModel):
@@ -510,6 +511,8 @@ class Settings(BaseSettings):
     llm_rpm: int = 40
     llm_temperature_chat: float = 0.3
     llm_temperature_generation: float = 0.7
+    llm_context_tokens: int = 32000
+    allowed_hosts: str = ""                       # R33: Host admitidos además de los de loopback (comas)
     documents_root: Path | None = None            # carpeta elegida (spec 05 §9.6)
     app_data_dir: Path                            # %LOCALAPPDATA%\MathTutor en Windows
     tectonic_binary: Path | None = None
@@ -524,12 +527,15 @@ Los ajustes editables viven en `config.json` (spec 05 §6, §8.4) y la API key e
 proveedor: al cambiar de proveedor se vuelven a elegir en Ajustes.
 
 ## A13. Checklist v2
-- [ ] `AgentLLM` + `OpenAICompatibleLLM` (NVIDIA y LM Studio): streaming, herramientas, salida estructurada con respaldo, visión, límite de ritmo, chequeo de capacidades, consumo.
-- [ ] Notación española verificada contra el corpus + tests de ida y vuelta.
+- [x] `AgentLLM` + `OpenAICompatibleLLM` (NVIDIA y LM Studio): streaming, herramientas, salida estructurada con respaldo, visión, límite de ritmo, chequeo de capacidades.
+- [ ] Registro de consumo §A1.4 y capacidades guardadas en `config.json` §A1.2.
+- [x] Notación española en los PDFs (R16).
+- [ ] Lectura de la notación española y test de ida y vuelta contra el corpus (fase 6).
 - [x] Modelos A3 con reglas de contenido y tests.
-- [x] Verificación A4 por tipo, con timeout real.
+- [x] Verificación A4 por tipo, con timeout real (incluye área y volumen, R36).
 - [x] Plantillas + `TectonicCompiler` + `DocumentStore` (fase 4).
-- [ ] Herramientas A8 (`generar_documento` hecha en la fase 4; `buscar_referencias` en la fase 6), anti-copia A9 (hecha; usa el banco del seed), importación A10 (fase 6), esquemas A11 (documentos hechos).
+- [x] Herramientas A8 (todas menos `buscar_referencias`), anti-copia A9 (usa el banco del seed) y esquemas A11 (todos menos `references.py`).
+- [ ] Fase 6: `buscar_referencias`, importación A10 y `references.py`.
 
 ---
 
@@ -648,7 +654,7 @@ class NsimplifyRequest(BaseModel):
 # src/mathtutor/agent/tools/protocols.py
 from typing import Protocol
 from returns.result import Result
-from .schemas import (
+from .protocols import (  # los modelos de B1 están en este mismo módulo
     ParseLatexRequest,
     ParseLatexResponse,
     SymPyError,
@@ -685,113 +691,16 @@ class SymPyToolProtocol(Protocol):
     async def nsimplify(self, req: NsimplifyRequest) -> Result[ParseLatexResponse, SymPyError]: ...
 ```
 
-### B3. Implementación `Latex2SymPyTool` (wrapper de `latex2sympy2`)
+### B3. Implementación `Latex2SymPyTool`
 
-```python
-# src/mathtutor/agent/tools/sympy_tool.py
-import latex2sympy2 as l2s
-import sympy as sp
-from returns.result import Result, Success, Failure
-from .protocols import SymPyToolProtocol
-from .schemas import *
+| Módulo (`src/mathtutor/agent/tools/`) | Qué hace |
+|---|---|
+| `sympy_tool.py` | `Latex2SymPyTool(timeout_seconds=10.0, runner=None)`: implementa el protocolo. Cada método delega en `sympy_ops` a través del runner y devuelve `Result` (nunca lanza). |
+| `sympy_runner.py` | `SymPyProcessRunner`: ejecuta la operación en un proceso aparte. Si vence el timeout o se cancela la llamada, mata el proceso y el siguiente uso arranca otro. Linux: `forkserver` con SymPy precargado; Windows: `spawn`. |
+| `sympy_ops.py` | Los cálculos: `parse_latex` (con `preprocess_latex`, que solo normaliza LaTeX → LaTeX, y `latex2sympy2`), `simplify`, `equals`, `diff`, `integrate`, `limit`, `solve`, `nsimplify`, y los de la verificación de documentos (`continuo_en_intervalo`, `extremo_absoluto`, `analizar_funcion`, `recinto`…). |
 
-
-class Latex2SymPyTool(SymPyToolProtocol):
-    def __init__(self, timeout_seconds: float = 10.0):
-        self.timeout = timeout_seconds
-        self._parser = l2s.Latex2Sympy()
-
-    def _to_sympy(self, serialized: str) -> sp.Expr:
-        return sp.sympify(serialized)  # O custom deserializer
-
-    def _serialize(self, expr: sp.Expr) -> str:
-        return sp.srepr(expr)  # Serialización canónica lossless
-
-    async def parse_latex(self, req: ParseLatexRequest) -> Result[ParseLatexResponse, SymPyError]:
-        try:
-            # Preprocesamiento LaTeX OCR común
-            latex_clean = self._preprocess_latex(req.latex)
-            expr = self._parser.latex2sympy(latex_clean)
-
-            # Aplicar símbolos predefinidos
-            for name, sym in req.variables.items():
-                expr = expr.xreplace({sp.Symbol(name): sym})
-
-            return Success(
-                ParseLatexResponse(
-                    expr_repr=repr(expr),
-                    expr_serialized=self._serialize(expr),
-                    free_symbols=[str(s) for s in expr.free_symbols],
-                )
-            )
-        except Exception as e:
-            return Failure(SymPyError(code="PARSE_ERROR", message=str(e), latex_input=req.latex))
-
-    async def equals(self, req: EqualsRequest) -> Result[EqualsResponse, SymPyError]:
-        try:
-            e1 = self._to_sympy(req.expr1_serialized)
-            e2 = self._to_sympy(req.expr2_serialized)
-
-            if req.method in ("symbolic", "both"):
-                diff = sp.simplify(e1 - e2)
-                symbolic_equal = diff == 0
-            else:
-                symbolic_equal = False
-
-            if req.method in ("numeric", "both"):
-                # Muestreo numérico en dominio real
-                vars = list(e1.free_symbols | e2.free_symbols)
-                numeric_equal = True
-                for _ in range(req.numeric_samples):
-                    subs = {v: sp.nsimplify(sp.randprime(-10, 10)) for v in vars}
-                    try:
-                        v1 = complex(e1.subs(subs).evalf())
-                        v2 = complex(e2.subs(subs).evalf())
-                        if abs(v1 - v2) > 1e-10:
-                            numeric_equal = False
-                            break
-                    except Exception:
-                        numeric_equal = False
-                        break
-            else:
-                numeric_equal = True
-
-            are_equal = symbolic_equal and numeric_equal
-            confidence = 1.0 if symbolic_equal else (0.9 if numeric_equal else 0.0)
-
-            return Success(
-                EqualsResponse(
-                    are_equal=are_equal,
-                    confidence=confidence,
-                    method_used=req.method,
-                    difference_simplified=self._serialize(sp.simplify(e1 - e2))
-                    if not are_equal
-                    else None,
-                )
-            )
-        except Exception as e:
-            return Failure(SymPyError(code="EQUALS_ERROR", message=str(e)))
-
-    # ... diff, integrate, limit, solve, nsimplify análogos ...
-
-    def _preprocess_latex(self, latex: str) -> str:
-        """Normalización robusta para LaTeX de OCR manuscrito."""
-        replacements = {
-            r"\\times": "*",
-            r"\\cdot": "*",
-            r"\\div": "/",
-            r"\\frac\s*\{([^}]+)\}\s*\{([^}]+)\}": r"(\1)/(\2)",  # Simplificado
-            r"\\sqrt\s*\{([^}]+)\}": r"sqrt(\1)",
-            r"\\lim_\s*\{([^}]+)\}\s*": r"limit(\1, ",  # Requiere parsing contextual
-            r"\\int": "integrate",
-            r"\\sum": "sum",
-            r"\\infty": "oo",
-            r"\\pi": "pi",
-            r"\\e": "E",
-        }
-        import re
-
-        for pattern, repl in replacements.items():
-            latex = re.sub(pattern, repl, latex)
-        return latex
-```
+- Las expresiones viajan entre procesos como texto (`srepr`). El proceso principal solo maneja datos
+  planos y nunca opera con expresiones que vengan del LLM (R12).
+- Una operación que no termina devuelve `SymPyError(code="TIMEOUT")`; los exponentes y números
+  desmesurados se rechazan antes de calcular.
+- Todo script propio que use el runner necesita `if __name__ == "__main__":` (forkserver/spawn).

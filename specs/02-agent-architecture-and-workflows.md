@@ -56,7 +56,7 @@ class ConversationState(TypedDict):
 | `vecindario_concepto(codigo)` | lectura | Query spec 01 §4.7. |
 | `historial_observaciones(codigo?, desde?)` | lectura | Observaciones aprobadas. |
 | `buscar_concepto(texto)` | lectura | Resuelve "regla de la cadena" → `DER-03` (coincidencia por nombre/sinónimos). |
-| `buscar_referencias(codigo, n)` | lectura | Ejercicios `evau_madrid`/`material_propio` del concepto (UC-15). |
+| `buscar_referencias(codigo, n)` | lectura | Ejercicios `evau_madrid`/`material_propio` del concepto (UC-15). **Pendiente (fase 6).** |
 | `proponer_observacion(...)` | acción | Crea `Propuesta` tipo `observacion` (dirección, intensidad, conceptos, patrones, estimación inicial si falta dominio). |
 | `proponer_estado_curricular(...)` | acción | Crea `Propuesta` tipo `estado_curricular`. |
 | `proponer_patron(...)` | acción | Crea `Propuesta` tipo `patron` (patrón nuevo pedido por el tutor). |
@@ -85,7 +85,7 @@ plan (LLM: estructura JSON del documento, usando briefing + 1–3 referencias)
   comprobaciones llama al LLM.
 - Compensación: si `store` falla tras escribir archivos, se borran los archivos escritos (saga local).
 
-## A6. Subflujo `ReferenceImport`
+## A6. Subflujo `ReferenceImport` *(fase 6, sin implementar)*
 Se inicia desde la UI, no es herramienta del agente. `extract` (texto con `pypdfium2` + cada página
 renderizada al modelo de visión, salida estructurada por página fusionada en `ExtraccionPdf`, spec 03 §A10; sin OCR)
 → `split` (preguntas/apartados, separar solución oficial) → `tag` (área, conceptos, puntuación;
@@ -99,7 +99,7 @@ renderizada al modelo de visión, salida estructurada por página fusionada en `
 
 ## A8. Checklist v2
 - [x] `ConversationGraph` + checkpointer por conversación.
-- [x] Herramientas A3 con contratos (spec 03 §A8) y tests unitarios con repositorios falsos.
+- [x] Herramientas A3 con contratos (spec 03 §A8) y tests unitarios con repositorios falsos (todas menos `buscar_referencias`, fase 6).
 - [x] Briefing (dos variantes) con tests de tamaño y de "solo memoria aprobada".
 - [x] Subflujo A5 (`DocumentGeneration`, fase 4) con tests de contrato; integración con Neo4j y Tectonic real (`tests/integration`).
 - [ ] Subflujo A6 (`ReferenceImport`, fase 6).

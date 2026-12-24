@@ -5,6 +5,9 @@
 > **Versión**: 2.1.0 — Copiloto del tutor. La antigua Parte B (testing, evals y Docker del flujo v1
 > foto → OCR → corrección) se retiró en la 2.1.0 junto con ese código.
 
+> **Estado a 2026-12-23**: unit y contract (1045 tests) e integración con Neo4j y Tectonic reales, en
+> verde. Sin implementar: E2E (§A6), evals (§A5), tests de escritorio (§A7) y CI (§A8). Detalle en §A9.
+
 ---
 
 # Parte A — Testing, evals e infraestructura v2 (copiloto del tutor)
@@ -24,7 +27,14 @@
 
 ## A2. Dobles de prueba y fixtures
 
-### A2.1 Fixtures nuevas (`tests/conftest.py`, `tests/fixtures/v2.py`)
+### A2.1 Fixtures
+
+> **Estado actual**: `tests/fixtures/v2.py` no existe. `tests/integration/conftest.py` da `neo4j_url`,
+> `neo4j_driver` y `migrated_driver` (y la función `seed`); los dobles se importan de `tests/fakes/` y
+> `FixedClock` de `core/clock.py`; el estado de ejemplo es `tests/fixtures/alumna_grande.json`. Sin
+> Docker o sin Tectonic, los tests de integración **se saltan** (`MATHTUTOR_ALLOW_NO_TECTONIC` no
+> existe todavía). La tabla es el objetivo.
+
 | Fixture | Ámbito | Qué da |
 |---|---|---|
 | `neo4j_container` | session | Neo4j 5.26 testcontainer con migraciones v1 + `V2.0.0__copiloto.cypher` aplicadas |
@@ -38,7 +48,7 @@
 
 ### A2.2 `FakeAgentLLM`
 ```python
-# tests/fakes/llm.py
+# src/mathtutor/llm/fake.py (tests/fakes/llm.py lo reexporta)
 class ScriptedTurn(BaseModel):
     text: str = ""
     tool_calls: list[ToolCall] = []
@@ -92,6 +102,10 @@ Cada fila es al menos un test; los valores exactos vienen de la spec citada.
 7. Conversación de 2 turnos con el fake: el segundo turno recibe un briefing que incluye la propuesta aprobada en el primero.
 
 ## A5. Evals con modelos reales (manuales) **[Propuesta]**
+
+> **Estado: sin implementar.** No existen el dataset, los runners ni los comandos `make eval-v2` y
+> `make eval-review`.
+
 Se ejecutan a mano (`make eval-v2 …`), nunca en CI: dependen de la red, de la cuota gratuita de
 NVIDIA (~40 peticiones/min) y de que LM Studio esté abierto. Resultados en `evals/results/<fecha>-<runner>/`
 (JSON + informe Markdown), versionados.
@@ -148,9 +162,9 @@ el hallazgo del proyecto y se documenta en `evals/results/` y en `MEMORY.md`.
 
 ## A6. E2E (Playwright, UI servida en navegador)
 
-> **Estado (2026-12-20): pendiente.** La UI existe (spec 05 fases 3 y 5) pero Playwright aún no
+> **Estado (2026-12-23): pendiente.** La UI existe (spec 05 fases 3, 4 y 5) pero Playwright aún no
 > está instalado; la UI se ha probado a mano con un servidor de demo (alumna de
-> `tests/fixtures/alumna_grande.json` + LLM guionizado).
+> `tests/fixtures/alumna_grande.json` + LLM guionizado: `python -m tests.fakes.demo_ui`).
 - La UI se prueba en Chromium servida por `uvicorn` (`APP_ENV=test`, `MATHTUTOR_LLM=fake:…`), no
   dentro de pywebview: mismo HTML/JS que la app de escritorio.
 - Ganchos de test (solo existen con `APP_ENV=test`; con otro valor no se registran):
@@ -166,7 +180,7 @@ el hallazgo del proyecto y se documenta en `evals/results/` y en `MEMORY.md`.
   "Cambiar a LM Studio"; (7) KaTeX renderiza el corpus de fórmulas EvAU sin errores.
 - Capturas de pantalla de referencia por escenario (comparación visual con tolerancia) **[Propuesta]**.
 
-## A7. App de escritorio y empaquetado
+## A7. App de escritorio y empaquetado *(fase 7, sin implementar)*
 - `tests/desktop/` (solo Windows, marcador `windows`, deseleccionado por defecto en `pyproject.toml`;
   no en CI v1). Se ejecutan con el Python de Windows del venv `.venv-win` que crea `build_windows.ps1`
   (el `.venv` de desarrollo vive en WSL) y **no cuentan** para los umbrales de cobertura:
@@ -188,10 +202,10 @@ el hallazgo del proyecto y se documenta en `evals/results/` y en `MEMORY.md`.
 
 ## A8. Infraestructura de desarrollo y CI
 - Docker sigue siendo solo para desarrollo (Neo4j de `make up`). La app de escritorio no usa Docker.
-- CI (GitHub Actions, `ubuntu-latest`) **[Propuesta]** cuando el repo tenga remoto: lint, mypy, unit,
+- CI (GitHub Actions, `ubuntu-latest`) **[Propuesta]**, sin montar aunque el repo ya está en GitHub (hoy se ejecuta `verify.sh` a mano): lint, mypy, unit,
   contract, integración (testcontainers + Tectonic instalado), E2E con Playwright. Sin LLM real ni
   evals.
-- Nuevos comandos (se documentan en AGENTS.md §5):
+- Comandos previstos (aún no están en el Makefile, salvo `test-e2e`, que apunta a una carpeta vacía):
 ```bash
 make test-e2e          # Playwright contra la UI en navegador con LLM falso
 make eval-v2 RUNNER=generation_quality|model_comparison|vision_transcription|briefing_experiment [MODELS=...]
@@ -200,8 +214,10 @@ make build-windows     # powershell -File scripts/build_windows.ps1 (desde Windo
 ```
 
 ## A9. Checklist v2
-- [ ] `FakeAgentLLM` + fixtures A2.
-- [ ] Casos A3 y A4 en verde.
+- [x] `FakeAgentLLM` y dobles de `tests/fakes/`.
+- [ ] Fixtures A2.1 tal como están en la tabla.
+- [x] Casos A3 y A4 de las fases 2–5 en verde.
+- [ ] Casos A3 y A4 de la importación (fase 6) y del token de sesión (fase 7).
 - [ ] E2E A6 en verde.
 - [ ] Dataset A5.1 (12 escenarios + 15 transcripciones revisadas por el tutor).
 - [ ] Runners A5.2, revisión a ciegas A5.3, juez A5.4.

@@ -1,5 +1,7 @@
 # Fase 4 — Documentos y PDF · Plan de implementación
 
+> **Estado: ejecutado** (PR #8, abierto). Se conserva como historia; las casillas no se marcaron. Estado actual: `MEMORY.md` y `specs/`.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Objetivo:** el tutor pide en el chat "hazme 5 ejercicios de regla de la cadena" (o apuntes, o un

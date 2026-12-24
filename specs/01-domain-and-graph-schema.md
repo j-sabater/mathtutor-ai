@@ -103,8 +103,10 @@
     updated_at:      DateTime
 })
 ```
-> **Nota (R22)**: `tipo` incluye `integral_definida`; el enum `TipoEjercicio` del dominio tiene
-> `INTEGRAL_DEFINIDA` (los documentos generados lo mapean 1:1 desde `TipoEjercicioDoc`).
+> **Nota (R22, R36)**: `tipo` incluye `integral_definida`, `area_recinto` y `volumen_revolucion`; el
+> enum `TipoEjercicio` del dominio tiene `INTEGRAL_DEFINIDA`, `AREA_RECINTO` y `VOLUMEN_REVOLUCION`
+> (los documentos generados los mapean 1:1 desde `TipoEjercicioDoc`). El currículo no tiene un concepto
+> propio de volúmenes: esos ejercicios se etiquetan con `INT-04`.
 >
 > **Nota (R23)**: `MemoryRepository.get_referencias(conceptos)` devuelve los `Ejercicio` de referencia
 > para la anti-copia (spec 03 §A9): todos los de los conceptos dados salvo los `generado`
@@ -486,7 +488,7 @@ OPTIONAL MATCH (c)-[r:PREREQUISITE_OF]->(dep:Concepto)
 RETURN c.codigo, c.nombre, c.area, c.bloque, m.nivel AS nivel, observaciones, ultima_observacion,
        pendiente, collect(dep.codigo) AS dependientes
 ```
-> Si APOC no se incluye en el empaquetado, el filtro de `pendiente` se hace en Python.
+> La implementación no usa APOC: `pendiente` se calcula en Python a partir de las propuestas pendientes.
 
 ---
 
@@ -585,4 +587,4 @@ RETURN c.codigo, c.nombre, c.area, c.bloque, m.nivel AS nivel, observaciones, ul
 
 ---
 
-*Última actualización: 2026-12-18 — Versión 2.1.0 (Copiloto del tutor; flujo v1 retirado)*
+*Última actualización: 2026-12-23 — Versión 2.1.0 (Copiloto del tutor; flujo v1 retirado; documentos de la fase 4). `Importacion`, `:EXTRAJO` y el evento `ReferenciaImportada` se usarán en la fase 6.*
