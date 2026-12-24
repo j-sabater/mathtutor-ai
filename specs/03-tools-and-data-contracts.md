@@ -52,12 +52,12 @@ actual**: el resultado se muestra, pero no se guarda en `config.json` ni se repi
 | Aspecto | Regla |
 |---|---|
 | Streaming | siempre en la conversación (`stream=True`); los `tool_calls` se acumulan por índice |
-| Herramientas | `tools` + `tool_choice:"auto"`; los argumentos se validan con el modelo Pydantic de la herramienta antes de ejecutar; argumentos inválidos → resultado de herramienta con error y el modelo reintenta (máx. 2 por llamada) |
-| Salida estructurada | `response_format` json_schema si `json_schema`; si no, respaldo de A1.2. Siempre validación Pydantic; máx. 2 reintentos con el error de validación en el mensaje |
+| Herramientas | `tools` + `tool_choice:"auto"`; los argumentos se validan con el modelo Pydantic de la herramienta antes de ejecutar; argumentos inválidos → resultado de herramienta con error y el modelo reintenta (máx. 2 por llamada). En un campo opcional que no es de texto, `"None"`, `"null"` y `""` cuentan como `null` (R39) |
+| Salida estructurada | `response_format` json_schema si `json_schema`; si no, respaldo de A1.2. Antes de validar se arreglan los fallos de escritura (R40, `llm/json_repair.py`): barras de LaTeX sin escapar, campos que no están en el esquema y una lista en lugar de un objeto (vale el primero). Siempre validación Pydantic; máx. 2 reintentos con el error de validación en el mensaje. En NVIDIA se pide sin razonamiento (`chat_template_kwargs.enable_thinking=false`, R37): SymPy comprueba el resultado y razonando el modelo no terminaba; si el modelo rechaza el interruptor (400), se repite sin él y no se vuelve a enviar. Espera máxima de 300 s |
 | Parámetros | `temperature` 0.3 en conversación, 0.7 al generar ejercicios (variedad), 0.0 en importación; `max_tokens` por operación en config |
 | Límite de ritmo | limitador cliente (token bucket) a `llm_rpm` (40 por defecto para NVIDIA, sin límite para LM Studio); 429 → backoff exponencial con `Retry-After`, máx. 3 reintentos |
 | Contexto | `llm_context_tokens` por modelo (de la sonda o editable); si briefing + historial lo superan, se recortan los mensajes más antiguos de la conversación (nunca el briefing ni el system prompt) |
-| Errores | sin conexión → `LLMError(code="UNAVAILABLE", recoverable=True)`; `finish_reason="length"` → `TRUNCATED`; filtro de contenido → `REFUSED` |
+| Errores | sin conexión → `LLMError(code="UNAVAILABLE", recoverable=True)`; respuesta que agota el tiempo → `UNAVAILABLE` sin reintentar (R37); `finish_reason="length"` → `TRUNCATED`; filtro de contenido → `REFUSED` |
 
 El bucle del agente lo ejecuta la app (LangGraph, spec 02 A2): herramientas locales y aprobación humana.
 

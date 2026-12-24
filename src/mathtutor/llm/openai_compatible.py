@@ -7,14 +7,22 @@ import json
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from types import MappingProxyType
-from typing import Any, Literal, cast
+from typing import Any, Final, Literal, cast
 
 import httpx
 import structlog
-from openai import APIConnectionError, APIError, APIStatusError, AsyncOpenAI, RateLimitError
+from openai import (
+    APIConnectionError,
+    APIError,
+    APIStatusError,
+    APITimeoutError,
+    AsyncOpenAI,
+    RateLimitError,
+)
 from pydantic import BaseModel, ValidationError
 from returns.result import Failure, Result, Success
 
+from mathtutor.llm.json_repair import validar_json
 from mathtutor.llm.protocol import (
     ConversationStreamEvent,
     LLMContentBlock,
@@ -31,6 +39,10 @@ _log = structlog.get_logger(__name__)
 
 _MAX_RATE_RETRIES = 3
 _MAX_VALIDATION_RETRIES = 2
+#: Espera máxima de una salida estructurada (13 ejercicios tardan ~100 s en NVIDIA).
+STRUCTURED_TIMEOUT_SECONDS: Final = 300.0
+#: Apaga el razonamiento en las plantillas de chat que lo admiten (R37).
+_SIN_RAZONAR: Final = {"chat_template_kwargs": {"enable_thinking": False}}
 _PROVIDER_LABEL = MappingProxyType({"nvidia": "NVIDIA", "lmstudio": "LM Studio"})
 
 
@@ -40,6 +52,11 @@ class _CallFailed(Exception):
     def __init__(self, error: LLMError) -> None:
         super().__init__(error.message)
         self.error = error
+
+
+def _al_conectar(exc: APITimeoutError) -> bool:
+    """El tiempo se agotó al abrir la conexión, no esperando la respuesta."""
+    return type(exc.__cause__).__name__ in ("ConnectTimeout", "PoolTimeout")
 
 
 class OpenAICompatibleLLM:
@@ -63,6 +80,7 @@ class OpenAICompatibleLLM:
         self._model = model
         self._has_key = bool(api_key) or provider == "lmstudio"
         self._capabilities = capabilities
+        self._sin_razonar = provider == "nvidia"
         self._sleep = sleep
         self._bucket = TokenBucket(rpm, monotonic, sleep)
         self._client = AsyncOpenAI(
@@ -123,7 +141,16 @@ class OpenAICompatibleLLM:
                         )
                     ) from None
                 await self._sleep(self._retry_delay(exc, attempt))
-            except APIConnectionError:
+            except APIConnectionError as exc:
+                if isinstance(exc, APITimeoutError) and not _al_conectar(exc):
+                    # Reintentar una respuesta lenta solo multiplica la espera.
+                    raise _CallFailed(
+                        self._err(
+                            "UNAVAILABLE",
+                            f"{self._label} tardó demasiado en responder; inténtalo de nuevo.",
+                            True,
+                        )
+                    ) from None
                 if attempt == _MAX_RATE_RETRIES:
                     raise _CallFailed(self._unavailable()) from None
                 await self._sleep(float(2**attempt))
@@ -308,6 +335,20 @@ class OpenAICompatibleLLM:
                 parts.append({"type": "image_url", "image_url": {"url": url}})
         return parts
 
+    async def _call_structured(self, **kwargs: Any) -> Any:
+        """``_call`` sin razonamiento (R37); si el modelo no admite el interruptor, sin él."""
+        kwargs["timeout"] = STRUCTURED_TIMEOUT_SECONDS
+        if self._sin_razonar:
+            try:
+                return await self._call(extra_body=_SIN_RAZONAR, **kwargs)
+            except _CallFailed as failed:
+                if failed.error.code != "INVALID_REQUEST":
+                    raise
+            resp = await self._call(**kwargs)
+            self._sin_razonar = False
+            return resp
+        return await self._call(**kwargs)
+
     async def generate_structured(
         self,
         *,
@@ -330,7 +371,8 @@ class OpenAICompatibleLLM:
         else:
             sys_text = (
                 f"{system}\n\nResponde únicamente con un objeto JSON válido que cumpla este "
-                f"esquema JSON:\n{json.dumps(json_schema)}"
+                f"esquema JSON (devuelve solo los datos, no repitas el esquema):\n"
+                f"{json.dumps(json_schema)}"
             )
         wire: list[dict[str, Any]] = [
             {"role": "system", "content": sys_text},
@@ -339,7 +381,7 @@ class OpenAICompatibleLLM:
         last_error = ""
         for attempt in range(_MAX_VALIDATION_RETRIES + 1):
             try:
-                resp = await self._call(messages=wire, **kwargs)
+                resp = await self._call_structured(messages=wire, **kwargs)
             except _CallFailed as failed:
                 return Failure(failed.error)
             if not resp.choices:
@@ -353,7 +395,7 @@ class OpenAICompatibleLLM:
                 return Failure(self._err("TRUNCATED", "La respuesta se cortó por longitud.", True))
             text = choice.message.content or ""
             try:
-                return Success(schema.model_validate_json(text))
+                return Success(validar_json(text, schema))
             except ValidationError as exc:
                 last_error = str(exc)
                 _log.warning("llm.structured_invalid", provider=self._provider, attempt=attempt)

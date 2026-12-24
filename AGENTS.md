@@ -96,6 +96,7 @@ mathtutor-ai/
 │       ├── llm/                 # AgentLLM + OpenAICompatibleLLM (NVIDIA / LM Studio) + fake
 │       │   └── catalog.py       # GET /models del proveedor (Ajustes)
 │       ├── api/                 # FastAPI: routes/v2 (incl. graph, settings), schemas/v2, dependencies,
+│       │   ├── json_repair.py   # Arregla el JSON que escriben los modelos
 │       │                        #   origin_guard (Origin y Host)
 │       ├── ui/                  # Interfaz web (spec 05): routes.py, render.py (Markdown+LaTeX),
 │       │                        #   colors.py (escala OKLCH), templates/, static/ (JS/CSS sin build,
