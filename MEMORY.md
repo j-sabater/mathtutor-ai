@@ -6,7 +6,7 @@
 
 ## Estado actual (2026-12-25)
 
-- **Rama**: `feat/fase4-documentos`, PR #8 abierto contra `master`. No se fusiona hasta que el tutor pruebe la app. PRs #1–#7 fusionados.
+- **Rama**: `master`. PRs #1–#8 fusionados (el #8, la fase 4, el 2026-12-25 por decisión del tutor).
 - **Fases** (spec 05 §18): 1–5 hechas; 6 (importar EvAU), 7 (escritorio) y 8 (experimento) pendientes.
 - **Tests**: 1138 unit + contract, ruff y mypy limpios. Integración: 50 passed (Neo4j y Tectonic reales). Todo el 2026-12-25.
 - **App real**: arranca con NVIDIA y `nvidia/nemotron-3.5-lightning-30b-a3b` ("Probar": herramientas sí, `json_schema` no, visión no).
