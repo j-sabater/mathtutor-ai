@@ -43,6 +43,10 @@ class AjustesIn(_Frozen):
 
     ``nvidia_api_key``: ``None`` = no tocar la guardada; ``""`` = borrarla; otro valor = guardarla.
     Un modelo vacío o ``None`` deja ese rol sin configurar.
+
+    ``documents_root``: ``None`` = no cambiar la carpeta de documentos; si no, ruta absoluta de
+    una carpeta que existe y admite escritura (422 si no). ``mover_documentos`` decide si los PDFs
+    de la carpeta anterior se mueven a la nueva o se dejan donde están (spec 05 §9.6).
     """
 
     llm_provider: Proveedor
@@ -51,6 +55,8 @@ class AjustesIn(_Frozen):
     llm_model_chat: str | None = Field(default=None, max_length=200)
     llm_model_vision: str | None = Field(default=None, max_length=200)
     nvidia_api_key: SecretStr | None = None
+    documents_root: str | None = Field(default=None, max_length=1000)
+    mover_documentos: bool = False
 
 
 class ErrorLLMOut(_Frozen):

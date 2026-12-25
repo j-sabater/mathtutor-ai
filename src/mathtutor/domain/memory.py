@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import StrEnum
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from mathtutor.domain.entities import Ejercicio
 
 ALUMNA_ID = "alumna_principal"
 
@@ -176,6 +178,153 @@ class DocumentoResumen(_Frozen):
     tipo: str
     fecha: datetime
     valoraciones: list[dict[str, Any]] = Field(default_factory=list)
+
+
+TipoDocumentoGrafo = Literal["serie_ejercicios", "apuntes", "ejemplo_resuelto"]
+VarianteArchivo = Literal["enunciados", "soluciones", "unico"]
+MotivoValoracion = Literal[
+    "muy_facil", "muy_dificil", "no_es_su_problema", "error", "poco_estilo_evau", "otro"
+]
+
+
+class ArchivoDocumento(_Frozen):
+    """Un PDF del documento: ruta relativa a la raíz y SHA-256 (RN-13)."""
+
+    variante: VarianteArchivo
+    ruta_relativa: str
+    sha256: str
+    paginas: int
+
+
+class DescartadoDocumento(_Frozen):
+    motivo: str
+
+
+class VerificacionDocumento(_Frozen):
+    """Resumen de verificación (spec 01 §2.1.11 ``verificacion_json``)."""
+
+    total: int
+    verificados: int
+    descartados: list[DescartadoDocumento] = Field(default_factory=list)
+
+
+class EjercicioDocumento(_Frozen):
+    """Ejercicio generado que contiene un documento (``:CONTIENE``) y los conceptos que evalúa.
+
+    ``ejercicio.fuente`` debe ser ``generado``; se guarda siempre con ``verificado = true``
+    (RN-10: solo entran en un documento ejercicios verificados por SymPy).
+    """
+
+    ejercicio: Ejercicio
+    conceptos: list[str] = Field(min_length=1)
+    expresion_principal_latex: str | None = None
+
+
+#: Máximo de ejercicios de una serie, también sumando sus bloques (spec 03 §A8).
+MAX_EJERCICIOS: Final = 20
+
+
+class BloqueEncargo(_Frozen):
+    """Parte de una serie que se pide al LLM por separado (spec 03 §A3.1, R43)."""
+
+    descripcion: Annotated[
+        str, Field(min_length=1, description="Qué ejercicios lleva el bloque, sin decir cuántos")
+    ]
+    n: Annotated[int, Field(ge=1, le=MAX_EJERCICIOS, description="Cuántos ejercicios")]
+
+
+class EncargoDocumento(_Frozen):
+    """Lo que se pidió al generar un documento; se guarda para poder regenerarlo igual."""
+
+    texto: str
+    n_ejercicios: int | None = None
+    bloques: list[BloqueEncargo] = Field(default_factory=list)
+
+
+class Documento(_Frozen):
+    """Material generado (spec 01 §2.1.11). ``created_at`` lo fija la BD al crear."""
+
+    id: str
+    tipo: TipoDocumentoGrafo
+    titulo: str
+    version: Annotated[int, Field(ge=1)] = 1
+    archivos: list[ArchivoDocumento]
+    raiz_documentos: str
+    plantilla_version: str
+    prompt_version: str
+    verificacion: VerificacionDocumento
+    ejercicios: list[EjercicioDocumento] = Field(default_factory=list)
+    encargo: EncargoDocumento | None = None
+    created_at: datetime
+
+
+class Valoracion(_Frozen):
+    """Opinión del tutor sobre un documento (spec 01 §2.1.12). ``created_at`` lo fija la BD."""
+
+    id: str
+    positiva: bool
+    motivo: MotivoValoracion | None = None
+    comentario: str | None = None
+    created_at: datetime
+
+
+class ConceptoDocumento(_Frozen):
+    """Concepto que trabaja un documento (``:TRABAJA``)."""
+
+    codigo: str
+    nombre: str
+
+
+class ArchivoResumen(_Frozen):
+    """Variante de un PDF del documento, sin ruta (lista del Archivo)."""
+
+    variante: VarianteArchivo
+    paginas: int
+
+
+class DocumentoListado(_Frozen):
+    """Elemento de la lista del Archivo: lo necesario para pintarlo sin pedir el detalle."""
+
+    id: str
+    titulo: str
+    tipo: TipoDocumentoGrafo
+    version: int
+    fecha: datetime
+    conceptos: list[ConceptoDocumento] = Field(default_factory=list)
+    archivos: list[ArchivoResumen] = Field(default_factory=list)
+    valoraciones: list[dict[str, Any]] = Field(default_factory=list)
+    #: Resumen de verificación (tarjeta restaurada al reabrir la conversación, spec 05 §8.2).
+    verificacion: VerificacionDocumento | None = None
+
+
+class DocumentoEnRaiz(_Frozen):
+    """Documento de la app con sus archivos en una raíz (mover la carpeta, R26)."""
+
+    id: str
+    archivos: list[ArchivoDocumento]
+
+
+class DocumentoDetalle(_Frozen):
+    """Documento con su contexto: origen, versión anterior, conceptos, patrones y valoraciones."""
+
+    id: str
+    tipo: TipoDocumentoGrafo
+    titulo: str
+    version: int
+    archivos: list[ArchivoDocumento]
+    raiz_documentos: str
+    plantilla_version: str
+    prompt_version: str
+    verificacion: VerificacionDocumento
+    created_at: datetime
+    conversacion_id: str | None = None
+    version_de: str | None = None
+    conceptos: list[str] = Field(default_factory=list)
+    patrones: list[str] = Field(default_factory=list)
+    ejercicios_ids: list[str] = Field(default_factory=list)
+    valoraciones: list[Valoracion] = Field(default_factory=list)
+    #: ``None`` en los documentos creados antes de guardarlo.
+    encargo: EncargoDocumento | None = None
 
 
 class VecindarioConcepto(_Frozen):

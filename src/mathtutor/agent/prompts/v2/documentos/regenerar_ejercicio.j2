@@ -1,0 +1,27 @@
+{% import 'documentos/_comun.j2' as comun %}
+{{ comun.papel() }}
+
+## Encargo
+El mensaje del usuario es el encargo original del tutor. Uno de los elementos del documento no ha superado la comprobación de SymPy (o no se puede imprimir) y hay que sustituirlo por otro NUEVO.
+{% if que == "error_tipico" %}
+Devuelve un `ErrorTipico` nuevo: `patron_codigo`, `descripcion`, `ejemplo_error_latex` y `correccion_latex`, ambos de la forma `A = B` con la MISMA `A` (`\frac{d}{dx} …`, `\lim_{x \to a} …`, `\int … \,dx` o una expresión algebraica). El ejemplo debe ser de verdad incorrecto y la corrección, correcta según SymPy.
+{% else %}
+Devuelve un `EjercicioGenerado` nuevo del mismo tipo de ejercicio y con la misma dificultad ({{ dificultad }}), que trabaje los mismos conceptos. Puede ser un ejercicio distinto: es mejor uno más sencillo de comprobar que repetir el fallo.
+{% endif %}
+
+## Elemento rechazado
+Motivo: {{ motivo }}
+JSON:
+{{ anterior }}
+{% if otros and que != "error_tipico" %}
+
+## Ya están en la serie (no los repitas)
+{% for o in otros %}
+- `{{ o }}`
+{% endfor %}
+{% endif %}
+{{ comun.contexto(briefing, conceptos, patrones, referencias) }}
+{% if que != "error_tipico" %}
+{{ comun.convenciones() }}
+{% endif %}
+Aunque el encargo pida varios, devuelve UN solo objeto JSON, no una lista: el sustituto del elemento rechazado.

@@ -26,6 +26,8 @@ dependencies = [
     "langchain-core>=0.3.0",
     "langgraph-checkpoint-sqlite>=3.1.0",
     "aiosqlite>=0.20.0",
+    "pypdf>=4.0",
+    "markdown-it-py>=3.0.0",
 ]
 
 [project.optional-dependencies]
@@ -36,7 +38,6 @@ dev = [
     "pytest-mock>=3.14.0",
     "ruff>=0.8.0",
     "mypy>=1.13.0",
-    "pre-commit>=3.8.0",
     "testcontainers>=4.10.0",
     "respx>=0.22.0",
 ]
@@ -133,4 +134,4 @@ where = ["src"]
 include = ["mathtutor*"]
 
 [tool.setuptools.package-data]
-mathtutor = ["py.typed", "graph/queries/*.cypher", "agent/prompts/v2/**/*.j2", "llm/assets/*.png", "ui/templates/*.html", "ui/static/**/*"]
+mathtutor = ["py.typed", "graph/queries/*.cypher", "agent/prompts/v2/**/*.j2", "documents/templates/v1/*.j2", "llm/assets/*.png", "ui/templates/*.html", "ui/static/**/*"]

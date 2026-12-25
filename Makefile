@@ -1,16 +1,17 @@
 # Makefile para MathTutor-AI
 # Ejecutar desde la raíz del repo
 
-.PHONY: help install up down lint format typecheck check test test-int test-e2e test-all migrate seed dev cli ci clean
+.PHONY: help install up down reset-db lint format typecheck check test test-int test-e2e test-all migrate seed dev cli ci clean
 
 # Default target
 help:
 	@echo "MathTutor-AI - Comandos disponibles:"
 	@echo ""
 	@echo "Setup:"
-	@echo "  make install     - Instala dependencias (pip install -e .[dev]) + pre-commit"
+	@echo "  make install     - Instala dependencias (pip install -e .[dev])"
 	@echo "  make up          - Levanta Neo4j de desarrollo (docker compose; Docker Desktop abierto)"
-	@echo "  make down        - Para y limpia infraestructura (docker-compose down -v)"
+	@echo "  make down        - Para Neo4j (conserva los datos)"
+	@echo "  make reset-db    - Para Neo4j y BORRA sus datos (memoria de la alumna incluida)"
 	@echo ""
 	@echo "Calidad de Código:"
 	@echo "  make lint        - Ruff check (E,F,W,I,UP,B,C4)"
@@ -43,12 +44,14 @@ help:
 install:
 	pip install --upgrade pip
 	pip install -e ".[dev]"
-	pre-commit install
 
 up:
 	docker compose -f docker/docker-compose.yml up -d
 
 down:
+	docker compose -f docker/docker-compose.yml down
+
+reset-db:
 	docker compose -f docker/docker-compose.yml down -v
 
 # ── Calidad de Código ──────────────────────────────────────────────────

@@ -15,6 +15,12 @@ Secuencia de eventos de un turno (todos con el ``conversacion_id`` y el ``turn_i
   NVIDIA y el código es ``UNAVAILABLE``/``RATE_LIMITED``]. ``descartar_parcial`` indica al cliente
   que el texto recibido por ``message.delta`` no está en el historial: debe quitar la burbuja
   parcial (el historial persistido es la fuente de verdad). Nunca se cambia de proveedor solo.
+
+Regenerar un documento (``regenerar_documento``) es un turno sin LLM de chat en la conversación
+de origen del documento: ``turn.started`` ``{"texto": "", "regenera": id}`` → ``tool.started`` →
+``tool.progress``* → [``document.created``] → ``tool.finished`` (``ok``; si falla, ``error``) →
+``turn.finished`` ``{"mensaje_id": "", "texto": <resumen o error>}``. Comparte el candado por
+conversación con ``enviar``: nunca corre a la vez que otro turno. No se guarda en el checkpoint.
 """
 
 from __future__ import annotations
@@ -33,9 +39,18 @@ from returns.result import Failure, Result, Success
 from mathtutor.agent.conversation.events import EventBus, EventType, WsEvent
 from mathtutor.agent.conversation.messages import message_text
 from mathtutor.agent.conversation.runtime import ConversationRuntime
+from mathtutor.agent.conversation.tools import (
+    ETIQUETA_GENERAR_DOCUMENTO,
+    NOMBRE_GENERAR_DOCUMENTO,
+    DocumentGenerator,
+    ToolContext,
+    error_de_herramienta,
+    generar_documento_con_eventos,
+)
 from mathtutor.agent.services.proposals import ServiceError
 from mathtutor.core.clock import Clock
-from mathtutor.domain.memory import Conversacion, Propuesta
+from mathtutor.documents.generation import MENSAJE_SIN_CARPETA, Encargo
+from mathtutor.domain.memory import MAX_EJERCICIOS, Conversacion, DocumentoDetalle, Propuesta
 from mathtutor.graph.repositories import GraphError, MemoryRepository
 
 logger = structlog.get_logger(__name__)
@@ -51,10 +66,20 @@ NVIDIA_NO_DISPONIBLE = (
 _TEXTO_VACIO = "El mensaje está vacío."
 _TITULO_VACIO = "El título no puede estar vacío."
 _TURNO_EN_CURSO = "Ya hay un turno en curso en esta conversación; espera a que termine."
+_SIN_GENERACION = "La generación de documentos no está disponible."
+_SIN_ORIGEN = "El documento no tiene conversación de origen; no se puede regenerar."
+_SIN_CONCEPTOS = "El documento no tiene conceptos; no se puede regenerar."
 
 _PROVEEDOR_CON_ALTERNATIVA = "nvidia"
 _ALTERNATIVA = "lmstudio"
 _CODIGOS_NO_DISPONIBLE = frozenset({"UNAVAILABLE", "RATE_LIMITED"})
+
+
+def _texto_regenerar(code: str) -> str:
+    """Burbuja del tutor al fallar "Regenerar" (el mensaje de la herramienta es para el modelo)."""
+    if code == "NO_FOLDER":
+        return f"No se pudo regenerar el documento. {MENSAJE_SIN_CARPETA}."
+    return f"No se pudo regenerar el documento ({code})."
 
 
 class MensajeDTO(BaseModel):
@@ -130,6 +155,7 @@ class ConversationService:
         clock: Clock,
         *,
         proveedor: str,
+        documents: DocumentGenerator | None = None,
     ) -> None:
         """Inyecta dependencias.
 
@@ -139,12 +165,15 @@ class ConversationService:
             bus: Bus de eventos del chat.
             clock: Reloj.
             proveedor: Proveedor LLM configurado (``nvidia``/``lmstudio``).
+            documents: Subflujo de generación (el mismo que usa ``generar_documento``); sin él
+                no se puede regenerar.
         """
         self._runtime = runtime
         self._memory = memory
         self._bus = bus
         self._clock = clock
         self._proveedor = proveedor
+        self._documents = documents
         self._turnos: dict[str, asyncio.Task[None]] = {}
 
     def set_proveedor(self, proveedor: str) -> None:
@@ -217,6 +246,106 @@ class ConversationService:
         )
         self._publicar(conversacion_id, turn_id, "turn.started", {"texto": texto})
         return Success(turn_id)
+
+    async def regenerar_documento(self, documento_id: str) -> Result[str, ServiceError]:
+        """Crea una versión nueva del documento en un turno en segundo plano (sin LLM de chat).
+
+        Repite el encargo guardado con el documento (texto, número de ejercicios y bloques) con
+        su tipo, conceptos y patrones. En los documentos que no lo guardaron, el texto es el
+        título y, en una serie, el número es ``verificacion.total``.
+
+        Returns:
+            ``turn_id``; ``NOT_FOUND`` si el documento o su conversación no existen,
+            ``INVALID`` si no se puede reconstruir el encargo y ``CONFLICT`` si ya hay un turno
+            en curso en la conversación de origen.
+        """
+        if self._documents is None:
+            return Failure(ServiceError(code="INVALID", message=_SIN_GENERACION))
+        got = await self._memory.get_documento(documento_id)
+        if isinstance(got, Failure):
+            return Failure(_service_error(got.failure()))
+        detalle = got.unwrap()
+        if detalle.conversacion_id is None:
+            return Failure(ServiceError(code="INVALID", message=_SIN_ORIGEN))
+        if not detalle.conceptos:
+            return Failure(ServiceError(code="INVALID", message=_SIN_CONCEPTOS))
+        conversacion_id = detalle.conversacion_id
+        conv = await self._memory.get_conversacion(conversacion_id)
+        if isinstance(conv, Failure):
+            return Failure(_service_error(conv.failure()))
+        try:
+            encargo = _encargo_de(detalle)
+        except ValidationError as exc:
+            return Failure(ServiceError(code="INVALID", message=f"Encargo no válido: {exc}"))
+        # Mismo candado que ``enviar``: comprobación y registro sin ``await`` entre medias.
+        if conversacion_id in self._turnos:
+            return Failure(ServiceError(code="CONFLICT", message=_TURNO_EN_CURSO))
+        turn_id = uuid.uuid4().hex
+        self._turnos[conversacion_id] = asyncio.create_task(
+            self._turno_regenerar(conversacion_id, turn_id, encargo),
+            name=f"regenerar-{conversacion_id}-{turn_id}",
+        )
+        self._publicar(
+            conversacion_id, turn_id, "turn.started", {"texto": "", "regenera": documento_id}
+        )
+        return Success(turn_id)
+
+    async def _turno_regenerar(self, conversacion_id: str, turn_id: str, encargo: Encargo) -> None:
+        log = logger.bind(conversacion_id=conversacion_id, turn_id=turn_id)
+        assert self._documents is not None  # comprobado en ``regenerar_documento``
+        info = {
+            "nombre": NOMBRE_GENERAR_DOCUMENTO,
+            "etiqueta": ETIQUETA_GENERAR_DOCUMENTO,
+            "tool_call_id": f"regenerar-{turn_id}",
+        }
+
+        def emitir(tipo: str, data: dict[str, Any]) -> None:
+            self._reenviar(conversacion_id, turn_id, {"type": tipo, "data": data})
+
+        ctx = ToolContext(
+            conversacion_id=conversacion_id,
+            texto_origen="",
+            tool_call_id=info["tool_call_id"],
+            emitir=emitir,
+        )
+        finales: list[tuple[EventType, dict[str, Any]]]
+        try:
+            try:
+                self._publicar(conversacion_id, turn_id, "tool.started", info)
+                res = await generar_documento_con_eventos(self._documents, encargo, ctx)
+                if isinstance(res, Failure):
+                    fallo = res.failure()
+                    finales = [
+                        (
+                            "tool.finished",
+                            {**info, "ok": False, "error": error_de_herramienta(fallo)},
+                        ),
+                        (
+                            "turn.finished",
+                            {"mensaje_id": "", "texto": _texto_regenerar(fallo.code)},
+                        ),
+                    ]
+                else:
+                    finales = [
+                        ("tool.finished", {**info, "ok": True}),
+                        ("turn.finished", {"mensaje_id": "", "texto": res.unwrap().resumen}),
+                    ]
+            except asyncio.CancelledError:
+                log.info("regenerate_cancelled")
+                raise
+            except Exception:
+                log.exception("regenerate_crashed")
+                error = {"codigo": "INTERNAL_ERROR", "mensaje": ERROR_INESPERADO}
+                finales = [
+                    ("tool.finished", {**info, "ok": False, "error": error}),
+                    ("turn.failed", _fallo(ERROR_INESPERADO, "INTERNAL_ERROR")),
+                ]
+            await self._tocar(conversacion_id)
+        finally:
+            if self._turnos.get(conversacion_id) is asyncio.current_task():
+                del self._turnos[conversacion_id]
+        for tipo, data in finales:
+            self._publicar(conversacion_id, turn_id, tipo, data)
 
     async def esperar(self, conversacion_id: str) -> None:
         """Espera a que termine el turno en curso de la conversación (si lo hay)."""
@@ -422,6 +551,34 @@ class ConversationService:
                     )
                     pendientes = []
         return Success(salida)
+
+
+def _encargo_de(d: DocumentoDetalle) -> Encargo:
+    """Encargo de una versión nueva a partir del documento guardado (``version_de = d.id``).
+
+    Los documentos anteriores a guardar el encargo se aproximan con el título y el total.
+    """
+    if d.encargo is not None:
+        return Encargo(
+            tipo=d.tipo,
+            encargo=d.encargo.texto,
+            conceptos=d.conceptos,
+            patrones=d.patrones,
+            n_ejercicios=d.encargo.n_ejercicios,
+            bloques=d.encargo.bloques,
+            version_de=d.id,
+        )
+    n: int | None = None
+    if d.tipo == "serie_ejercicios" and d.verificacion.total >= 1:
+        n = min(d.verificacion.total, MAX_EJERCICIOS)
+    return Encargo(
+        tipo=d.tipo,
+        encargo=d.titulo,
+        conceptos=d.conceptos,
+        patrones=d.patrones,
+        n_ejercicios=n,
+        version_de=d.id,
+    )
 
 
 def _fallo(mensaje: str, codigo: str) -> dict[str, Any]:

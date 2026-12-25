@@ -1,0 +1,23 @@
+\#{ Plantilla base v1: delimitadores VAR, BLOCK y comentario no chocan con las llaves de LaTeX }
+\documentclass[12pt,a4paper]{article}
+\usepackage{iftex}
+\ifPDFTeX
+  \usepackage[utf8]{inputenc}
+  \usepackage[T1]{fontenc}
+\else
+  \usepackage{fontspec}
+\fi
+\usepackage[a4paper,margin=2.5cm]{geometry}
+\usepackage[spanish]{babel}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{icomma}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.6em}
+\begin{document}
+\begin{center}
+{\Large\bfseries \VAR{ titulo }}\\[0.4em]
+\VAR{ fecha }
+\end{center}
+\BLOCK{ block cuerpo }\BLOCK{ endblock }
+\end{document}

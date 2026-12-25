@@ -6,12 +6,13 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from mathtutor.agent.wiring import build_v2_services
+from mathtutor.api.origin_guard import OriginGuardMiddleware
 from mathtutor.api.routes.v2 import (
     conversations_router,
+    documents_router,
     graph_router,
     proposals_router,
     settings_router,
@@ -45,14 +46,20 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             app.state.settings = services.settings
             app.state.llm_factory = services.llm_factory
             app.state.secret_store = store
+            app.state.document_store = services.documents
             logger.info("app_started")
             yield
     finally:
         logger.info("app_shutdown_complete")
 
 
-def create_app() -> FastAPI:
-    """Factory para crear la aplicación FastAPI (API v2, interfaz web y ``/health``)."""
+def create_app(*, extra_hosts: str | None = None) -> FastAPI:
+    """Factory para crear la aplicación FastAPI (API v2, interfaz web y ``/health``).
+
+    Args:
+        extra_hosts: Nombres de ``Host`` admitidos además de loopback, separados por comas
+            (R33); ``None`` usa ``ALLOWED_HOSTS`` de la configuración.
+    """
     app = FastAPI(
         title="MathTutor-AI API",
         description="API del copiloto del tutor (Matemáticas II: Cálculo)",
@@ -62,13 +69,12 @@ def create_app() -> FastAPI:
         redoc_url="/redoc" if settings.app_env != "production" else None,
     )
 
-    # CORS
+    # Sin CORS: la interfaz se sirve desde el mismo origen. Las escrituras y los WebSocket con
+    # un ``Origin`` ajeno se rechazan (R31): otra web no puede manejar la API local.
+    # Solo ``Host`` de loopback (o ``ALLOWED_HOSTS``) en todo HTTP/WS: frena el DNS rebinding (R33).
     app.add_middleware(
-        CORSMiddleware,
-        allow_origins=["*"] if settings.app_env == "development" else [],
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
+        OriginGuardMiddleware,
+        extra_hosts=settings.allowed_hosts if extra_hosts is None else extra_hosts,
     )
 
     # Routers
@@ -77,6 +83,7 @@ def create_app() -> FastAPI:
     app.include_router(proposals_router)
     app.include_router(student_router)
     app.include_router(graph_router)
+    app.include_router(documents_router)
     app.include_router(settings_router)
     app.include_router(ws_router)
 

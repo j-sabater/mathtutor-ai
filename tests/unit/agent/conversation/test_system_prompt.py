@@ -49,3 +49,13 @@ def test_render_accepts_name_without_extension_and_rejects_unknown() -> None:
     assert t.render("conversation/system", briefing="b", fecha="f", herramientas_disponibles=[])
     with pytest.raises(FileNotFoundError):
         t.render("conversation/nope.j2")
+
+
+def test_system_prompt_explains_when_to_generate_documents() -> None:
+    con = _render(herramientas_disponibles=[*HERRAMIENTAS, "generar_documento"])
+    assert "usa `generar_documento`" in con
+    assert "Ajustes" in con
+    assert "no está disponible todavía" not in con
+    sin = _render()
+    assert "no está disponible todavía" in sin
+    assert "usa `generar_documento`" not in sin

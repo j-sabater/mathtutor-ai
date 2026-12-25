@@ -135,6 +135,12 @@ MATCH (p:PatronDeError)
 WHERE p.codigo IN $codigos
 RETURN p.codigo AS codigo
 
+// Solo los códigos de concepto que existen: codigo.
+-- name: conceptos_existentes
+MATCH (c:Concepto)
+WHERE c.codigo IN $codigos
+RETURN c.codigo AS codigo
+
 -- name: contar_pendientes
 MATCH (p:Propuesta {estado: "pendiente"})
 RETURN count(p) AS pendientes

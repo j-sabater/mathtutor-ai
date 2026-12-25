@@ -56,7 +56,7 @@ class ConversationState(TypedDict):
 | `vecindario_concepto(codigo)` | lectura | Query spec 01 §4.7. |
 | `historial_observaciones(codigo?, desde?)` | lectura | Observaciones aprobadas. |
 | `buscar_concepto(texto)` | lectura | Resuelve "regla de la cadena" → `DER-03` (coincidencia por nombre/sinónimos). |
-| `buscar_referencias(codigo, n)` | lectura | Ejercicios `evau_madrid`/`material_propio` del concepto (UC-15). |
+| `buscar_referencias(codigo, n)` | lectura | Ejercicios `evau_madrid`/`material_propio` del concepto (UC-15). **Pendiente (fase 6).** |
 | `proponer_observacion(...)` | acción | Crea `Propuesta` tipo `observacion` (dirección, intensidad, conceptos, patrones, estimación inicial si falta dominio). |
 | `proponer_estado_curricular(...)` | acción | Crea `Propuesta` tipo `estado_curricular`. |
 | `proponer_patron(...)` | acción | Crea `Propuesta` tipo `patron` (patrón nuevo pedido por el tutor). |
@@ -72,17 +72,21 @@ memoria aprobada; las pendientes de la conversación se añaden en un bloque sep
 
 ## A5. Subflujo `DocumentGeneration`
 ```
-plan (LLM: estructura JSON del documento, usando briefing + 1–3 referencias)
+plan (LLM: estructura JSON del documento, usando briefing + 1–3 referencias; una serie por bloques,
+       una llamada por bloque: spec 03 §A3.1, R43)
  → por ejercicio: verify (SymPy: enunciado bien planteado, solución, pasos)
-                  → anticopy (spec 03 §A9) → fallo: regenerar ese ejercicio (máx. 3) / descartar
+                  → anticopy (spec 03 §A9) → fallo: regenerar ese ejercicio (máx. 3 regeneraciones, `MAX_INTENTOS = 4`) / descartar
  → render (plantilla LaTeX) → compile (Tectonic; fallo: reintento con el log, máx. 2)
  → store (archivos en la carpeta de documentos + nodo Documento + relaciones)
 ```
 - La frontera de verificación es la de spec 05 §9.5 (prosa marcada como no verificada; problemas con
   enunciado solo si se formulan como ecuaciones).
+- Antes del plan se comprueba que la carpeta admite escritura (`NO_FOLDER`) y que los códigos de
+  conceptos y patrones del encargo existen (`INVALID`, nombra los que faltan); ninguna de las dos
+  comprobaciones llama al LLM.
 - Compensación: si `store` falla tras escribir archivos, se borran los archivos escritos (saga local).
 
-## A6. Subflujo `ReferenceImport`
+## A6. Subflujo `ReferenceImport` *(fase 6, sin implementar)*
 Se inicia desde la UI, no es herramienta del agente. `extract` (texto con `pypdfium2` + cada página
 renderizada al modelo de visión, salida estructurada por página fusionada en `ExtraccionPdf`, spec 03 §A10; sin OCR)
 → `split` (preguntas/apartados, separar solución oficial) → `tag` (área, conceptos, puntuación;
@@ -96,10 +100,10 @@ renderizada al modelo de visión, salida estructurada por página fusionada en `
 
 ## A8. Checklist v2
 - [x] `ConversationGraph` + checkpointer por conversación.
-- [x] Herramientas A3 con contratos (spec 03 §A8) y tests unitarios con repositorios falsos.
+- [x] Herramientas A3 con contratos (spec 03 §A8) y tests unitarios con repositorios falsos (todas menos `buscar_referencias`, fase 6).
 - [x] Briefing (dos variantes) con tests de tamaño y de "solo memoria aprobada".
-- [ ] Subflujos A5 y A6 con tests de contrato; integración con Neo4j y Tectonic (fase 3; la
-      integración conversación + propuestas con Neo4j está hecha: `tests/integration/test_conversation_flow_neo4j.py`).
+- [x] Subflujo A5 (`DocumentGeneration`, fase 4) con tests de contrato; integración con Neo4j y Tectonic real (`tests/integration`).
+- [ ] Subflujo A6 (`ReferenceImport`, fase 6).
 
 ## A9. Seed del currículo (CLI)
 `mathtutor seed` (o `make seed`) carga en una única transacción e idempotente los conceptos de

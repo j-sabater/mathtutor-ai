@@ -20,6 +20,10 @@ from mathtutor.ui.render import render_markdown
 UI_DIR: Final = Path(__file__).resolve().parent
 STATIC_DIR: Final = UI_DIR / "static"
 KATEX_DIR: Final = STATIC_DIR / "vendor" / "katex"
+PDFJS_DIR: Final = STATIC_DIR / "vendor" / "pdfjs"
+#: URLs locales de PDF.js (módulos ES): nunca un CDN (spec 05 §9.1).
+PDFJS_URL: Final = "/static/vendor/pdfjs/pdf.min.mjs"
+PDFJS_WORKER_URL: Final = "/static/vendor/pdfjs/pdf.worker.min.mjs"
 
 #: Límite de mensajes por petición de render (el historial se pide en lotes).
 MAX_TEXTOS_RENDER: Final = 500
@@ -53,6 +57,11 @@ def katex_disponible() -> bool:
     return (KATEX_DIR / "katex.min.js").is_file() and (KATEX_DIR / "katex.min.css").is_file()
 
 
+def pdfjs_disponible() -> bool:
+    """PDF.js vendorizado (visor, spec 05 §9.7); sin él, los PDFs se abren en otra pestaña."""
+    return (PDFJS_DIR / "pdf.min.mjs").is_file() and (PDFJS_DIR / "pdf.worker.min.mjs").is_file()
+
+
 def asset_version() -> str:
     """Versión de los estáticos propios (mtime más reciente): evita JS/CSS viejos en caché."""
     archivos = [*STATIC_DIR.glob("js/*.js"), *STATIC_DIR.glob("css/*.css")]
@@ -77,6 +86,9 @@ async def pagina_principal(settings: Annotated[Settings, Depends(get_settings)])
     html = _ENV.get_template("index.html").render(
         config_json=_config_cliente(settings),
         katex=katex_disponible(),
+        pdfjs=pdfjs_disponible(),
+        pdfjs_url=PDFJS_URL,
+        pdfjs_worker_url=PDFJS_WORKER_URL,
         version=APP_VERSION,
         v=asset_version(),
     )

@@ -1,0 +1,11 @@
+{% import 'documentos/_comun.j2' as comun %}
+{{ comun.papel() }}
+Fecha de hoy: {{ fecha }}.
+
+## Encargo
+El mensaje del usuario es el encargo del tutor. Genera UN EJEMPLO RESUELTO (`EjemploResuelto`): un ejercicio con todos los pasos de la resolución, cada uno con su explicación breve.
+- `titulo`: corto y descriptivo, sin nombres de personas ni fechas.
+- `por_que`: una o dos frases para el tutor sobre qué de la alumna justifica el ejemplo y qué referencias usaste.
+{{ comun.contexto(briefing, conceptos, patrones, referencias) }}
+{{ comun.convenciones() }}
+{{ comun.correccion(correccion) }}

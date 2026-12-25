@@ -18,6 +18,7 @@ _QUERY_FILES = {
     "conversaciones": "conversaciones.cypher",
     "propuestas": "propuestas.cypher",
     "memoria": "memoria.cypher",
+    "documentos": "documentos.cypher",
 }
 
 

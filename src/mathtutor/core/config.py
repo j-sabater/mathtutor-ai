@@ -53,11 +53,20 @@ class Settings(BaseSettings):
     app_host: str = "0.0.0.0"
     app_port: int = 8000
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "DEBUG"
+    # R33: nombres de Host admitidos además de localhost/127.0.0.1/::1 (separados por comas).
+    allowed_hosts: str = ""
     app_data_dir: Path = Field(default_factory=_default_data_dir)
     conversation_checkpoint_path: Path | None = None
 
     # ── SymPy ───────────────────────────────────────────────────────────
     sympy_timeout_seconds: float = 10.0
+
+    # ── Documentos / PDF (Fase 4) ───────────────────────────────────────
+    tectonic_binary: Path | None = None  # None → se busca "tectonic" en PATH
+    documents_root: Path | None = None  # carpeta elegida por el tutor (config.json lo sobreescribe)
+    # R30: la primera compilación descarga paquetes de Tectonic; con la caché fría el margen sube.
+    compile_timeout_seconds: float = 60.0
+    compile_timeout_first_run_seconds: float = 300.0
 
 
 settings = Settings()

@@ -1,5 +1,7 @@
 # Phase 2 — Conversational Core Implementation Plan
 
+> **Status: done** (PR #2, merged 2026-12-18). Kept as history; the boxes were never ticked. Current state: `MEMORY.md` and `specs/`.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** The tutor can chat with the agent through the API (and a CLI), the agent reads the student's

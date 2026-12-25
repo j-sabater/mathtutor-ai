@@ -19,7 +19,25 @@ Este proyecto nace de dos motores:
 - **Generar ejercicios adaptados** a los huecos de cada alumna requiere conocer su historial, sus prerrequisitos fallados, su racha de aciertos.
 - **Crear apuntes personalizados** con ejemplos contrarios y práctica guiada es el "santo grial" de la tutoría 1-a-1.
 
-**MathTutor-AI es mi copiloto**: una app de escritorio de chat donde le cuento lo que he visto en clase ("mi alumna confunde la regla de la cadena"). El copiloto mantiene la memoria de la alumna en un grafo de conocimiento, me propone cambios que yo apruebo, y genera ejercicios (parecidos a los de la EvAU, nunca copiados), apuntes y PDFs verificados con SymPy.
+**MathTutor-AI es mi copiloto**: una app de chat (hoy en el navegador; la versión de escritorio llega en la fase 7) donde le cuento lo que he visto en clase ("mi alumna confunde la regla de la cadena"). El copiloto mantiene la memoria de la alumna en un grafo de conocimiento, me propone cambios que yo apruebo, y genera ejercicios (parecidos a los de la EvAU, nunca copiados), apuntes y PDFs verificados con SymPy.
+
+---
+
+## Estado (2026-12-23)
+
+| Fase (spec 05 §18) | Estado |
+|---|---|
+| 1–3. Specs, núcleo conversacional, interfaz web y Ajustes | ✅ en `master` |
+| 4. Documentos y PDF verificados con SymPy | ✅ hecha, en revisión ([PR #8](https://github.com/j-sabater/mathtutor-ai/pull/8)) |
+| 5. Panel del grafo de conocimiento | ✅ en `master` |
+| 6. Importar exámenes EvAU como referencia | ⏳ pendiente (los 45 PDFs ya están en `reference/evau-madrid/`) |
+| 7. App de escritorio para Windows | ⏳ pendiente |
+| 8. Experimento: grafo vs log plano | ⏳ pendiente |
+
+El detalle, las decisiones y la deuda técnica están en [`MEMORY.md`](MEMORY.md).
+
+**Tipos de ejercicio que genera y verifica**: límites, derivadas, integrales indefinidas y definidas,
+área de un recinto, volumen de revolución (eje X), optimización y estudio de funciones.
 
 ---
 
@@ -42,9 +60,10 @@ Este proyecto nace de dos motores:
 - **Python 3.11+**, FastAPI, Neo4j 5.x (Docker), SymPy, Pydantic v2
 - **LLM agnóstico y gratuito**: NVIDIA API (principal) o LM Studio local (respaldo), con un único adaptador compatible con OpenAI (`AgentLLM`)
 - **LangGraph**: agente conversacional con herramientas y checkpointer SQLite
-- **Testing**: Pytest (unit/contract/integration/e2e), testcontainers para Neo4j
-- **Calidad**: Ruff (lint/format), MyPy strict, pre-commit
-- **Evals**: comparación de modelos y calidad de generación con modelos reales (manuales), alucinación matemática = 0%
+- **Documentos**: plantillas LaTeX (Jinja2) compiladas con Tectonic; visor PDF.js y fórmulas con KaTeX, servidos en local
+- **Testing**: Pytest (unit/contract/integration), testcontainers para Neo4j; E2E con Playwright pendiente
+- **Calidad**: Ruff (lint/format), MyPy strict
+- **Evals** (pendientes, spec 04 §A5): comparación de modelos y calidad de generación con modelos reales
 
 ---
 
@@ -65,22 +84,42 @@ make dev
 
 # 5. En ⚙ Ajustes: proveedor (NVIDIA / LM Studio), API key, "Cargar modelos",
 #    elegir el modelo de conversación, Guardar y "Probar conversación"
+
+#    El modelo de conversación tiene que admitir herramientas (lo dice "Probar").
+
+# 6. Documentos (series de ejercicios, apuntes, ejemplos resueltos en PDF):
+#    - instalar Tectonic (compilador LaTeX) y dejar `tectonic` en el PATH;
+#      WSL/Linux: release x86_64-unknown-linux-musl de github.com/tectonic-typesetting/tectonic
+#      en ~/.local/bin (el primer compile descarga paquetes, ~90 s)
+#    - en ⚙ Ajustes: elegir la "Carpeta de documentos" (sin ella el tutor
+#      avisa de que hay que elegir una carpeta antes de generar)
+#    - en el chat: "hazme 5 ejercicios de regla de la cadena" -> tarjeta con los PDFs
+#      (cada resultado verificado por SymPy); pestaña Archivo y visor PDF
 ```
 
 > En WSL activa antes el entorno: `source .venv/bin/activate`. Alternativa en terminal:
 > `mathtutor llm probe` y `mathtutor chat` (leen los mismos ajustes; `.env` es opcional).
+>
+> Si la app no arranca, comprueba que Docker Desktop está abierto: sin Neo4j el arranque falla.
+> `make down` para Neo4j y conserva los datos; `make reset-db` **los borra** (también la memoria de
+> la alumna).
+>
+> Para ver la interfaz sin Neo4j ni LLM: `PYTHONPATH=src:. python -m tests.fakes.demo_ui`. Sus
+> respuestas están guionizadas: siempre devuelve la misma serie, pidas lo que pidas.
 
 **Interfaz web** (spec 05, fases 3 y 5): chat con streaming y fórmulas (KaTeX), tarjetas de
-propuesta (Aprobar / Editar / Descartar / Revertir), línea de estado de la alumna, panel del grafo
+propuesta (Aprobar / Editar / Descartar / Revertir), tarjetas de documento con pestaña Archivo y visor PDF (fase 4), línea de estado de la alumna, panel del grafo
 de conocimiento (⬡) y Ajustes editables (⚙). La app de escritorio (pywebview) llega en la fase 7.
 
 **API v2:**
-- `POST /api/v2/conversations` y `POST /api/v2/conversations/{id}/messages` — conversación con el copiloto
+- `GET|POST /api/v2/conversations`, `PATCH /api/v2/conversations/{id}`, `GET /api/v2/conversations/{id}/messages` y `POST /api/v2/conversations/{id}/messages` — conversación con el copiloto
 - `GET /api/v2/proposals` y `POST /api/v2/proposals/{id}/approve|discard|revert` — propuestas del agente
 - `GET /api/v2/student/status` — estado de la alumna
+- `GET /api/v2/documents` (`?conversation_id=`, `?q=`, `?tipo=`), `GET /api/v2/documents/{id}`, `GET /api/v2/documents/{id}/files/{variante}`, `POST …/rating|regenerate|reveal` — documentos y PDF
 - `GET /api/v2/graph` y `GET /api/v2/graph/concepts/{codigo}` — grafo de conocimiento y detalle
 - `GET|PUT /api/v2/settings`, `POST /api/v2/settings/llm/models|test` — ajustes del LLM
 - `WS /ws/v2/conversations/{conversation_id}` — eventos en tiempo real (texto, herramientas, propuestas)
+- `GET /health` — estado del servicio
 - `GET /` (interfaz) y `POST /ui/render` (Markdown + LaTeX seguro)
 
 ---
@@ -101,14 +140,17 @@ mathtutor-ai/
 │   ├── domain/                  # Entidades, memoria v2, reglas, eventos (PURA, sin I/O)
 │   ├── graph/                   # Adaptador Neo4j (repos, mappers, queries .cypher, migraciones)
 │   ├── agent/                   # Agente conversacional LangGraph, propuestas, SymPyTool
+│   ├── documents/               # Generación verificada de PDFs: modelos, SymPy, anti-copia, LaTeX, Tectonic
 │   ├── llm/                     # AgentLLM + adaptador NVIDIA / LM Studio
 │   ├── api/                     # FastAPI v2 (HTTP + WebSocket)
-│   ├── ui/                      # Interfaz web: plantilla, JS/CSS sin build, KaTeX empaquetado
+│   ├── ui/                      # Interfaz web: plantilla, JS/CSS sin build, KaTeX y PDF.js empaquetados
 │   ├── core/                    # Config, ajustes de usuario (config.json + keyring), logging, reloj
 │   └── cli/                     # Comandos Typer (chat, llm, seed, migrate, check-db)
 ├── tests/                       # Unit, Contract, Integration (+ dobles en tests/fakes)
+├── reference/evau-madrid/       # 45 exámenes oficiales EvAU/PAU de Madrid (2017–2027) e índice
+├── docs/superpowers/plans/      # Planes de implementación de las fases 2 y 4 (históricos)
 ├── docker/                      # Neo4j de desarrollo y de test
-├── scripts/                     # seed_graph.py, migraciones Cypher, vendor_ui_assets.py (KaTeX)
+├── scripts/                     # seed_graph.py, migraciones Cypher, vendor_ui_assets.py (KaTeX, PDF.js)
 ├── skills/                      # Skills para el agente CLI (dev-env-wsl)
 ├── pyproject.toml               # Config Ruff, MyPy, Pytest, deps
 ├── Makefile                     # Comandos: install, up, test, lint, dev, seed, ci
@@ -125,7 +167,7 @@ make up          # Infra
 make check       # Lint + typecheck + tests unitarios
 
 # Ciclo por Spec
-1. LEER spec relevante (specs/01, 02, 03, 04)
+1. LEER spec relevante (specs/01–05)
 2. ¿Test existe? → No: ESCRIBIR test rojo (tests/unit|contract)
 3. EJECUTAR test → ROJO
 4. IMPLEMENTAR MÍNIMO en src/ para pasar
@@ -155,7 +197,7 @@ make check       # Lint + typecheck + tests unitarios
 | **Dependency Injection** | FastAPI Depends + Protocols para LLM, Graph, SymPy |
 | **Property-based Testing** | Reglas de dominio puras (RV-01..RV-10) 100% testeables |
 | **Eval-Driven Development** | Comparación de modelos y revisión a ciegas del material generado |
-| **Observability** | Structlog + contextvars (request_id, trace_id), Prometheus metrics |
+| **Observability** | Logging estructurado con structlog |
 
 ---
 

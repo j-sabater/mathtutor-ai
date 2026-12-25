@@ -1,0 +1,9 @@
+\BLOCK{ extends "_base.tex.j2" }
+\BLOCK{ import "_macros.tex.j2" as m }
+\BLOCK{ block cuerpo }
+\VAR{ m.resolucion(ejercicio, true) }
+
+\BLOCK{ if por_que }
+\textbf{Por qué este ejemplo.} \VAR{ m.prosa(por_que) }
+\BLOCK{ endif }
+\BLOCK{ endblock }

@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import Any, Literal, cast
 
 import httpx
 import pytest
 import respx
-from pydantic import BaseModel
+from openai import APITimeoutError
+from pydantic import BaseModel, ConfigDict
 
-from mathtutor.llm.openai_compatible import OpenAICompatibleLLM
+from mathtutor.llm.openai_compatible import STRUCTURED_TIMEOUT_SECONDS, OpenAICompatibleLLM
 from mathtutor.llm.protocol import (
     ConversationStreamEvent,
     LLMContentBlock,
@@ -33,13 +34,17 @@ def _caps(json_schema: bool = True) -> ModelCapabilities:
 
 
 def _llm(
-    sleeps: list[float], *, json_schema: bool = True, key: str = SECRET
+    sleeps: list[float],
+    *,
+    json_schema: bool = True,
+    key: str = SECRET,
+    provider: Literal["nvidia", "lmstudio"] = "nvidia",
 ) -> OpenAICompatibleLLM:
     async def sleep(s: float) -> None:
         sleeps.append(s)
 
     return OpenAICompatibleLLM(
-        provider="nvidia",
+        provider=provider,
         base_url=BASE,
         api_key=key,
         model="m",
@@ -391,3 +396,106 @@ async def test_structured_empty_choices_is_invalid_output() -> None:
             temperature=0.0,
         )
     assert result.failure().code == "INVALID_OUTPUT"
+
+
+async def _estructurada(llm: OpenAICompatibleLLM) -> Any:
+    return await llm.generate_structured(
+        system="s",
+        content=[LLMContentBlock(type="text", text="q")],
+        schema=_Out,
+        temperature=0.0,
+    )
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_structured_turns_reasoning_off_on_nvidia_only() -> None:
+    with respx.mock:
+        route = respx.post(URL).mock(return_value=_completion('{"value": 3}'))
+        await _estructurada(_llm([]))
+        await _estructurada(_llm([], provider="lmstudio"))
+    nvidia, lmstudio = (json.loads(c.request.content) for c in route.calls)
+    assert nvidia["chat_template_kwargs"] == {"enable_thinking": False}
+    assert "chat_template_kwargs" not in lmstudio
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_structured_drops_reasoning_switch_when_model_rejects_it() -> None:
+    llm = _llm([])
+    with respx.mock:
+        route = respx.post(URL).mock(
+            side_effect=[
+                httpx.Response(400, json={"error": {"message": "unknown field"}}),
+                _completion('{"value": 3}'),
+                _completion('{"value": 4}'),
+            ]
+        )
+        assert (await _estructurada(llm)).unwrap() == _Out(value=3)
+        assert (await _estructurada(llm)).unwrap() == _Out(value=4)
+    bodies = [json.loads(c.request.content) for c in route.calls]
+    assert ["chat_template_kwargs" in b for b in bodies] == [True, False, False]
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_slow_response_fails_without_retrying(monkeypatch: pytest.MonkeyPatch) -> None:
+    sleeps: list[float] = []
+    llm = _llm(sleeps)
+    timeouts: list[Any] = []
+
+    async def lento(**kwargs: Any) -> Any:
+        timeouts.append(kwargs.get("timeout"))
+        raise APITimeoutError(request=cast(Any, httpx.Request("POST", URL)))
+
+    monkeypatch.setattr(llm._client.chat.completions, "create", lento)
+    err = (await _estructurada(llm)).failure()
+    assert err.code == "UNAVAILABLE" and err.recoverable
+    assert "tardó demasiado" in err.message
+    assert timeouts == [STRUCTURED_TIMEOUT_SECONDS] and sleeps == []
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_structured_repairs_echoed_schema_without_another_request() -> None:
+    with respx.mock:
+        route = respx.post(URL).mock(return_value=_completion('{"$defs": {}, "value": 3}'))
+        result = await _estructurada(_llm([], json_schema=False))
+    assert result.unwrap() == _Out(value=3)
+    assert route.call_count == 1
+    assert (
+        "no repitas el esquema"
+        in json.loads(route.calls[0].request.content)["messages"][0]["content"]
+    )
+
+
+class _Anidada(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    items: list[_Estricta]
+
+
+class _Estricta(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    value: int
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "texto",
+    [
+        '{"items": [{"value": 3}], "referencia_id": null}',
+        '{"items": [{"value": 3, "nota": "x"}], "$defs": {}}',
+    ],
+)
+async def test_structured_ignores_extra_fields(texto: str) -> None:
+    with respx.mock:
+        route = respx.post(URL).mock(return_value=_completion(texto))
+        result = await _llm([], json_schema=False).generate_structured(
+            system="s",
+            content=[LLMContentBlock(type="text", text="q")],
+            schema=_Anidada,
+            temperature=0.0,
+        )
+    assert result.unwrap() == _Anidada(items=[_Estricta(value=3)])
+    assert route.call_count == 1

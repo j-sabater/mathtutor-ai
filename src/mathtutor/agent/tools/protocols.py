@@ -10,22 +10,25 @@ from returns.result import Result
 # ── SymPy Error Types ──────────────────────────────────────────────────
 
 
+SymPyErrorCode = Literal[
+    "PARSE_ERROR",
+    "SIMPLIFY_ERROR",
+    "EQUALS_ERROR",
+    "DIFF_ERROR",
+    "INTEGRATE_ERROR",
+    "LIMIT_ERROR",
+    "SOLVE_ERROR",
+    "NSIMPLIFY_ERROR",
+    "TIMEOUT",
+]
+
+
 class SymPyError(BaseModel):
     """Error estructurado de operaciones SymPy."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    code: Literal[
-        "PARSE_ERROR",
-        "SIMPLIFY_ERROR",
-        "EQUALS_ERROR",
-        "DIFF_ERROR",
-        "INTEGRATE_ERROR",
-        "LIMIT_ERROR",
-        "SOLVE_ERROR",
-        "NSIMPLIFY_ERROR",
-        "TIMEOUT",
-    ]
+    code: SymPyErrorCode
     message: str
     latex_input: str | None = None
     details: dict[str, Any] = Field(default_factory=dict)

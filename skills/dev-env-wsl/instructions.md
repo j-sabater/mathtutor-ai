@@ -8,7 +8,10 @@
   (en WSL: `/mnt/c/Users/minis/Documents/Apuntes/mates`).
 - El **`.venv` es de Linux** (Python 3.12, `bin/`, `lib64/`): se creó en WSL.
   Ni el Python de Windows ni Git Bash pueden usarlo, y en Windows no hay `uv`.
-- Docker y Neo4j (`make up`, `make seed`, `make dev`) también corren en WSL.
+- `make up`, `make seed` y `make dev` también se lanzan en WSL. Docker es Docker Desktop de Windows
+  (integración WSL): tiene que estar abierto.
+- Tectonic (PDF) vive en `~/.local/bin` de WSL; los ajustes y la API key, en
+  `~/.local/share/MathTutor` (`config.json`, `secrets.json`), no en el repo.
 
 **Regla**: toda herramienta Python del proyecto se lanza dentro de WSL.
 
@@ -49,13 +52,25 @@ wsl.exe -e bash -lc 'cd "$(wslpath "C:\Users\minis\Documents\Apuntes\mates")" &&
 
 | Síntoma | Causa | Qué hacer |
 |---|---|---|
-| `git diff`/`git add` fallan con `cannot hash ... prompts/versions/current` | Symlink en bucle (arreglado en `d201c17`) | `versions/current` debe ser symlink a `v1.0.0`; en Windows (`core.symlinks=false`) es un fichero de texto y `PromptRegistry` usa la versión `v*` más alta |
 | Cientos de avisos `LF will be replaced by CRLF` | `core.autocrlf=true` en Windows | Son ruido. Para ver cambios reales: `git diff --ignore-cr-at-eol` |
 | `ruff format --check` falla en casi todo `src/` sin cambios visibles | Copia de trabajo con CRLF (ruff exige `line-ending = "lf"`) | `.gitattributes` (`* text=auto eol=lf`) lo evita (añadido el 2026-12-17); en un árbol antiguo: `sed -i 's/\r$//'` sobre los ficheros de `git ls-files --eol \| grep w/crlf` |
 | Scripts `.sh` fallan con `$'\r': command not found` | CRLF en scripts bash | `.gitattributes` fuerza LF en todo el repo; si no, `sed -i 's/\r$//' fichero.sh` |
 | Test async no se ejecuta / se salta | `asyncio_mode = "strict"` | Marca los tests async con `@pytest.mark.asyncio` |
+| Test de integración `test_tectonic.py` se salta | Tectonic no está en el `PATH` de WSL | Instala el release musl (x86_64-unknown-linux-musl) de github.com/tectonic-typesetting/tectonic en `~/.local/bin`; la 1ª compilación descarga paquetes (~90 s) a `~/.cache/mathtutor-tectonic` |
+| La app sale con `Application startup failed` | Neo4j no responde (Docker Desktop cerrado) | Abre Docker Desktop, `make up` y vuelve a arrancar |
+| `uvicorn` tarda 1–2 min en responder y no escribe nada | Los imports desde `/mnt/c` son lentos | Espera a `Application startup complete` antes de darlo por colgado |
+| Un script propio que usa SymPy se cae o se relanza solo | El proceso de trabajo usa `forkserver` | Pon el código bajo `if __name__ == "__main__":` |
 
-## 5. Al terminar
+## 5. Arrancar la app o la demo
+
+```bash
+# App real (Neo4j + proveedor LLM de Ajustes): http://localhost:8000/
+wsl.exe -e bash -lc 'cd "$(wslpath "C:\Users\minis\Documents\Apuntes\mates")" && source .venv/bin/activate && make dev'
+# Demo de la interfaz, sin Neo4j ni LLM (respuestas guionizadas: siempre la misma serie)
+wsl.exe -e bash -lc 'cd "$(wslpath "C:\Users\minis\Documents\Apuntes\mates")" && source .venv/bin/activate && PYTHONPATH=src:. python -m tests.fakes.demo_ui --tectonic'
+```
+
+## 6. Al terminar
 
 Si cambias algo de esta skill (rutas, línea base de tests, trampas nuevas), actualízala en el
 mismo commit y anótalo en `MEMORY.md`.

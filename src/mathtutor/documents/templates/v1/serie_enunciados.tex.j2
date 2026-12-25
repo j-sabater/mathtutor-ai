@@ -1,0 +1,8 @@
+\BLOCK{ extends "_base.tex.j2" }
+\BLOCK{ import "_macros.tex.j2" as m }
+\BLOCK{ block cuerpo }
+\BLOCK{ for ej in ejercicios }
+\VAR{ m.enunciado(ej) }
+
+\BLOCK{ endfor }
+\BLOCK{ endblock }

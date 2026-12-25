@@ -19,13 +19,14 @@ from mathtutor.agent.conversation.events import EventBus
 from mathtutor.agent.conversation.graph import build_conversation_graph
 from mathtutor.agent.conversation.runtime import ConversationRuntime
 from mathtutor.agent.conversation.service import ConversationService
-from mathtutor.agent.conversation.tools import build_tools
+from mathtutor.agent.conversation.tools import DocumentGenerator, build_tools
 from mathtutor.agent.prompts.templates_v2 import PromptTemplatesV2
 from mathtutor.agent.services.proposals import ProposalService
 from mathtutor.api.main import create_app
 from mathtutor.core.clock import FixedClock
 from mathtutor.core.config import Settings
 from mathtutor.core.user_config import SECRETS_FILE, FileSecretStore
+from mathtutor.documents.store import DocumentStoreSaga, FileDocumentStore
 from mathtutor.llm.agent_factory import AgentLLMFactory
 from tests.fakes.llm import FakeAgentLLM
 from tests.fakes.memory import InMemoryMemoryRepository
@@ -52,6 +53,7 @@ class V2Env:
     proposals: ProposalService
     service: ConversationService
     settings: Settings
+    store: DocumentStoreSaga
 
 
 @asynccontextmanager
@@ -59,8 +61,17 @@ async def _sin_lifespan(_: FastAPI) -> AsyncIterator[None]:
     yield
 
 
-def build_v2_env(*, llm: FakeAgentLLM | None = None) -> V2Env:
-    """Construye la app con el lifespan sustituido (sin Neo4j) y ``app.state`` poblado."""
+def build_v2_env(
+    *,
+    llm: FakeAgentLLM | None = None,
+    documents: DocumentGenerator | None = None,
+    store: DocumentStoreSaga | None = None,
+) -> V2Env:
+    """Construye la app con el lifespan sustituido (sin Neo4j) y ``app.state`` poblado.
+
+    ``store``: almacén de documentos compartido por la API y Ajustes; por defecto uno real sin
+    carpeta elegida (``.tex`` en la carpeta temporal de datos).
+    """
     repo = InMemoryMemoryRepository()
     repo.add_concepto("DER-01", "Derivada en un punto", 0.5)
     repo.add_concepto("DER-02", "Regla de la cadena")
@@ -80,7 +91,7 @@ def build_v2_env(*, llm: FakeAgentLLM | None = None) -> V2Env:
     factory = AgentLLMFactory(settings, _fake={OVERRIDE: llm})
     graph = build_conversation_graph(
         llm_factory=factory,
-        tools=build_tools(repo, proposals),
+        tools=build_tools(repo, proposals, documents=documents),
         briefing=BriefingBuilder(repo, templates, "grafo"),
         memory=repo,
         templates=templates,
@@ -94,8 +105,10 @@ def build_v2_env(*, llm: FakeAgentLLM | None = None) -> V2Env:
         bus,
         clock,
         proveedor="nvidia",
+        documents=documents,
     )
-    app = create_app()
+    store = store or FileDocumentStore(None, settings.app_data_dir / "tex")
+    app = create_app(extra_hosts="testserver")  # Host del TestClient (R33)
     app.router.lifespan_context = _sin_lifespan
     app.state.clock = clock
     app.state.memory_repository = repo
@@ -105,4 +118,5 @@ def build_v2_env(*, llm: FakeAgentLLM | None = None) -> V2Env:
     app.state.settings = settings
     app.state.llm_factory = factory
     app.state.secret_store = FileSecretStore(settings.app_data_dir / SECRETS_FILE)
-    return V2Env(app, repo, llm, bus, clock, proposals, service, settings)
+    app.state.document_store = store
+    return V2Env(app, repo, llm, bus, clock, proposals, service, settings, store)

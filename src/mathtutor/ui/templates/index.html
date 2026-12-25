@@ -29,12 +29,8 @@
         <label class="toggle-archived"><input type="checkbox" id="show-archived"> Mostrar archivadas</label>
       </section>
       <section id="tab-archivo" class="tab-panel" hidden>
-        <div class="empty-state">
-          <div class="empty-icon" aria-hidden="true">📄</div>
-          <p><strong>Aún no hay documentos.</strong></p>
-          <p class="muted">Las series de ejercicios, apuntes y ejemplos en PDF aparecerán aquí cuando
-            llegue la generación de documentos (fase 4).</p>
-        </div>
+        <input id="archive-search" class="archive-search" type="search" placeholder="Buscar por título o concepto…" aria-label="Buscar en el archivo" autocomplete="off" spellcheck="false">
+        <div id="archive-tree" class="archive-tree" aria-live="polite"></div>
       </section>
     </aside>
 
@@ -57,7 +53,10 @@
       </form>
     </section>
 
-    <section id="viewer" class="viewer collapsed" aria-label="Visor de documentos">
+    <div class="resizer" id="resizer-viewer" role="separator" aria-orientation="vertical" title="Arrastra para redimensionar" hidden></div>
+
+    <section id="viewer" class="viewer collapsed" aria-label="Visor de documentos" tabindex="-1"
+      {% if pdfjs %}data-pdfjs="{{ pdfjs_url }}" data-pdfjs-worker="{{ pdfjs_worker_url }}"{% endif %}>
       <div class="viewer-empty muted">Sin documento abierto</div>
     </section>
   </main>
@@ -104,6 +103,7 @@
   {% if katex %}<script src="/static/vendor/katex/katex.min.js"></script>{% endif %}
   <script src="/static/js/math.js?v={{ v }}"></script>
   <script src="/static/js/graph.js?v={{ v }}"></script>
+  <script src="/static/js/documents.js?v={{ v }}"></script>
   <script src="/static/js/app.js?v={{ v }}"></script>
 </body>
 </html>

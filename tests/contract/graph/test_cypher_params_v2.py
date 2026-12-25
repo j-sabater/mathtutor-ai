@@ -101,6 +101,7 @@ EXPECTED_PARAMS: dict[str, dict[str, set[str]]] = {
         "todos_conceptos_texto": set(),
         "buscar_patrones": {"texto", "concepto_codigo", "limite"},
         "patrones_existentes": {"codigos"},
+        "conceptos_existentes": {"codigos"},
         "contar_pendientes": set(),
         "estado_linea": {"alumna_id"},
         "grafo_panel": {"alumna_id"},

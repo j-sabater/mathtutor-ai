@@ -9,12 +9,25 @@ from typing import Any
 from neo4j import Record
 from neo4j.time import DateTime as Neo4jDateTime
 
-from mathtutor.domain.entities import BloqueConcepto, Concepto
+from mathtutor.domain.entities import (
+    BloqueConcepto,
+    Concepto,
+    Ejercicio,
+    FuenteEjercicio,
+    TipoEjercicio,
+)
 from mathtutor.domain.memory import (
+    ArchivoDocumento,
+    ArchivoResumen,
     CambioPropuesto,
+    ConceptoDocumento,
     Conversacion,
     Direccion,
+    DocumentoDetalle,
+    DocumentoEnRaiz,
+    DocumentoListado,
     DocumentoResumen,
+    EncargoDocumento,
     EstadoAlumna,
     EstadoLinea,
     EstadoPropuesta,
@@ -26,8 +39,11 @@ from mathtutor.domain.memory import (
     PrerrequisitoNivel,
     Propuesta,
     TipoPropuesta,
+    Valoracion,
     VecindarioConcepto,
+    VerificacionDocumento,
 )
+from mathtutor.domain.value_objects import LatexString
 
 # ── Concepto ──────────────────────────────────────────────────────────
 
@@ -203,3 +219,105 @@ def map_record_to_nodo_grafo(row: dict[str, Any], pendiente: bool) -> NodoGrafo:
         pendiente=pendiente,
         dependientes=sorted(str(d) for d in row.get("dependientes") or []),
     )
+
+
+# ── Documentos y valoraciones ──────────────────────────────────────────
+
+
+def map_record_to_valoracion(row: dict[str, Any]) -> Valoracion:
+    return Valoracion(
+        id=row["id"],
+        positiva=row["positiva"],
+        motivo=row.get("motivo"),
+        comentario=row.get("comentario"),
+        created_at=_dt(row["created_at"]),
+    )
+
+
+def map_record_to_documento_detalle(row: dict[str, Any]) -> DocumentoDetalle:
+    return DocumentoDetalle(
+        id=row["id"],
+        tipo=row["tipo"],
+        titulo=row["titulo"],
+        version=row["version"],
+        archivos=[ArchivoDocumento.model_validate(a) for a in json.loads(row["archivos_json"])],
+        raiz_documentos=row["raiz_documentos"],
+        plantilla_version=row["plantilla_version"],
+        prompt_version=row["prompt_version"],
+        verificacion=VerificacionDocumento.model_validate(json.loads(row["verificacion_json"])),
+        encargo=(
+            EncargoDocumento.model_validate_json(row["encargo_json"])
+            if row.get("encargo_json")
+            else None
+        ),
+        created_at=_dt(row["created_at"]),
+        conversacion_id=row.get("conversacion_id"),
+        version_de=row.get("version_de"),
+        conceptos=list(row["conceptos"]),
+        patrones=list(row["patrones"]),
+        ejercicios_ids=list(row["ejercicios_ids"]),
+        valoraciones=[map_record_to_valoracion(v) for v in row["valoraciones"]],
+    )
+
+
+def map_record_to_documento_en_raiz(row: dict[str, Any]) -> DocumentoEnRaiz:
+    return DocumentoEnRaiz(
+        id=row["id"],
+        archivos=[ArchivoDocumento.model_validate(a) for a in json.loads(row["archivos_json"])],
+    )
+
+
+def map_record_to_documento_listado(row: dict[str, Any]) -> DocumentoListado:
+    """Fila de ``list_documentos``: variantes de ``archivos_json`` sin rutas ni hashes."""
+    return DocumentoListado(
+        id=row["id"],
+        titulo=row["titulo"],
+        tipo=row["tipo"],
+        version=row["version"],
+        fecha=_dt(row["fecha"]),
+        conceptos=[ConceptoDocumento.model_validate(c) for c in row.get("conceptos") or []],
+        archivos=[
+            ArchivoResumen(variante=a["variante"], paginas=a["paginas"])
+            for a in json.loads(row["archivos_json"])
+        ],
+        valoraciones=list(row.get("valoraciones") or []),
+        verificacion=(
+            VerificacionDocumento.model_validate(json.loads(row["verificacion_json"]))
+            if row.get("verificacion_json")
+            else None
+        ),
+    )
+
+
+def map_record_to_ejercicio(row: dict[str, Any]) -> Ejercicio:
+    """``Ejercicio`` leído del grafo, sin volver a interpretar su LaTeX (R12).
+
+    ``LatexString`` se valida con ``latex2sympy2`` al construir un ``Ejercicio``; los generados
+    vienen del LLM y ya se validaron al escribirlos (en el proceso de SymPy), así que leerlos
+    no debe ejecutar ``latex2sympy2`` en el proceso principal. Se construye con
+    ``model_construct`` convirtiendo cada campo a su tipo; el resto de la entrada (LLM,
+    importación) sigue pasando por la validación completa.
+
+    Raises:
+        ValueError: si el tipo, la fuente o un número de la fila no son válidos.
+    """
+    solucion = row.get("solucion_canonica_latex")
+    return Ejercicio.model_construct(
+        id=str(row["id"]),
+        enunciado_latex=LatexString(row["enunciado_latex"]),
+        enunciado_texto=str(row["enunciado_texto"]),
+        tipo=TipoEjercicio(row["tipo"]),
+        dificultad=int(row["dificultad"]),
+        tiempo_estimado=int(row["tiempo_estimado"]),
+        fuente=FuenteEjercicio(row["fuente"]),
+        metadata_json=row.get("metadata_json") or "{}",
+        solucion_canonica_latex=LatexString(solucion) if solucion else None,
+        pasos_solucion=[str(x) for x in row.get("pasos_solucion") or []],
+        created_at=_dt(row["created_at"]),
+        updated_at=_dt(row["updated_at"]),
+    )
+
+
+def map_record_to_created_at(row: dict[str, Any]) -> datetime:
+    """``created_at`` de la fila devuelta por una creación (instante fijado por la BD)."""
+    return _dt(row["created_at"])

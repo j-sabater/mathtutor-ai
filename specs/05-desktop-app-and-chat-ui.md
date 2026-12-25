@@ -6,6 +6,9 @@
 > la lista de cambios que este giro de producto exige en `specs/01`–`04`. **No** sustituye a esas specs:
 > §15 enumera qué hay que cambiar en cada una antes de implementar.
 >
+> **Estado de la implementación**: §18. La app se usa hoy en el navegador; lo que describe la app de
+> escritorio (§5.2, §6, §17) es la fase 7. Donde lo construido difiere del diseño, se anota en su sección.
+>
 > Convención: lo marcado **[Decisión del arquitecto]** lo ha decidido el usuario; lo marcado
 > **[Propuesta]** es una decisión de diseño razonada que el arquitecto puede corregir.
 
@@ -110,10 +113,10 @@ calibrar toda la app, se perdería el interés y se volvería a usar un LLM norm
 ## 4. Restricciones
 
 - **Stack existente**: Python 3.11+, FastAPI, Pydantic v2, Neo4j 5.26, SymPy/latex2sympy2, LangGraph,
-  capa LLM agnóstica (`LLMProtocol`), prompts Jinja2 versionados (P7). Reglas de `AGENTS.md` intactas.
+  capa LLM agnóstica (`AgentLLM`), prompts Jinja2 versionados (P7). Reglas de `AGENTS.md` intactas.
 - **Windows 11** como destino. WebView2 (Edge) está incluido en Windows 11.
 - **Desarrollo en WSL**; el **empaquetado se hace en Windows** (PyInstaller no compila de forma cruzada).
-- **Sin conexión salvo el LLM**: todo lo demás (Neo4j, LaTeX, SymPy, KaTeX, PDF.js, Cytoscape.js)
+- **Sin conexión salvo el LLM**: todo lo demás (Neo4j, LaTeX, SymPy, KaTeX, PDF.js)
   funciona offline; las librerías JS se empaquetan, **sin CDN**. **[Propuesta]**
 - **LLM sin coste** **[Decisión del arquitecto]**: principal la API gratuita de NVIDIA (build.nvidia.com),
   respaldo sin conexión LM Studio local; ambos con el mismo adaptador (spec 03 §A1). La API key de
@@ -132,6 +135,9 @@ calibrar toda la app, se perdería el interés y se volvería a usar un LLM norm
 | **C. App de escritorio que envuelve A o B** | Diálogo nativo de carpetas; app instalada. | Más empaquetado. |
 
 **Elegido: C envolviendo A.** **[Decisión del arquitecto: C]** **[Propuesta: A dentro de C]**
+
+**Construido**: HTML del servidor (Jinja2) con JS propio sin build. No se usan HTMX, Alpine.js ni
+Cytoscape.js; las únicas librerías de navegador son KaTeX y PDF.js, versionadas en `ui/static/vendor/`.
 
 ### 5.2 Envoltorio de escritorio
 | Opción | Notas |
@@ -184,6 +190,21 @@ MathTutor.exe (PyInstaller, un proceso Python)
 ### 6.2 Seguridad local **[Propuesta]**
 - FastAPI y Neo4j escuchan solo en `127.0.0.1`. La API exige un token aleatorio por sesión que la
   ventana pywebview inyecta (evita que otras webs locales llamen a la API).
+- **Sin CORS y con comprobación de `Origin` [R31, hecho en la fase 4]**: la interfaz se sirve desde el
+  mismo origen que la API, así que no hay `CORSMiddleware` (ni comodín ni credenciales). El
+  middleware `api/origin_guard.py` rechaza con 403 (`FORBIDDEN_ORIGIN`) toda petición HTTP que no sea
+  `GET`/`HEAD`/`OPTIONS` y todo WebSocket cuyo `Origin` exista y no sea el de la propia petición
+  (esquema + `Host`, con el puerto por defecto normalizado); `Origin: null` también se rechaza. Las
+  peticiones sin `Origin` (CLI, scripts, tests) pasan. El token de sesión de arriba sigue pendiente
+  (fase 7).
+- **Host de loopback [R33]**: como el "origen propio" sale de `Host`, un ataque de DNS rebinding
+  (`evil.example` resuelto a `127.0.0.1`) haría coincidir `Origin` y `Host`. Por eso el mismo
+  middleware exige antes, en **toda** petición HTTP (también `GET`) y en todo WebSocket, que el nombre
+  de `Host` sea `localhost`, `127.0.0.1` o `::1` (cualquier puerto) o esté en `ALLOWED_HOSTS` (comas,
+  vacío por defecto); si no, 400 `INVALID_HOST` (WebSocket: cierre 1008). Los tests añaden
+  `testserver` desde la factoría de la app de test, nunca por defecto.
+- `APP_HOST` sigue en `0.0.0.0` (R34: el navegador de Windows llega a la API de WSL por ahí); con R33
+  un cliente de la red local se rechaza salvo que esté en `ALLOWED_HOSTS`. Revisar en la fase 7.
 - Sin telemetría.
 
 ---
@@ -249,16 +270,22 @@ Solo tema claro en v1 (proyección en clase). Tema oscuro: no-objetivo. **[Propu
 - Título automático a partir del primer mensaje; renombrable; se pueden archivar (no borrar en v1).
 - Al abrir una conversación nueva, el tutor IA muestra una **línea de estado** desde el grafo
   (última sesión, propuestas pendientes, conceptos débiles). **[Propuesta]**
-- Historial completo persistido; reabrir una conversación restaura mensajes y tarjetas.
+- Historial completo persistido; reabrir una conversación restaura mensajes y tarjetas, **incluidas
+  las de documento** (R27): la UI pide `GET /api/v2/documents?conversation_id=` y redibuja cada
+  tarjeta en su sitio con los datos de la lista (la línea "por qué" no se guarda en el grafo, así
+  que una tarjeta restaurada no la muestra).
 
 ### 8.3 Archivo
 - Pestaña **Archivo** en la columna izquierda: árbol por tipo (`Ejercicios`, `Apuntes`, `Ejemplos`,
   `Referencias`) y fecha; búsqueda por título y concepto.
 - Una serie de ejercicios aparece como **un elemento con dos PDFs** (enunciados / soluciones).
 - Clic → abre en el visor. Acciones: abrir en el explorador de Windows, valorar, ver conversación de
-  origen, regenerar (crea una versión nueva, no sobrescribe).
+  origen, regenerar (crea una versión nueva con el mismo encargo, bloques incluidos; no sobrescribe).
 - Si un archivo se movió/borró fuera de la app: el elemento se marca "no encontrado" con opción
   "Volver a buscar" o "Quitar del archivo". **[Propuesta]**
+  **Estado actual (deuda)**: "Quitar del archivo" solo oculta el documento en la interfaz
+  (`localStorage` del navegador); el nodo `Documento` y los PDFs siguen en el grafo y en disco. Quitarlo
+  de verdad (nodo + archivos) exige una decisión sobre borrado que queda para más adelante.
 
 ### 8.4 Ajustes
 - **Carpeta de documentos** (diálogo nativo de Windows). **[Decisión del arquitecto]**
@@ -289,7 +316,7 @@ Solo tema claro en v1 (proyección en clase). Tema oscuro: no-objetivo. **[Propu
 - Entrada: texto libre con LaTeX opcional (`$…$`, `$$…$$`, `\(…\)`, `\[…\]`). Enter envía,
   Shift+Enter nueva línea.
 - Respuestas del tutor IA en **streaming** por WebSocket (§14.2), en Markdown + LaTeX.
-- Render: Markdown → HTML **sanitizado en el servidor** (`nh3`), después KaTeX auto-render en cliente
+- Render: Markdown → HTML **seguro en el servidor** (`markdown-it-py` con el HTML crudo desactivado), después KaTeX auto-render en cliente
   con `throwOnError: false`. Una fórmula que KaTeX no puede renderizar se muestra como código fuente
   resaltado, nunca rompe el mensaje. **[Propuesta]**
 - Indicadores de actividad de herramientas: "Consultando memoria…", "Generando 6 ejercicios…",
@@ -407,7 +434,7 @@ Estructura **[Propuesta]**:
 - Se abre con el botón ⬡ abajo a la derecha; panel flotante sobre el chat, ampliable a ventana completa (⤢).
 - Nodos = conceptos; aristas = `:PREREQUISITE_OF` (prerrequisito → dependiente); agrupación por bloque. **[Propuesta]**
 - Color = dominio (§7.1). **Hover** = nombre, dominio exacto (2 decimales), nº de observaciones, fecha de la última.
-- **Navegación por arrastre** (pan), rueda (zoom), ⌂ recentrar. Se abre ajustado a la ventana. Implementación: **Cytoscape.js** (layout dirigido tipo `dagre`). **[Propuesta]**
+- **Navegación por arrastre** (pan), rueda (zoom), ⌂ recentrar. Se abre ajustado a la ventana. Implementación: SVG propio (`ui/static/js/graph.js`) con layout por capas.
 - **Clic** en un nodo: lista de observaciones y documentos de ese concepto; y cuántas veces ha salido en exámenes EvAU importados. **[Propuesta]**
 - Solo lectura: el dominio cambia únicamente aprobando propuestas. **[Propuesta]**
 - Propuestas pendientes: contorno discontinuo en los nodos afectados. **[Propuesta]**
@@ -434,8 +461,7 @@ Estructura **[Propuesta]**:
 ### 12.1 Fuentes
 - PDFs propios del tutor (hojas, apuntes).
 - Exámenes oficiales EvAU/PAU Matemáticas II de Madrid (común a las universidades públicas
-  madrileñas). Recopilación en curso en la rama `claude/adoring-tu-416eb0`, carpeta
-  `reference/evau-madrid/` con `index.md`.
+  madrileñas). Ya recopilados en `reference/evau-madrid/`, con `index.md` (PR #7).
 
 Datos de la recopilación (2026-12-18):
 - 45 PDFs oficiales 2017 → modelo 2027 (ordinaria, extraordinaria, coincidencias, modelos); huecos en
@@ -447,10 +473,9 @@ Datos de la recopilación (2026-12-18):
 - Son PDFs vectoriales: el texto se extrae, pero las fórmulas y algunos acentos salen corruptos →
   las fórmulas se **re-transcriben a LaTeX** con un modelo con visión sobre la página renderizada,
   y la transcripción pasa por la revisión del tutor.
-- Los PDFs están versionados en git (`reference/evau-madrid/`, commit `fedb937` en la rama
-  `claude/adoring-tu-416eb0`, pendiente de fusionar).
+- Los PDFs están versionados en git, en `master`.
 
-### 12.2 Importación **[Propuesta]**
+### 12.2 Importación **[Propuesta]** *(fase 6, sin implementar)*
 1. **Archivo → Importar referencia** → elegir PDF(s) + metadatos (tipo: examen EvAU / material propio;
    año, convocatoria si aplica — prellenados desde el nombre de archivo si sigue la convención del índice).
 2. Extracción **[Decisión del arquitecto]**: se extrae el texto del PDF y cada página renderizada se
@@ -474,7 +499,8 @@ Un ejercicio generado se rechaza y regenera si, respecto a cualquiera de sus ref
 - la expresión principal es simbólicamente equivalente (SymPy), o
 - difiere solo en constantes numéricas (comparación de la estructura del árbol de expresión con
   constantes sustituidas por comodines), o
-- el texto del enunciado tiene similitud normalizada > 0.8.
+- la prosa del enunciado, sin las fórmulas, tiene similitud normalizada > 0.8 (solo si tiene al menos 8
+  palabras; R9, spec 03 §A9).
 
 ---
 
@@ -483,7 +509,7 @@ Un ejercicio generado se rechaza y regenera si, respecto a cualquiera de sus ref
 |---|---|
 | Sin LLM configurado | Chat deshabilitado con aviso y botón a Ajustes; archivo, visor y panel funcionan. |
 | LLM falla / sin red | Mensaje de error en el chat con "Reintentar"; la conversación no se pierde. |
-| SymPy no verifica | El ejercicio se regenera; si no, se descarta y la tarjeta lo dice ("5/6, uno descartado: …"). |
+| SymPy no verifica | El ejercicio se regenera; si no, se descarta y la tarjeta lo dice: una línea corta por descarte para el tutor ("Ejercicio 3/5: SymPy no confirmó la solución") y el detalle de SymPy plegado en "Ver el detalle de SymPy", como texto (R28b). |
 | LaTeX no compila | Reintento; si no, tarjeta de error con el log y el `.tex` accesible. |
 | Carpeta de documentos no accesible | Bloquea generar; pide elegir otra carpeta. |
 | Neo4j no arranca | Pantalla de error con log y "Reintentar" (§6.1). |
@@ -492,9 +518,9 @@ Un ejercicio generado se rechaza y regenera si, respecto a cualquiera de sus ref
 
 ## 14. Contratos que consume la UI
 
-> Esquemas Pydantic en `src/mathtutor/api/schemas/v2/` (`frozen`, `extra="forbid"`). Las vistas HTML
-> (HTMX) se sirven desde `src/mathtutor/ui/` y llaman a estos endpoints o a fragmentos HTML equivalentes.
-> La forma exacta de los fragmentos HTMX la decide el constructor. **[Propuesta]**
+> Esquemas Pydantic en `src/mathtutor/api/schemas/v2/` (`frozen`, `extra="forbid"`). La página
+> se sirve desde `src/mathtutor/ui/` y su JS llama a estos endpoints; el único HTML que pide aparte es
+> `POST /ui/render` (Markdown → HTML seguro).
 
 ### 14.1 HTTP
 | Método y ruta | Propósito |
@@ -504,25 +530,28 @@ Un ejercicio generado se rechaza y regenera si, respecto a cualquiera de sus ref
 | `POST /api/v2/conversations/{id}/messages` | Envía mensaje del tutor → devuelve `turn_id`; la respuesta llega por WS |
 | `GET /api/v2/proposals?status=pending` | Propuestas pendientes (todas las conversaciones) |
 | `POST /api/v2/proposals/{id}/approve` (cuerpo opcional con ediciones) · `/discard` · `/revert` | Ciclo de vida de propuestas |
-| `GET /api/v2/documents` · `GET /{id}` · `GET /{id}/files/{variant}` (stream del PDF) | Archivo y visor |
+| `GET /api/v2/documents` (filtros `q`, `tipo`, `conversation_id`; cada elemento lleva `verificacion`) · `GET /{id}` · `GET /{id}/files/{variant}` (stream del PDF) | Archivo y visor |
 | `POST /api/v2/documents/{id}/rating` | Valoración 👍/👎 + motivo |
 | `POST /api/v2/documents/{id}/regenerate` | Nueva versión |
 | `POST /api/v2/documents/{id}/reveal` | Abrir en el explorador de Windows |
 | `GET /api/v2/student/status` | Línea de estado |
 | `GET /api/v2/graph` | Nodos (concepto, bloque, dominio, nº obs., última obs., pendiente) y aristas |
 | `GET /api/v2/graph/concepts/{codigo}` | Detalle de un concepto (observaciones, documentos, frecuencia EvAU) |
-| `POST /api/v2/references/import` · `GET /api/v2/references/imports/{id}` · `POST …/approve` | Importación y revisión |
-| `GET/PUT /api/v2/settings` · `POST /api/v2/settings/choose-folder` (abre diálogo nativo) · `POST /api/v2/settings/llm/models` (catálogo del proveedor) · `POST /api/v2/settings/llm/test?role=chat\|vision` | Ajustes |
+| `POST /api/v2/references/import` · `GET /api/v2/references/imports/{id}` · `POST …/approve` | Importación y revisión **(fase 6, sin implementar)** |
+| `GET/PUT /api/v2/settings` · `POST /api/v2/settings/choose-folder` (abre diálogo nativo; **fase 7**, hoy la ruta se escribe en Ajustes) · `POST /api/v2/settings/llm/models` (catálogo del proveedor) · `POST /api/v2/settings/llm/test?role=chat\|vision` | Ajustes |
 
 ### 14.2 WebSocket `GET /ws/v2/conversations/{id}`
-Eventos tipados (extensión de `StreamChunk`, spec 02 §7):
+Eventos tipados (`WsEvent`, spec 03 §A11):
 `turn.started`, `message.delta` (texto en streaming), `tool.started` / `tool.progress` / `tool.finished`
 (con etiqueta legible), `proposal.created`, `document.created`, `turn.finished`, `turn.failed`,
-`memory.updated` (para refrescar panel y línea de estado).
+`memory.updated` (para refrescar panel y línea de estado) y `llm.unavailable` (aviso de respaldo).
 
 ---
 
 ## 15. Cambios requeridos en specs 01–04 (antes de implementar)
+
+> **Hecho** (2026-12-18): las specs 01–04 ya incorporan estos cambios y mandan sobre este resumen, que
+> se conserva como historia.
 
 ### 15.1 Spec 01 — Dominio y grafo
 - Reescribir §1 (casos de uso): UC-07..UC-15; UC-01..06 marcados **congelados**.
@@ -599,7 +628,7 @@ Eventos tipados (extensión de `StreamChunk`, spec 02 §7):
 ## 17. Empaquetado y distribución **[Propuesta]**
 - PyInstaller (modo carpeta) + instalador (p. ej. Inno Setup) que instala en `%LOCALAPPDATA%\Programs\MathTutor`.
 - Incluye: Neo4j Community 5.26, JRE Temurin 17/21, Tectonic (con caché de paquetes LaTeX
-  precargada para funcionar offline), assets JS/CSS/fuentes (KaTeX, PDF.js, Cytoscape.js, HTMX, Alpine).
+  precargada para funcionar offline), assets JS/CSS/fuentes (KaTeX, PDF.js).
 - Comprobar WebView2 en el arranque; si falta, mensaje con enlace al instalador de Microsoft.
 - Tamaño estimado: 400–550 MB.
 - Actualizaciones: manuales (nuevo instalador) en v1; los datos en `%LOCALAPPDATA%\MathTutor` se conservan.
@@ -609,15 +638,16 @@ Eventos tipados (extensión de `StreamChunk`, spec 02 §7):
 
 ## 18. Fases de entrega **[Propuesta]**
 
-Estado a 2026-12-20 (detalle en `MEMORY.md`):
+Estado a 2026-12-23 (detalle en `MEMORY.md`; la fase 4 está en el PR #8, sin fusionar):
 
 1. ✅ **Specs**: aplicar §15 a specs 01–04 y aprobar.
 2. ✅ **Núcleo conversacional** (sin UI rica): agente con herramientas, propuestas, briefing — probado por API/CLI.
 3. ✅ **UI web** en navegador (dev): chat con KaTeX y streaming, tarjetas de propuesta, ajustes
    (editables, adelantado de la fase 7: `config.json` + `keyring`).
-4. ⏳ **Documentos**: plantillas, Tectonic, verificación, archivo y visor.
+4. ✅ **Documentos**: ocho tipos de ejercicio (con área y volumen, R36), plantillas, Tectonic, verificación, archivo y visor (PDF.js 6.5.438 versionado en `ui/static/vendor/pdfjs`).
 5. ✅ **Panel del grafo** (SVG propio en lugar de Cytoscape).
-6. ⏳ **Material de referencia**: importación y uso como modelo + anti-copia.
+6. ⏳ **Material de referencia**: importación y uso como modelo (la anti-copia ya está hecha y hoy
+   compara con el banco del seed).
 7. ⏳ **Escritorio**: pywebview, supervisor de Neo4j, empaquetado e instalador (pendiente también el
    token de sesión §6.2 y el diálogo nativo de carpeta).
 8. ⏳ **Experimento** grafo vs log plano.
@@ -638,6 +668,6 @@ Estado a 2026-12-20 (detalle en `MEMORY.md`):
   otros (p. ej. Anthropic) después.
 
 ## 20. Dejado al constructor
-- Estructura exacta de fragmentos HTMX, nombres de componentes Alpine, CSS concreto (respetando tokens §7).
+- Estructura del HTML y del JS, CSS concreto (respetando tokens §7).
 - Algoritmo de layout del grafo y parámetros de zoom.
 - Formato exacto de las plantillas LaTeX (respetando §9.4).

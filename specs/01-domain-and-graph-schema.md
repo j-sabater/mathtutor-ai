@@ -82,7 +82,7 @@
     id:              String,        // UUID v7
     enunciado_latex: String,        // Enunciado completo en LaTeX
     enunciado_texto: String,        // Versión legible (Markdown/texto plano)
-    tipo:            String,        // "calculo_limite" | "derivar_funcion" | "calcular_integral" | "integral_definida" | "optimizacion" | "estudio_funcion"
+    tipo:            String,        // "calculo_limite" | "derivar_funcion" | "calcular_integral" | "integral_definida" | "optimizacion" | "estudio_funcion" | "area_recinto" | "volumen_revolucion" (R36)
     dificultad:      Integer,       // 1..5 (EvAU: 1-2 básico, 3-4 medio, 5 difícil)
     tiempo_estimado: Integer,       // Minutos esperados
     fuente:          String,        // "banco_ejercicios" (seed) | "generado" | "evau_madrid" | "material_propio" | legado: "manual" | "generado_ia"
@@ -103,6 +103,16 @@
     updated_at:      DateTime
 })
 ```
+> **Nota (R22, R36)**: `tipo` incluye `integral_definida`, `area_recinto` y `volumen_revolucion`; el
+> enum `TipoEjercicio` del dominio tiene `INTEGRAL_DEFINIDA`, `AREA_RECINTO` y `VOLUMEN_REVOLUCION`
+> (los documentos generados los mapean 1:1 desde `TipoEjercicioDoc`). El currículo no tiene un concepto
+> propio de volúmenes: esos ejercicios se etiquetan con `INT-04`.
+>
+> **Nota (R23)**: `MemoryRepository.get_referencias(conceptos)` devuelve los `Ejercicio` de referencia
+> para la anti-copia (spec 03 §A9): todos los de los conceptos dados salvo los `generado`
+> (`fuente <> "generado"`). Hoy son los `banco_ejercicios` del seed; los `evau_madrid` y
+> `material_propio` que importe la fase 6 entrarán sin cambiar la consulta.
+
 **Constraints**:
 - `CONSTRAINT ON (e:Ejercicio) ASSERT e.id IS UNIQUE`
 - `INDEX FOR (e:Ejercicio) ON (e.tipo, e.dificultad)`
@@ -213,13 +223,20 @@ Revertir una propuesta crea un `CambioDominio` inverso (`motivo="reversion"`); n
     titulo:          String,
     version:         Integer,       // 1, 2… (regenerar crea versión nueva)
     archivos_json:   String,        // JSON: [{variante: "enunciados"|"soluciones"|"unico", ruta_relativa, sha256, paginas}]
-    raiz_documentos: String,        // Carpeta raíz (absoluta) en el momento de crear
+    raiz_documentos: String,        // Carpeta raíz (absoluta): la del momento de crear; sigue a los movimientos físicos (ver nota)
     plantilla_version: String,      // Versión de la plantilla LaTeX
     prompt_version:  String,
     verificacion_json: String,      // JSON: {total, verificados, descartados: [{motivo}]}
+    encargo_json:    String?,       // JSON: {texto, n_ejercicios, bloques: [{descripcion, n}]}; null en los antiguos
     created_at:      DateTime
 })
 ```
+
+> **Nota (R25/R26)**: `raiz_documentos` fija el valor inicial al crear, pero al cambiar la carpeta con
+> "Mover los documentos" el grafo se mantiene veraz: solo los documentos cuya raíz era la antigua y
+> cuyos archivos se movieron pasan a la nueva (por `id`, no por coincidencia de cadena). Si la
+> actualización del grafo falla, se devuelven los archivos a su sitio. Un archivo ausente en disco se
+> omite en el movimiento. La app nunca mueve PDFs que no sean suyos.
 
 #### 2.1.12 `Valoracion` — Opinión del tutor sobre un documento (v2)
 ```cypher
@@ -449,6 +466,12 @@ Revertir una propuesta de tipo `patron` elimina los patrones que creó solo si n
 Las referencias incluyen las `Observacion` con `revertida = true` (conservan su `:EVIDENCIA_DE` como
 historia): en ese caso la reversión del patrón devuelve `CONFLICT` y el `PatronDeError` permanece.
 
+### 4.9b Lectura: documentos de una conversación (R27)
+Query `list_documentos` (`graph/queries/documentos.cypher`) con el filtro opcional `$conversacion_id`:
+los `Documento` con `(:Conversacion {id})-[:GENERO]->(d)`, más recientes primero (la UI los redibuja en
+orden cronológico); los usa
+`GET /api/v2/documents?conversation_id=` para restaurar las tarjetas al reabrir (spec 05 §8.2).
+
 ### 4.10 Lectura: Grafo para el panel (UC-12)
 ```cypher
 MATCH (c:Concepto)
@@ -466,7 +489,7 @@ OPTIONAL MATCH (c)-[r:PREREQUISITE_OF]->(dep:Concepto)
 RETURN c.codigo, c.nombre, c.area, c.bloque, m.nivel AS nivel, observaciones, ultima_observacion,
        pendiente, collect(dep.codigo) AS dependientes
 ```
-> Si APOC no se incluye en el empaquetado, el filtro de `pendiente` se hace en Python.
+> La implementación no usa APOC: `pendiente` se calcula en Python a partir de las propuestas pendientes.
 
 ---
 
@@ -565,4 +588,4 @@ RETURN c.codigo, c.nombre, c.area, c.bloque, m.nivel AS nivel, observaciones, ul
 
 ---
 
-*Última actualización: 2026-12-18 — Versión 2.1.0 (Copiloto del tutor; flujo v1 retirado)*
+*Última actualización: 2026-12-23 — Versión 2.1.0 (Copiloto del tutor; flujo v1 retirado; documentos de la fase 4). `Importacion`, `:EXTRAJO` y el evento `ReferenciaImportada` se usarán en la fase 6.*

@@ -4,12 +4,88 @@
 
 ---
 
-## Material de referencia EvAU/PAU Madrid (2026-12-18, rama `claude/adoring-tu-416eb0`)
+## Estado actual (2026-12-25)
+
+- **Rama**: `master`. PRs #1–#8 fusionados (el #8, la fase 4, el 2026-12-25 por decisión del tutor).
+- **Fases** (spec 05 §18): 1–5 hechas; 6 (importar EvAU), 7 (escritorio) y 8 (experimento) pendientes.
+- **Tests**: 1138 unit + contract, ruff y mypy limpios. Integración: 50 passed (Neo4j y Tectonic reales). Todo el 2026-12-25.
+- **App real**: arranca con NVIDIA y `nvidia/nemotron-3.5-lightning-30b-a3b` ("Probar": herramientas sí, `json_schema` no, visión no).
+- **Prueba real**: la petición de 13 ejercicios sale con NVIDIA en un solo documento, 13/13 verificados en unos 2 min (tres ejecuciones, 2026-12-24 y 25), y "Regenerar" crea la versión 2 con los mismos bloques, también 13/13. Falta que el tutor lo pruebe.
+
+---
+
+## Material de referencia EvAU/PAU Madrid (2026-12-18, PR #7 fusionado)
 
 - [x] `reference/evau-madrid/`: 45 PDFs oficiales de Matemáticas II (2017 → modelo 2027), versionados en git. Fuentes (UCM, UPM y UC3M) y huecos en `reference/evau-madrid/index.md`. Es la entrada en bruto de la fase 6 (importar EvAU, spec 05); aquí no hay código de importación.
 - Cada PDF contiene el enunciado y las soluciones/criterios oficiales en el mismo fichero. Nombre: `AAAA-{modelo|ordinaria|extraordinaria}[-coincidencias].pdf` (AAAA = año del examen).
 - Hay un cambio de formato: 2017–2024 EvAU (LOMCE) y 2025+ PAU (LOMLOE). pypdf extrae el texto, pero estropea tildes y fórmulas, así que la importación necesitará OCR o retranscripción a LaTeX.
 - Hueco: 2010–2016 sin copia oficial (solo webs de terceros, no descargado).
+
+## Fase 4 — Documentos y PDF (2026-12-22, rama `feat/fase4-documentos`)
+
+> Trabajo autónomo (el arquitecto no estaba): las dudas las resolvió el controlador con rulings R1–R34 (R35 y R36 salieron de la prueba del tutor; resumidos abajo; el registro completo es local y no está en el repo). Revisar las decisiones de abajo.
+
+### Completado
+- [x] Paquete `src/mathtutor/documents/`: modelos A3, verificación A4 (SymPy en proceso aparte con timeout real), anti-copia A9, plantillas LaTeX v1 + `TectonicCompiler`, `DocumentStore` A6.
+- [x] Subflujo `DocumentGeneration` (spec 02 §A5): plan → verify → anticopy → render → compile → store, con saga de borrado.
+- [x] Herramienta `generar_documento`, eventos `tool.progress` / `document.created`, nodos `Documento` y `Valoracion` en el grafo (`create_documento`, `get_documento`, `list_documentos`, `create_valoracion`, `get_referencias`).
+- [x] API v2 `/documents` (lista con filtros, detalle, PDF, valoración, regenerar, abrir en el explorador) y carpeta de documentos en Ajustes (mover los documentos de la app).
+- [x] UI: tarjeta de documento, pestaña Archivo, visor PDF.js con pantalla completa, restauración de tarjetas al reabrir una conversación, demo sin Neo4j ni LLM (`tests/fakes/demo_ui.py`).
+- [x] Specs 01, 02, 03 y 05 puestas al día con los rulings; README y AGENTS.md sincronizados.
+- [x] Revisión final de la rama y ola de correcciones: timeout de la primera compilación (I-1), códigos de conceptos/patrones validados antes del LLM (I-2), raíz explícita en la saga de guardado (I-3), "Procedimiento" marcado como no verificado (I-4), sin CORS y con comprobación de `Origin` (R31), R28a/b, burbuja de "Regenerar" para el tutor (M-5), `killpg` ausente en Windows (M-3) y specs alineadas con el código (M-6).
+
+### Decisiones
+- **R8**: convexa = `f''>0` (∪), cóncava = `f''<0` (∩) (convención LOMLOE/EvAU de Madrid). Si el tutor usa la contraria, un cambio de una línea en `sympy_ops._INTERVALOS`.
+- **R15 (sustituye R13)**: todo fragmento matemático, en cualquier campo, pasa por un tokenizador con lista blanca de secuencias de control y entornos (tope 2000 caracteres, llaves 50); el render no llama a latex2sympy. **R16**: el render mapea `\sin`→`sen`, `\tan`→`tg`, arcos y coma decimal.
+- **R17–R20** (compilador): filtro de primitivas de ficheros y de construcción de nombres de control, y **lista blanca de preámbulos** (el preámbulo de las plantillas es constante; el v1 se deriva de `_base.tex.j2`). Tectonic se invoca con `-X compile --untrusted`, se busca en `PATH` y se mata el árbol entero al vencer el timeout o cancelar.
+- **R21**: los nombres finales se reclaman con `O_CREAT|O_EXCL` (sin `os.link`, que falla en exFAT/SMB); colisión → ` (2)`, ` (3)`…
+- **R24**: `MAX_INTENTOS = 4` (inicial + 3 regeneraciones); compilación: 2 reintentos con el log.
+- **R25/R26**: cambiar la carpeta con "Mover" mueve solo los PDFs de la app (lista por documento del grafo, no barrido de la carpeta), actualiza `raiz_documentos` por id y deshace exactamente eso si el grafo falla; un archivo ausente en disco se omite.
+- **R27**: `GET /api/v2/documents?conversation_id=` y los elementos de la lista llevan `verificacion`; la UI restaura las tarjetas al reabrir.
+- **R22/R23**: `INTEGRAL_DEFINIDA` en el dominio; `get_referencias` devuelve el banco del seed para la anti-copia. **R9**: la regla 3 de la anti-copia compara solo la prosa (≥ 8 palabras, umbral 0.8).
+- Dependencias/binarios: **PDF.js 6.5.438** versionado en `ui/static/vendor/pdfjs` (SHA-512 comprobado); **Tectonic 0.17.0** (musl) en `~/.local/bin` de WSL, caché de paquetes calentada; **pypdf** añadida (tests de PDF).
+- "Quitar del archivo" solo oculta el documento en la UI (`localStorage`).
+- **R28** (cosméticas): (a) el PDF de enunciados muestra la fórmula `objetivo` solo si el enunciado no trae `$…$` (soluciones sin cambios; afecta también a "Para practicar" de los apuntes, que usa la misma macro); (b) la tarjeta resume cada descarte en una línea para el tutor ("Ejercicio 3/5: SymPy no confirmó la solución") y pliega el detalle de SymPy en un `<details>` (solo `textContent`).
+- **R30**: timeout de compilación 300 s mientras la caché de Tectonic (`app_data_dir/tectonic-cache`) falta o está vacía y 60 s después; `COMPILE_TIMEOUT_FIRST_RUN_SECONDS` / `COMPILE_TIMEOUT_SECONDS`.
+- **R31**: sin `CORSMiddleware` (la UI es del mismo origen). `api/origin_guard.py` rechaza con 403 las peticiones que no son `GET`/`HEAD`/`OPTIONS` y los WebSocket con un `Origin` presente y ajeno (esquema + `Host`); sin `Origin` (CLI, tests) pasan. El token de sesión de spec 05 §6.2 sigue para la fase 7.
+- **R33** (DNS rebinding): el mismo middleware exige en todo HTTP (también `GET`) y WebSocket un `Host` de loopback (`localhost`, `127.0.0.1`, `::1`, cualquier puerto) o de `ALLOWED_HOSTS` (comas, vacío por defecto); si no, 400 `INVALID_HOST` / cierre 1008. Se extendió `origin_guard` en vez de usar `TrustedHostMiddleware` (que parte el puerto con `split(":")`, rompe `[::1]`, y en WebSocket responde con HTTP). La app de test añade `testserver` (`create_app(extra_hosts=…)`).
+- **R34**: `APP_HOST` sigue en `0.0.0.0` (acceso WSL→Windows); deuda para la fase 7 junto al token de sesión.
+- **R35** (prueba del tutor en la demo): la solución dice qué resuelve: `(f)' = f'` en derivadas, `objetivo = solución` en integrales y límites; el PDF de soluciones tampoco repite la fórmula si el enunciado la trae.
+- **R36**: tipos `area_recinto` (objetivo `A`) y `volumen_revolucion` (objetivo `V`, giro alrededor del eje X). `planteamiento_latex` = `[f, g]` o `[f, g, [a, b]]` (el eje es `0`); SymPy calcula cortes, parte en los ceros del integrando y suma valores absolutos (`sympy_ops.recinto`). El volumen exige que el recinto no cruce el eje. Volúmenes etiquetados con `INT-04` (no hay concepto propio en el seed). Sin giro alrededor del eje Y (fuera del temario habitual).
+- **R32**: la sección "Procedimiento" de los apuntes lleva siempre la nota "Fórmulas generales y texto no verificados por SymPy" (no se verifican reglas generales); el preámbulo no cambia (R20).
+- **I-2**: `generar_documento` comprueba los códigos de conceptos y patrones (`existing_conceptos` / `existing_patrones`) antes de llamar al LLM; si falta alguno devuelve `INVALID` nombrándolos.
+- **I-3**: la saga pasa la raíz capturada al empezar a `save(…, raiz=)` y `remove(…, raiz=)`. Si el tutor cambia la carpeta durante una generación, el documento queda en la carpeta de partida (como con "Dejarlos") y la compensación nunca borra en la nueva. Se eligió la raíz explícita y no un cerrojo: es más simple, y `move_root` solo mueve documentos que ya están en el grafo.
+
+### Prueba real de los 13 ejercicios (2026-12-24)
+Petición del tutor (5 integrales definidas, 5 áreas con enunciado, 3 volúmenes) contra NVIDIA, con un Neo4j temporal. Lo que falló y cómo quedó (spec 03 §A1.3, §A3.1):
+- **R37**: el modelo razonaba sin fin (más de 14 min en la primera llamada) → salida estructurada sin razonamiento en NVIDIA y espera máxima de 300 s sin reintento.
+- **R38**: el orden de fácil a difícil lo pone la app; las series por bloques se ordenan dentro de cada bloque y, con más de 5 ejercicios, cada nivel puede desviarse en 1.
+- **R39/R40**: `"None"` en campos opcionales, barras de LaTeX sin escapar, campos de más y listas en lugar de un objeto se arreglan antes de validar (`llm/json_repair.py`).
+- **R41**: en integrales definidas, áreas y volúmenes la solución y los pasos los escribe SymPy (`documents/solver.py`); el modelo se equivocaba en las cuentas.
+- **R42**: el enunciado y lo que se resuelve tienen que ser el mismo problema (`documents/enunciado.py`): curvas, intervalo, eje de giro y condiciones añadidas («por encima del eje»). Antes, un PDF podía llevar una solución correcta de otro problema. El intervalo y la integral se leen también en prosa («entre `$0$` y `$3$`»): rechazarlos descartaba casi toda una serie correcta. De 183 ejercicios reales acepta 148; los rechazos se revisaron a mano.
+- **R43**: `generar_documento` admite `bloques` y pide cada uno por separado; en una sola llamada el modelo entregaba 11 o 9 de 13. Sin repetidos dentro del documento.
+- **Regenerar**: el encargo original (texto, número y bloques) se guarda con el documento (`Documento.encargo_json`) y se repite tal cual.
+
+### Deuda técnica / pendiente
+1. **Verificación SymPy** (T2/T3): la regla de indeterminación es incondicional (rechaza `lim 1/x` en ∞); integrales impropias siempre rechazadas; pasos de límites comprobados solo por valor; pasos numéricos "aparecen en algún sitio"; monotonía degenerada `{0}` aceptada; falsos rechazos seguros (`ln(x²)=2ln x`, estudios trigonométricos, bordes de `√x`, huecos, `n` como `lim(f−mx)`); sustitución lineal de logaritmos puede ocultar huecos evitables (nunca saltos ni valores erróneos); el signo fusionado en K marca `x/(x²−1)` frente a `x/(x²+1)` como copia (reintento); valores exactos justo por encima de 30 dígitos rechazados; `_cota_log10` sobrerrechaza exponentes con constantes pequeñas; `\int … 1 dx` mal parseado (falso rechazo); la comprobación de continuidad cuesta 2,5–4 s por candidato periódico (poco margen sobre 10 s); todo punto de entrada necesita el guard `__main__` (forkserver); arranque en Windows (spawn) sin probar; antlr4 emite avisos de deprecación en pytest.
+2. **Render/compilador** (T4/T5): `\\*[…]` evita el tope de longitud y la coma decimal; `\hline` fuera de `array` solo falla al compilar; sustitutos sueltos/Cn/Co pasan el chequeo de prosa (error de codificación al escribir el `.tex`); la normalización del preámbulo trata NBSP como espacio; `\RequirePackageWithOptions`/`\LoadClass` pasan el filtro del cuerpo (fallan al compilar).
+3. **Almacén** (T6/T10): el rollback de `move_root` deja carpetas destino vacías; un corte a mitad de escritura deja un PDF truncado (`check` → `modificado`); la raíz con otra grafía (mayúsculas/separadores de Windows) no se mueve con "Mover"; una ruta corrupta que escapa aborta todo el movimiento con 409 sin nombrar el documento; si falla guardar `config.json` el rollback es de mejor esfuerzo; "revelar" mata el proceso sin esperarlo.
+4. **Generación** (T8/T9): `get_referencias` solo captura `ValueError` (una fila con dificultad/tiempo nulos lanza `TypeError` y rompe toda la generación: capturar `TypeError`/`KeyError`); el reemplazo debe coincidir exactamente con la dificultad planificada (más estricto que A3.1); `generation.py` ronda las 1260 líneas y `verification.py`, las 1150 (separar la normalización y los recintos); `.tex` obsoleto si falla el render en la última ronda; `_limpiar_log` distingue mayúsculas y no cubre rutas 8.3 de Windows; sin `compile.log` si no se guardó el `.tex`; coincidencia por subcadena en el código de error de compilación y un fallo inesperado del compilador se muestra como "Tectonic no está instalado" (M-4: añadir `compile_code` a `GenerationError`); un `NOT_FOUND`/`CONFLICT` de `create_documento` llega al modelo como texto genérico (M-8, menos probable tras I-2); runner SymPy sin cerrar en `build_document_generation`; en Windows nativo solo se mata el proceso hijo de Tectonic, no el árbol (fase 7: `taskkill /T` o Job Object).
+5. **Regenerar** (T10/T11): repite el encargo guardado con el documento (`encargo_json`); los creados antes del 2026-12-25 no lo tienen y se aproximan con el título y el total; la tarjeta de regeneración no entra en el checkpoint; la v2 no lleva insignia de versión y se lista aparte (no agrupada bajo la v1).
+6. **UI** (T11): el Archivo pide el detalle de cada elemento para el estado del archivo (añadirlo a la lista); `documents.js` ronda 930 líneas; sin trampa de foco en la pantalla completa CSS de respaldo; el MIME de `.mjs` depende de `mimetypes` (el registro de Windows puede cambiarlo: registrarlo explícitamente en la fase 7); una tarjeta restaurada queda mal colocada si falló la respuesta final del LLM tras el documento; la restauración usa `limit 100` y no muestra `por_que`; "Quitar del archivo" solo en `localStorage`.
+7. **Pendientes de producto**: `uv.lock` sin regenerar (lista extras retirados); Playwright/E2E sin instalar; un solo modelo por proveedor (rol chat y visión); `APP_HOST=0.0.0.0` por defecto expone la API sin autenticación a la red local (frenada por R33 salvo `ALLOWED_HOSTS`; R34: decidir en la fase 7 con el token de sesión).
+
+8. **Specs sin implementar** fuera de las fases 6–8: registro de consumo del LLM (spec 03 §A1.4), capacidades guardadas en `config.json` (§A1.2), CI (spec 04 §A8).
+9. **PDF de soluciones** (visto en la prueba real): "texto explicativo no verificado" se repite en cada paso, aunque en integrales, áreas y volúmenes esos textos los escribe la app; con bloques, el "por qué" junta el de cada uno y sale largo. Si un bloque no cumple el reparto de dificultad en 4 intentos, falla el documento entero.
+
+### Próximos pasos (en el orden del arquitecto)
+1. **Usar la app** con el proveedor real para encontrar fallos (áreas y volúmenes, series, apuntes y ejemplos; probar Tectonic, la carpeta de documentos y la valoración).
+   La primera generación real con `make dev` usa la caché fría de `app_data_dir/tectonic-cache` (R30): comprobar que termina en < 300 s.
+2. **Fase 7** — app de escritorio: pywebview, supervisor de Neo4j, empaquetado con Tectonic, diálogo nativo de carpeta, token de sesión.
+3. **Deuda técnica**: tests E2E con Playwright, regenerar `uv.lock`, un modelo por proveedor, y la lista de arriba.
+4. **Fase 8** — experimento grafo vs log plano (spec 04 §A5). La fase 6 (importar EvAU) sigue pendiente.
+
+---
 
 ## Fase 3.1 — Ajustes editables (2026-12-19, rama `feat/settings-editable`)
 
@@ -60,9 +136,9 @@
 7. `pendiente` se calcula en Python a partir de las propuestas pendientes (sin APOC).
 8. Colores OKLCH calculados en Python y enviados al cliente como 20 paradas; el cliente interpola en RGB entre paradas contiguas.
 9. "Reintentar" reenvía el mismo texto: el mensaje del tutor puede quedar duplicado en el historial.
-10. `llm.unavailable` muestra un aviso que indica poner `LLM_PROVIDER=lmstudio` en `.env` (los ajustes aún no se editan desde la UI).
+10. `llm.unavailable` muestra un aviso con la alternativa LM Studio (desde la fase 3.1 el proveedor se cambia en Ajustes).
 11. Detalle del concepto: 10 observaciones y 10 documentos como máximo.
-12. Pestaña Archivo y visor: estado vacío; el visor queda plegado hasta la fase 4.
+12. ~~Pestaña Archivo y visor vacíos~~ → hechos en la fase 4.
 13. Se abre la primera conversación activa al arrancar; si no hay, la primera frase enviada crea una.
 14. El tooltip del grafo dice "sin datos" para dominio nulo, y el nodo se pinta gris.
 
@@ -139,7 +215,7 @@
 - `:PREREQUISITE_OF` va del **prerrequisito al dependiente**: `(LIM-01)-[:PREREQUISITE_OF]->(LIM-02)` (decisión del arquitecto, 2026-12-17). Un test comprueba que las aristas del seed coinciden con `Concepto.prerequisitos_codigos`.
 - Dentro de una query `.cypher` los comentarios van con `//`; `--` solo para la cabecera `-- name:`.
 - `pasos_solucion` se guarda como lista nativa de Neo4j (el mapper acepta también JSON antiguo).
-- `Latex2SymPyTool._preprocess_latex` solo normaliza LaTeX → LaTeX.
+- `sympy_ops.preprocess_latex` solo normaliza LaTeX → LaTeX.
 - mypy estricto completo: `mypy_path = "src"` + `src/mathtutor/py.typed`; `SymPyExpr: TypeAlias = Any` (SymPy no publica tipos). Cero `# type: ignore` en `src/`.
 - `asyncio_mode = "strict"`: los tests async llevan `@pytest.mark.asyncio`.
 - `.gitattributes` con `* text=auto eol=lf` (sin él `ruff format --check` falla en Windows).
@@ -149,4 +225,4 @@
 
 ---
 
-*Última actualización: 2026-12-18 — Fase 2.1: retirada del flujo v1*
+*Última actualización: 2026-12-23 — documentación sincronizada con el código*
